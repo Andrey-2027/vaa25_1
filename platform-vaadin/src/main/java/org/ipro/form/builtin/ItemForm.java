@@ -159,6 +159,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private final CommandPanel commands = new CommandPanel();
     /** «Записать и закрыть» из {@link #withDefaultCommands()}; null, пока стандартные команды не подключены. */
     private FormCommand saveAndCloseCommand;
+    private FormCommand writeCommand;
+    private FormCommand closeCommand;
     private Registration saveShortcut;
     private boolean descriptionForm;
     private boolean initialized;
@@ -219,6 +221,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private ItemSectionHost<T> sections;
     private Supplier<T> entityFactory;
     private Runnable onSave;
+    private Runnable onWrite;
     private Runnable onCancel;
     private FormSaveHandler<T> saveHandler;
 
@@ -233,6 +236,11 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     protected void behavior(FormBehavior b) { }
     protected void parameters(org.ipro.form.builder.FormParameters p) { }
     private org.ipro.form.registry.EmbeddedListFactory embeddedListFactory;
+    private org.ipro.form.registry.EmbeddedQueryListFactory embeddedQueryListFactory;
+    public final void setEmbeddedQueryListFactory(org.ipro.form.registry.EmbeddedQueryListFactory factory) {
+        if (initialized) throw new IllegalStateException("Query list factory must be supplied before form assembly");
+        embeddedQueryListFactory = java.util.Objects.requireNonNull(factory);
+    }
     private final List<EmbeddedListHost> embeddedLists = new ArrayList<>();
     private final java.util.Set<String> embeddedChangedFields = new java.util.LinkedHashSet<>();
     private int embeddedFieldChangeDepth;
@@ -520,6 +528,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             case SectionNode section -> target.add(sections.placeSection(section.rowClass()));
             case org.ipro.form.builder.layout.EmbeddedListNode list -> target.add(
                 renderEmbeddedList(list, true, false));
+            case org.ipro.form.builder.layout.QueryListNode list -> target.add(renderQueryList(list, true, false));
             case ElementNode element -> renderElement(element, target);
         }
     }
@@ -528,6 +537,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         long count = target.getChildren().count();
         if (element.content() instanceof org.ipro.form.builder.layout.EmbeddedListNode list)
             target.add(renderEmbeddedList(list, element.visible(), element.readOnly()));
+        else if (element.content() instanceof org.ipro.form.builder.layout.QueryListNode list)
+            target.add(renderQueryList(list, element.visible(), element.readOnly()));
         else if (element.content() instanceof FieldNode field)
             renderField(field.fieldName(), field.labelOverride(), target, element.selectionVariant(), element.editorFactory());
         else renderNode(element.content(), target);
@@ -781,6 +792,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         Object value = binding.getValue();
         if (value == null || parts.length == 1) return value;
         return ColumnPath.resolve(layoutField(parts[0]).getJavaType(), parts[1]).getValue(value);
+    }
+
+    private Component renderQueryList(org.ipro.form.builder.layout.QueryListNode definition, boolean visible, boolean readOnly) {
+        var host = new EmbeddedListHost(definition, entityClass,
+                () -> java.util.Objects.requireNonNull(embeddedQueryListFactory, "Query list factory is not installed"),
+                this::embeddedFilterValue, visible, readOnly);
+        embeddedLists.add(host);
+        host.onVisibilityChanged(() -> {
+            if (!synchronizingEmbeddedLists) embeddedTabVisibility.forEach(Runnable::run);
+        });
+        return host;
     }
 
     private void synchronizeEmbeddedLists() {
@@ -1305,6 +1327,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             saveAndCloseCommand.setVisible(!readOnlyMode);
             updateSaveShortcut();
         }
+        updateWriteCommand();
         sections.setReadOnly(readOnlyMode);
         setReadOnlyNotice(reason == null ? "" : reason.noticeText());
     }
@@ -1471,6 +1494,27 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
 
     public void setOnCancel(Runnable onCancel) {
         this.onCancel = onCancel;
+        if (closeCommand != null) closeCommand.setVisible(onCancel != null);
+    }
+
+    /** Команда закрытия карточки. Хозяин подключает её отдельно от команд сохранения. */
+    public ItemForm<T> withCloseCommand() {
+        if (closeCommand == null) {
+            closeCommand = commands.add(itemCommandId("close"), "Закрыть", VaadinIcon.CLOSE_SMALL,
+                () -> { if (this.onCancel != null) this.onCancel.run(); }, 30).iconOnly();
+        }
+        closeCommand.setVisible(onCancel != null);
+        return this;
+    }
+
+    /** Сохранение без закрытия. Исход, уведомления и обновление заголовка обрабатывает хозяин. */
+    public void setOnWrite(Runnable onWrite) {
+        this.onWrite = onWrite;
+        updateWriteCommand();
+    }
+
+    private void updateWriteCommand() {
+        if (writeCommand != null) writeCommand.setVisible(!readOnlyMode && onWrite != null);
     }
 
     public Runnable getOnSave() {
@@ -1524,7 +1568,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     /**
      * Стандартные команды карточки на командной панели сверху (Д-ДФ10): «Записать и закрыть»
      * (primary, Ctrl+Enter; в режиме просмотра скрыта — порядок вызовов {@code setReadOnly} и
-     * этого метода не важен). Закрывающей «Отмены» нет: закрывают ✕ окна или вкладки и Esc.
+     * этого метода не важен), «Записать» без закрытия при наличии обработчика.
+     * «Закрыть» подключается независимо через {@link #withCloseCommand()}.
      * Служебные команды («История», «Скопировать ссылку», «Разработка») регистрируют сама форма
      * и её хосты в «Ещё».
      */
@@ -1535,11 +1580,19 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             saveAndCloseCommand.setVisible(!readOnlyMode);
             updateSaveShortcut();
         }
+        if (writeCommand == null) {
+            writeCommand = commands.add(itemCommandId("write"), "Записать", VaadinIcon.DISC,
+                () -> { if (!readOnlyMode && onWrite != null) onWrite.run(); }, 10);
+        }
+        updateWriteCommand();
         return this;
     }
 
     /** Команда панели карточки; ключ — часть {@link ActionId} вида {@code item.<key>}. */
     public FormCommand addCommand(String key, String title, VaadinIcon icon, Runnable handler) {
+        if ("reports".equals(key)) {
+            return commands.add(itemCommandId(key), title, icon, handler, 20);
+        }
         return commands.add(itemCommandId(key), title, icon, handler);
     }
 

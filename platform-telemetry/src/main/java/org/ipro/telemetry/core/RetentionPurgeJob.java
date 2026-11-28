@@ -1,12 +1,5 @@
 package org.ipro.telemetry.core;
 
-import java.io.IOException;
-import java.nio.file.FileVisitResult;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -21,7 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
  * Retention (этап 8): ежедневная очистка данных телеметрии по срокам
  * хранения. Удаляет из operation_log события (кроме SECURITY — 90 дней,
  * SECURITY — 1 год), агрегаты perf_stats (1 год), истёкшие окна
- * trace_settings и старые trace-файлы.
+ * trace_settings. Файловую систему не обходит и старые trace-файлы не удаляет.
  * <p>
  * Выполняется на планировщике (не UI/сервисный поток, MDC пуст, попадания в AOP
  * сервисного слоя нет); БД-операции обёрнуты в guard от рекурсии и батчатся
@@ -34,24 +27,28 @@ public class RetentionPurgeJob {
     private static final long MAX_EVENT_ROWS = 5_000_000;
 
     private final JdbcTemplate jdbc;
-    private final Path traceDir;
     private final int eventsDays;
     private final int securityDays;
     private final int statsDays;
-    private final int traceHours;
     private final int fieldAuditDays;
     private final AtomicBoolean running = new AtomicBoolean();
 
-    public RetentionPurgeJob(JdbcTemplate jdbc, String traceDir,
-                             int eventsDays, int securityDays, int statsDays, int traceHours,
+    public RetentionPurgeJob(JdbcTemplate jdbc,
+                             int eventsDays, int securityDays, int statsDays,
                              int fieldAuditDays) {
         this.jdbc = jdbc;
-        this.traceDir = traceDir == null || traceDir.isBlank() ? null : Paths.get(traceDir);
         this.eventsDays = eventsDays;
         this.securityDays = securityDays;
         this.statsDays = statsDays;
-        this.traceHours = traceHours;
         this.fieldAuditDays = fieldAuditDays;
+    }
+
+    /** Compatibility constructor; former file directory/expiry parameters have no effect. */
+    @Deprecated
+    public RetentionPurgeJob(JdbcTemplate jdbc, String ignoredTraceDir,
+                             int eventsDays, int securityDays, int statsDays, int ignoredFileTraceHours,
+                             int fieldAuditDays) {
+        this(jdbc, eventsDays, securityDays, statsDays, fieldAuditDays);
     }
 
     @Scheduled(cron = "${ipro.telemetry.retention.cron:0 0 3 * * *}")
@@ -66,7 +63,6 @@ public class RetentionPurgeJob {
             purgeStats(statsDays);
             purgeFieldAudit(fieldAuditDays);
             purgeTraceSettings();
-            purgeTraceFiles(traceHours);
         } catch (RuntimeException e) {
             log.error("retention job failed: {}", e.toString());
         } finally {
@@ -150,35 +146,4 @@ public class RetentionPurgeJob {
         }
     }
 
-    private void purgeTraceFiles(int hours) {
-        if (traceDir == null || hours <= 0 || !Files.exists(traceDir)) {
-            return;
-        }
-        long cutoff = System.currentTimeMillis() - (long) hours * 3600_000L;
-        final int[] removed = {0};
-        try {
-            Files.walkFileTree(traceDir, new SimpleFileVisitor<>() {
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    String name = file.getFileName().toString();
-                    if (name.startsWith("trace_") && name.endsWith(".txt")
-                            && attrs.lastModifiedTime().toMillis() < cutoff) {
-                        try {
-                            Files.deleteIfExists(file);
-                            removed[0]++;
-                        } catch (IOException e) {
-                            log.warn("purge: cannot delete trace file {}: {}", file, e.toString());
-                        }
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-            if (removed[0] > 0) {
-                log.info("purge: removed {} trace files (older than {}h)",
-                        removed[0], hours);
-            }
-        } catch (IOException e) {
-            log.warn("purge: trace-dir scan failed: {}", e.toString());
-        }
-    }
 }

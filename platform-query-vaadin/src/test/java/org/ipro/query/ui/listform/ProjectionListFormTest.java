@@ -105,12 +105,20 @@ class ProjectionListFormTest {
                 QueryListOptions.DEFAULT.withVariant("by-workshop"));
         var plain = new ProjectionListForm(environment(), spec(null), "receiving.receipts", null);
 
-        assertThat(byWorkshop.formKey()).isEqualTo("querylist.receiving.receipts.by-workshop");
-        assertThat(byNomenclature.formKey()).isEqualTo("querylist.receiving.receipts.by-nomenclature");
+        assertThat(byWorkshop.formKey()).isEqualTo("querylist.receiving.receipts:by-workshop");
+        assertThat(byNomenclature.formKey()).isEqualTo("querylist.receiving.receipts:by-nomenclature");
         assertThat(again.formKey()).isEqualTo(byWorkshop.formKey());
         assertThat(plain.formKey()).as("без варианта виды ключа общие").isEqualTo("querylist.receiving.receipts");
         assertThatThrownBy(() -> QueryListOptions.DEFAULT.withVariant("By Workshop"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aVariantCannotCollideWithADottedListKey() {
+        assertThat(QueryListOptions.DEFAULT.withVariant("by-workshop").formKey("receiving"))
+                .isNotEqualTo(QueryListOptions.DEFAULT.formKey("receiving.by-workshop"));
+        assertThat(QueryListOptions.DEFAULT.formKey("receiving.by-workshop"))
+                .isEqualTo("querylist.receiving.by-workshop");
     }
 
     @Test
@@ -193,6 +201,32 @@ class ProjectionListFormTest {
         assertThat(form.panel().grid()).as("Результат: %s", form.panel().failure()).isPresent();
         assertThat(form.panel().grid().orElseThrow().definition().rowKeyNullPolicy()).isEqualTo(NullKeyPolicy.ALLOW);
         assertThat(form.toolbarLabels()).contains("Создать").doesNotContain("Изменить");
+    }
+
+    @Test
+    void readOnlyEmbeddingBlocksWriteCommandsEvenWhenTheirServerListenersAreInvoked() {
+        var executed = new ArrayList<Command>();
+        var available = new QueryListCommands.Decision(true, null);
+        var actions = new QueryListCommands() {
+            public Decision decide(Command command, Long id) { return available; }
+            public Decision execute(Command command, Long id, Runnable refresh) { executed.add(command); return available; }
+        };
+        var form = new ProjectionListForm(environment(), spec(null).withCommandColumn("objectId"), "k", null);
+        form.configureCommands(Set.of(Command.CREATE, Command.OPEN, Command.EDIT, Command.DELETE), actions);
+        form.panel().run();
+        form.panel().grid().orElseThrow().getGrid().select(ROWS.getFirst());
+        var buttons = form.getComponentAt(1).getChildren().findFirst().orElseThrow().getChildren()
+                .map(Button.class::cast).toList();
+        form.setReadOnly(true);
+        for (var button : buttons) {
+            assertThat(button.isVisible()).isEqualTo(button.getText().equals("Открыть"));
+            button.click();
+        }
+        assertThat(executed).containsExactly(Command.OPEN);
+        form.setReadOnly(false);
+        var create = buttons.stream().filter(button -> button.getText().equals("Создать")).findFirst().orElseThrow();
+        assertThat(create.isVisible()).isTrue(); create.click();
+        assertThat(executed).containsExactly(Command.OPEN, Command.CREATE);
     }
 
     @Test

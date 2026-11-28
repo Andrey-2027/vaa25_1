@@ -13,6 +13,7 @@ import org.ipro.query.ReportContext;
 import org.ipro.report.ui.ReportContextFactory;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 
@@ -63,6 +64,7 @@ public class ReportPrintAction implements ActionHandler {
     private final UniDrCatalogGateway uniDrFiles;
     /** nullable: без порта UniDR-отчёт из списка не запускается. */
     private final UniDrRunLauncher uniDrRuns;
+    private final UtrCatalogGateway utr;
 
     /** Сборка без UniDR: модуль может быть выключен свойством {@code app.unidr.enabled}. */
     public ReportPrintAction(
@@ -72,18 +74,29 @@ public class ReportPrintAction implements ActionHandler {
         this(jrTemplateService, jrRuns, contextFactory, null, null);
     }
 
-    @Autowired
     public ReportPrintAction(
             JrxmlTemplateService jrTemplateService,
             JrxmlRunLauncher jrRuns,
             ReportContextFactory contextFactory,
             ObjectProvider<UniDrCatalogGateway> uniDrFiles,
             ObjectProvider<UniDrRunLauncher> uniDrRuns) {
+        this(jrTemplateService, jrRuns, contextFactory, uniDrFiles, uniDrRuns, null);
+    }
+
+    @Autowired
+    public ReportPrintAction(
+            JrxmlTemplateService jrTemplateService,
+            JrxmlRunLauncher jrRuns,
+            ReportContextFactory contextFactory,
+            ObjectProvider<UniDrCatalogGateway> uniDrFiles,
+            ObjectProvider<UniDrRunLauncher> uniDrRuns,
+            ObjectProvider<UtrCatalogGateway> utr) {
         this.jrTemplateService = jrTemplateService;
         this.jrRuns = jrRuns;
         this.contextFactory = contextFactory;
         this.uniDrFiles = uniDrFiles == null ? null : uniDrFiles.getIfAvailable();
         this.uniDrRuns = uniDrRuns == null ? null : uniDrRuns.getIfAvailable();
+        this.utr = utr == null ? null : utr.getIfAvailable();
     }
 
     @Override
@@ -119,6 +132,6 @@ public class ReportPrintAction implements ActionHandler {
     /** Выбор печатной формы и запуск. Точка расширения UI-проверок (как {@code openDialog} у кнопки). */
     protected void present(ReportContext context, ActionInvocation invocation) {
         new ReportPrintDialog(jrTemplateService, jrRuns,
-                uniDrFiles, uniDrRuns, Dialog::open).open(context);
+                uniDrFiles, uniDrRuns, utr, Dialog::open).open(context);
     }
 }

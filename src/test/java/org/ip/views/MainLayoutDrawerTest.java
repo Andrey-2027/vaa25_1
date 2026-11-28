@@ -61,7 +61,7 @@ class MainLayoutDrawerTest {
 
         var service = navs(layout, "drawer-service").getFirst();
         assertThat(service.getItems()).extracting(SideNavItem::getLabel)
-            .containsExactly("Конструктор запросов", "Диагностика", "Администрирование",
+            .containsExactly("Диагностика", "Администрирование",
                 "Структура сущностей", "Предметные области");
 
         var column = components(layout).filter(Div.class::isInstance).map(Div.class::cast)
@@ -73,10 +73,8 @@ class MainLayoutDrawerTest {
     void userWithoutAdminRoleDoesNotSeeTheAdministrativePartOfTheServiceBlock() {
         var layout = layoutFor("ROLE_USER");
 
-        var service = navs(layout, "drawer-service").getFirst();
-        assertThat(service.getItems()).extracting(SideNavItem::getLabel)
-            .containsExactly("Конструктор запросов");
-        assertThat(allLabels(layout)).doesNotContain("Диагностика", "Администрирование",
+        assertThat(navs(layout, "drawer-service")).isEmpty();
+        assertThat(allLabels(layout)).doesNotContain("Конструктор запросов", "Диагностика", "Администрирование",
             "Структура сущностей", "Предметные области");
     }
 

@@ -31,24 +31,35 @@ class ReportCardPrintCustomizationTest {
 
     @Test
     void persistedEntityCardGetsExactlyOneReportsCommandOnThePanel() {
-        ItemForm<?> form = form();
+        var form = form();
         customization().customizeItem(form, FormContext.builder(Printable.class).id(7L).build());
+        Printable saved = new Printable();
+        saved.setId(7L);
+        form.setEntity(saved);
 
         // Панель — потомок карточки: кнопка команды находится обходом дерева, как у любого компонента.
         assertThat(reportsButtons(form)).singleElement()
-            .satisfies(button -> assertThat(button.getText()).isEqualTo("Отчёты"));
+            .satisfies(button -> {
+                assertThat(button.getText()).isEmpty();
+                assertThat(button.getElement().getAttribute("aria-label")).isEqualTo("Отчёты");
+                assertThat(button.getTooltip().getText()).isEqualTo("Отчёты");
+            });
         assertThat(ItemFormReportActions.isInstalled(form)).isTrue();
         // В подвале карточки отчётной кнопки больше нет.
         assertThat(form.getFooter().getComponentCount()).isZero();
     }
 
     @Test
-    void newRecordAndNonEntityFormsAreSkipped() {
-        ItemForm<?> form = form();
+    void newRecordGetsReportsOnlyAfterTheFirstWriteAndNonEntityFormsAreSkipped() {
+        var form = form();
         customization().customizeItem(form, FormContext.builder(Printable.class).build());
 
-        assertThat(reportsButtons(form)).isEmpty();
-        assertThat(ItemFormReportActions.isInstalled(form)).isFalse();
+        assertThat(reportsButtons(form)).singleElement().satisfies(button -> assertThat(button.isVisible()).isFalse());
+        assertThat(ItemFormReportActions.isInstalled(form)).isTrue();
+        Printable saved = new Printable();
+        saved.setId(7L);
+        form.applyPersistedEntity(saved);
+        assertThat(reportsButtons(form)).singleElement().satisfies(button -> assertThat(button.isVisible()).isTrue());
         assertThat(customization().supports(Printable.class)).isTrue();
         assertThat(customization().supports(Plain.class)).isFalse();
         assertThat(customization().supports(NoIdentityEntity.class)).isFalse();
@@ -79,7 +90,8 @@ class ReportCardPrintCustomizationTest {
     private static List<Button> reportsButtons(Component root) {
         List<Button> found = new ArrayList<>();
         collect(root, found);
-        return found.stream().filter(button -> "Отчёты".equals(button.getText())).toList();
+        return found.stream().filter(button -> "Отчёты".equals(button.getText())
+            || "Отчёты".equals(button.getElement().getAttribute("aria-label"))).toList();
     }
 
     private static void collect(Component component, List<Button> found) {
@@ -95,7 +107,7 @@ class ReportCardPrintCustomizationTest {
             mock(ReportContextFactory.class));
     }
 
-    private static ItemForm<?> form() {
+    private static ItemForm<Printable> form() {
         EntityMetadataInfo metadata = mock(EntityMetadataInfo.class);
         doReturn(Printable.class).when(metadata).getEntityClass();
         when(metadata.getFormFields()).thenReturn(List.of());

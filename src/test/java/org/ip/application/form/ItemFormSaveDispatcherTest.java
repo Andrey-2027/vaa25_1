@@ -88,6 +88,7 @@ class ItemFormSaveDispatcherTest {
         assertThat(result.success()).isTrue();
         assertThat(((FormSaveResult.Success) result).saved()).isSameAs(saved);
         verify(service).save(entity);
+        verify(form).applyPersistedEntity(saved);
         verify(form).commitSnapshot();
     }
 
@@ -104,6 +105,38 @@ class ItemFormSaveDispatcherTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Metadata-driven aggregate adapter");
         verify(serviceLocator, never()).findService(any());
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void fallbackConsecutiveWritesUpdateTheSameRecordWithLatestVersion() {
+        var fallback = new ItemFormSaveDispatcher(ItemFormSaveHandlerRegistry.empty(), null, serviceLocator);
+        var form = new ItemForm<>(Workshop.class, List.of(), mock(org.ipro.form.FieldFactory.class));
+        form.initializeNewEntity(java.util.Map.of());
+        var service = mock(BaseService.class);
+        when(serviceLocator.findService(Workshop.class)).thenReturn(service);
+        var calls = new java.util.concurrent.atomic.AtomicLong();
+        when(service.save(any())).thenAnswer(call -> {
+            Workshop input = call.getArgument(0);
+            long version = calls.getAndIncrement();
+            if (version == 0) assertThat(input.getId()).isNull();
+            else {
+                assertThat(input.getId()).isEqualTo(91L);
+                assertThat(input.getVersion()).isEqualTo(version - 1);
+            }
+            var saved = new Workshop();
+            saved.setId(91L);
+            saved.setVersion(version);
+            return saved;
+        });
+        form.setSaveHandler((org.ipro.form.FormSaveHandler) fallback);
+
+        assertThat(form.save().success()).isTrue();
+        assertThat(form.isDirty()).isFalse();
+        assertThat(form.save().success()).isTrue();
+        assertThat(form.peekEntity().getId()).isEqualTo(91L);
+        assertThat(form.peekEntity().getVersion()).isEqualTo(1L);
+        assertThat(calls).hasValue(2);
     }
 
     private static final class ReceivingDocumentHandler

@@ -54,27 +54,32 @@ public class FieldAuditSelfTest implements ApplicationRunner {
         MDC.put(MdcKeys.USER, "system");
         String key = "selftest.field-audit." + System.currentTimeMillis();
         Object id;
-        try (OperationScope scope = telemetry.beginOperation("selftest:field-audit")) {
-            id = tx.execute(status -> {
-                jakarta.persistence.EntityManager em = entityManagerFactory.createEntityManager();
-                try {
-                    em.joinTransaction();
-                    // События PreInsert/PreUpdate срабатывают на persist/flush
-                    // (native SQL их НЕ порождает), поэтому тест идёт через entity API.
-                    // Сущность — платформенная (SettingValue): self-test не зависит
-                    // от домена приложения.
-                    org.ipro.settings.SettingValue value =
-                        new org.ipro.settings.SettingValue(key, "GLOBAL", 0L);
-                    value.setStringValue("before");
-                    em.persist(value);
-                    em.flush();
-                    value.setStringValue("after");
-                    em.flush();
-                    return value.getId();
-                } finally {
-                    em.close();
-                }
-            });
+        try (OperationScope scope = telemetry.beginMeasure("selftest:field-audit", java.util.Map.of("measurementKind", "selfTest"))) {
+            try {
+                id = tx.execute(status -> {
+                    jakarta.persistence.EntityManager em = entityManagerFactory.createEntityManager();
+                    try {
+                        em.joinTransaction();
+                        // События PreInsert/PreUpdate срабатывают на persist/flush
+                        // (native SQL их НЕ порождает), поэтому тест идёт через entity API.
+                        // Сущность — платформенная (SettingValue): self-test не зависит
+                        // от домена приложения.
+                        org.ipro.settings.SettingValue value =
+                            new org.ipro.settings.SettingValue(key, "GLOBAL", 0L);
+                        value.setStringValue("before");
+                        em.persist(value);
+                        em.flush();
+                        value.setStringValue("after");
+                        em.flush();
+                        return value.getId();
+                    } finally {
+                        em.close();
+                    }
+                });
+            } catch (RuntimeException | Error failure) {
+                scope.fail(failure);
+                throw failure;
+            }
         }
         verify(key, id);
         cleanup(key);
@@ -89,6 +94,7 @@ public class FieldAuditSelfTest implements ApplicationRunner {
                     (rs, rowNum) -> rs.getString(1), String.valueOf(id));
             if (payloads.isEmpty()) {
                 log.error("field-audit self-test FAILED: no change rows for SettingValue #{}", id);
+                recordVerificationFailure(new IllegalStateException("No field-audit changes for SettingValue #" + id));
                 return;
             }
             String payload = payloads.get(0);
@@ -99,9 +105,18 @@ public class FieldAuditSelfTest implements ApplicationRunner {
             } else {
                 log.error("field-audit self-test FAILED: unexpected payload for SettingValue #{}: {}",
                         id, payload);
+                recordVerificationFailure(new IllegalStateException("Unexpected field-audit payload for SettingValue #" + id));
             }
         } catch (RuntimeException e) {
             log.error("field-audit self-test FAILED: query error: {}", e.toString());
+            recordVerificationFailure(e);
+        }
+    }
+
+    private void recordVerificationFailure(RuntimeException failure) {
+        try (OperationScope scope = telemetry.beginMeasure("selftest:field-audit:verify",
+                java.util.Map.of("measurementKind", "selfTest"))) {
+            scope.fail(failure);
         }
     }
 

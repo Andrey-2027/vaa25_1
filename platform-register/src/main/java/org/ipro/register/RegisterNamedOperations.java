@@ -61,4 +61,16 @@ public final class RegisterNamedOperations {
         }
         return List.copyOf(operations);
     }
+
+    /** Declared owner for grouping operation titles without interpreting their localized text. */
+    public java.util.Optional<Class<?>> ownerType(String permissionId) {
+        for (RegisterDescriptor descriptor : registers.descriptors()) {
+            Class<?> type = descriptor.entityType();
+            if ((descriptor.keyChangeAllowed() && RegisterKeyChangePermissions.permissionId(type).equals(permissionId))
+                || (descriptor.keyWriteAllowed() && (RegisterKeyWritePermissions.setPermissionId(type).equals(permissionId)
+                    || RegisterKeyWritePermissions.deletePermissionId(type).equals(permissionId))))
+                return java.util.Optional.of(type);
+        }
+        return java.util.Optional.empty();
+    }
 }

@@ -172,6 +172,7 @@ public class ReportQueryEditor extends VerticalLayout {
     private Consumer<QueryDraft> changeListener = ignored -> { };
     private Consumer<QueryEditorAnalysis> analysisListener = ignored -> { };
     private boolean parametersVisible;
+    private boolean readOnly;
 
     /** Сущность → алиас из JPQL/анализа; используется для вставки полей. */
     private final Map<String, String> aliasesByEntity = new HashMap<>();
@@ -280,6 +281,28 @@ public class ReportQueryEditor extends VerticalLayout {
         return draft;
     }
 
+    /** Reference choices used by authoring screens, with the same metadata access as the editor. */
+    public Map<String, String> parameterEntityTypes() {
+        return Map.copyOf(entityCaptions);
+    }
+
+    /** A shared report exposes its query for inspection, without editing its definition. */
+    public void setReadOnly(boolean value) {
+        readOnly = value;
+        jpql.setReadOnly(value);
+        sliceDescription.setReadOnly(value);
+        formatButton.setEnabled(!value);
+        parametersButton.setEnabled(!value);
+        constructorButton.setEnabled(!value && constructorCatalog != null);
+        sliceButton.setEnabled(!value);
+        editQueryTextButton.setEnabled(!value);
+        transferParamsButton.setEnabled(!value);
+        catalogFilter.setVisible(!value);
+        catalog.getParent().ifPresent(parent -> parent.setVisible(!value));
+        parameterPanel.setEnabled(!value);
+        refreshQueryPresentation();
+    }
+
     /** Имена параметров, которые используются в тексте запроса, в порядке появления. */
     public List<String> usedParameterNames() {
         return new ArrayList<>(extractParameterNames(getJpql()));
@@ -346,7 +369,7 @@ public class ReportQueryEditor extends VerticalLayout {
         catalogService.useSharedCatalog(catalog, sliceRecipes);
         if (draft != null) restoreVisualParameters();
         refreshCatalog(); refreshAllRootsCache();
-        constructorButton.setEnabled(catalog != null && !catalog.roots().isEmpty());
+        constructorButton.setEnabled(!readOnly && catalog != null && !catalog.roots().isEmpty());
     }
 
     public void setRegisterSliceRecipes(RegisterSliceReportTemplates recipes) {
@@ -770,7 +793,7 @@ public class ReportQueryEditor extends VerticalLayout {
     }
 
     private void configureEditor() {
-        sliceDescription.setReadOnly(false);
+        sliceDescription.setReadOnly(readOnly);
         sliceDescription.setValueChangeMode(ValueChangeMode.EAGER);
         sliceDescription.addValueChangeListener(event -> {
             if (event.isFromClient() && !writingShortQuery) {
@@ -1007,14 +1030,14 @@ public class ReportQueryEditor extends VerticalLayout {
         }
         sliceDescription.setVisible(compactSlice && !generatedQueryVisible);
         jpql.setVisible(!compactSlice || generatedQueryVisible);
-        jpql.setReadOnly(compactSlice && !editingGeneratedQuery);
+        jpql.setReadOnly(readOnly || compactSlice && !editingGeneratedQuery);
         jpql.setLabel(compactSlice ? "Сформированный запрос" : "JPQL");
         generatedQueryButton.setVisible(compactSlice);
         generatedQueryButton.setText(generatedQueryVisible ? "Показать краткий запрос" : "Показать сформированный запрос");
         editQueryTextButton.setVisible(compactSlice && generatedQueryVisible && !editingGeneratedQuery);
         formatButton.setVisible(!compactSlice || generatedQueryVisible);
         activeAlias.setVisible(!compactSlice || editingGeneratedQuery);
-        catalog.setEnabled(!compactSlice || editingGeneratedQuery);
+        catalog.setEnabled(!readOnly && (!compactSlice || editingGeneratedQuery));
     }
 
     private void refreshCatalog() {

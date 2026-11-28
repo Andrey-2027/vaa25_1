@@ -50,10 +50,14 @@ public final class UniDrRunDialog extends Dialog {
     }
     UniDrRunDialog(UniDrDefinition snapshot,UniDrRunService runs,UniDrReferenceCatalog references,UniDrQueryUiSupport queries,
                    UniDrSourceCatalog catalog,Clock clock,ZoneId zone,Values values,ReportContext context) {
+        this(snapshot, runs, references, queries, catalog, clock, zone, values, context, () -> {});
+    }
+    UniDrRunDialog(UniDrDefinition snapshot,UniDrRunService runs,UniDrReferenceCatalog references,UniDrQueryUiSupport queries,
+                   UniDrSourceCatalog catalog,Clock clock,ZoneId zone,Values values,ReportContext context, Runnable requireAccess) {
         this.context=context;
         definition=snapshot;this.values=values;this.clock=clock;this.zone=zone;this.queries=queries;this.references=references;this.catalog=catalog;
         validator=new UniDrDefinitionValidator(catalog);
-        resolver=new UniDrRunParameterResolver(validator);controller=new UniDrRunController(runs);
+        resolver=new UniDrRunParameterResolver(validator);controller=new UniDrRunController(runs, requireAccess);
         setHeaderTitle("Запуск: "+snapshot.title());setWidth("min(650px, 96vw)");
         inputs.setPadding(false);errors.getElement().setAttribute("role","alert");status.getElement().setAttribute("role","status");
         buildInputs();add(inputs,status,errors);
@@ -121,7 +125,8 @@ public final class UniDrRunDialog extends Dialog {
         while(error instanceof CompletionException && error.getCause()!=null)error=error.getCause();
         run.setEnabled(true);cancel.setVisible(false);status.setText("Отчёт не сформирован");
         if(error instanceof UniDrValidationException invalid)errors.setText(String.join("\n",invalid.issues().stream().map(issue->issue.message()).distinct().toList()));
-        else if(error instanceof UniDrRunException || error instanceof IllegalArgumentException)errors.setText(error.getMessage());
+        else if(error instanceof UniDrRunException || error instanceof IllegalArgumentException
+                || error instanceof org.ipro.unidr.store.UniDrFileStore.StoreException)errors.setText(error.getMessage());
         else {org.slf4j.LoggerFactory.getLogger(getClass()).warn("UniDR run failed",error);errors.setText("Не удалось сформировать отчёт. Проверьте настройку и повторите запуск");}
     }
     void poll(){controller.poll();}

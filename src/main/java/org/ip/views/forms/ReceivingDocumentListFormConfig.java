@@ -15,9 +15,13 @@ import org.springframework.stereotype.Component;
 @SelectionColumns({"id","number","date","journal.code","receivingWorkshop.code", "transferringWorkshop", "transferringWorkshop.name"})
 public class ReceivingDocumentListFormConfig implements ListFormCustomization {
     public static final String WORKSHOP_INCOMING = "workshop-incoming";
+    public static final String WORKSHOP_DETAIL_INCOMING = "workshop-detail-incoming";
     @Override public Class<?> entityClass() { return ReceivingDocument.class; }
     @Override public void configure(ListFormVariants l) {
         l.addColumns(WORKSHOP_INCOMING, "number", "date", "journal", "transferringWorkshop");
+        // The detail follows the workshop immediately; RLS still restricts allowed journals.
+        l.addColumns(WORKSHOP_DETAIL_INCOMING, "number", "date", "journal", "transferringWorkshop");
+        l.contextFilters(WORKSHOP_DETAIL_INCOMING, java.util.List.of());
         l.customize(WORKSHOP_INCOMING, (form, context) -> {
             form.getGrid().setEmptyStateText(
                 "Входящих накладных пока нет. Создайте накладную или измените отборы.");

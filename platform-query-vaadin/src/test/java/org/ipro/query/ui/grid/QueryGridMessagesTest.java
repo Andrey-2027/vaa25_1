@@ -77,6 +77,14 @@ class QueryGridMessagesTest {
     }
 
     @Test
+    void retainedLimitExplainsThatOtherFormsMustBeClosed() {
+        var failure = QueryGridFailure.of(new QueryReadRefusedException(
+                QueryReadRefusedException.Reason.MATERIALIZATION_LIMIT, "limit"), spec(), 30_000);
+        assertThat(failure.kind()).isEqualTo(QueryGridFailure.Kind.QUOTA_BUSY);
+        assertThat(failure.message()).contains("Закройте").doesNotContain("через минуту");
+    }
+
+    @Test
     void timeoutIsFoundInsideTheCauseChain() {
         var timeout = new RuntimeException("wrapped", new RuntimeException(new SQLException("canceled", "57014")));
 

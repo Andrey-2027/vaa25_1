@@ -1,5 +1,7 @@
 package org.ipro.unidr.run;
 
+import org.ipro.rls.AccessGrantVersion;
+
 import org.ipro.unidr.query.UniDrQueryService;
 import org.ipro.unidr.render.UniDrReportCompiler;
 import org.ipro.unidr.render.UniDrRenderedReport;
@@ -40,6 +42,7 @@ public final class UniDrRunService {
 
     public Ticket submit(UniDrRunRequest request) {
         String owner = access.requireUser();
+        long revision = AccessGrantVersion.current();
         var now=clock.instant();queries.validateRequest(request,now,owner);
         var slot = quota.tryAcquire(0);
         if (slot == null) throw new UniDrRunException(UniDrRunException.Code.BUSY, quota.busyMessage());
@@ -54,6 +57,10 @@ public final class UniDrRunService {
                     var print = data.source()==null?compiler.compile(request.definition(), data.dataset()):compiler.compile(request.definition(),data.dataset(),data.source());
                     access.requireOwner(owner);
                     var rendered = new UniDrRenderedReport(print, request.definition().title(), owner, access, exporter);
+                    if (revision != AccessGrantVersion.current()) {
+                        throw new UniDrRunException(UniDrRunException.Code.ACCESS_DENIED,
+                                "Права изменились. Сформируйте отчёт заново.");
+                    }
                     ticket.future.complete(new UniDrRunResult(UUID.randomUUID(), owner, request.definition(), now, clock.instant(), data, rendered));
                 } catch (Throwable failure) { ticket.future.fail(failure); }
                 finally { slot.release(); }

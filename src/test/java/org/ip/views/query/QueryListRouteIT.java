@@ -158,6 +158,36 @@ class QueryListRouteIT {
     }
 
     @Test
+    void emptyOptionalParameterRunsThroughTheRealRouteCompilerAndGrid() {
+        UI.setCurrent(new UI());
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String reader = "fq-review-reader-" + suffix;
+        String code = "FQ-OPTIONAL-" + suffix;
+        grant(reader, journal(code));
+        login("fq-review-admin", true);
+        var definition = new QueryListDefinition("optional." + suffix, "Необязательный параметр",
+                new QueryDefinition("select j.id as journalId, j.code as code from Journal j "
+                        + "where (:prefix is null or j.code like :prefix)", null, null, null,
+                        List.of(new org.ipro.query.model.QueryParameter("prefix"))),
+                null, null, null, Set.of(), QueryProvenance.REGISTERED);
+        var saved = lists.create(definition, true);
+        try {
+            login(reader, false);
+            var form = enter(definition.key());
+            assertThat(codes(form)).containsExactly(code);
+            form.panel().parameterFields().setValue("prefix", "absent");
+            form.panel().run();
+            assertThat(codes(form)).isEmpty();
+            form.panel().parameterFields().setValue("prefix", "");
+            form.panel().run();
+            assertThat(codes(form)).containsExactly(code);
+        } finally {
+            login("fq-review-admin", true);
+            lists.delete(saved.key(), saved.version());
+        }
+    }
+
+    @Test
     void routeReadsEachUsersRowsAndRestoresSavedViewWithoutUtr() {
         UI.setCurrent(new UI());
         assertThat(context.getBeansOfType(org.ipro.utr.UtrFileStore.class)).isEmpty();

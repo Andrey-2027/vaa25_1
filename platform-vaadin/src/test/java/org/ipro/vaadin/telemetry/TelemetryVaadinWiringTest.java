@@ -394,4 +394,83 @@ class TelemetryVaadinWiringTest {
         assertThat(TelemetryBridge.getSink()).isNull();
         verify(disappearing, times(1)).acceptDurable(any(TelemetryEvent.class));
     }
+
+    @Test
+    void uiErrorsUseTheSharedStructuredPayloadOnTheDurablePath() {
+        EventSink sink = mock(EventSink.class);
+        TelemetryBridge.setSink(sink);
+        try {
+            var root = new java.sql.SQLException("unique key", "23505");
+            var failure = new IllegalStateException("save failed", root);
+            new TelemetryErrorHandler().error(new ErrorEvent(failure));
+
+            var recorded = org.mockito.ArgumentCaptor.forClass(TelemetryEvent.class);
+            verify(sink).acceptDurable(recorded.capture());
+            TelemetryEvent event = recorded.getValue();
+            assertThat(event.type()).isEqualTo(org.ipro.telemetry.api.EventType.ERROR);
+            assertThat(event.operation()).isEqualTo("ui:error");
+            assertThat(event.errorMessage()).isEqualTo("java.lang.IllegalStateException: save failed");
+            assertThat(org.ipro.telemetry.api.OperationDetailsReader.readError(event.payload()))
+                    .isEqualTo(org.ipro.telemetry.api.ErrorDetails.capture(failure));
+        } finally {
+            TelemetryBridge.clearSink(sink);
+        }
+    }
+
+    @Test
+    void actionTraceAndUiWrappersShareOneOccurrenceAndNextRequestStartsClean() throws Exception {
+        EventSink sink = mock(EventSink.class);
+        List<TelemetryEvent> events = new ArrayList<>();
+        org.mockito.Mockito.doAnswer(call -> { events.add(call.getArgument(0)); return null; })
+                .when(sink).acceptDurable(any(TelemetryEvent.class));
+        org.mockito.Mockito.doAnswer(call -> { events.add(call.getArgument(0)); return null; })
+                .when(sink).accept(any(TelemetryEvent.class));
+        TelemetryBridge.setSink(sink);
+        try {
+            String sharedTrace = "43e5d53d-a1b1-4c8e-837e-86d543a14cd7";
+            var failure = new IllegalStateException("same message");
+            var ui = new TelemetryErrorHandler();
+            var filter = new org.ipro.telemetry.core.TraceRequestFilter(null);
+            var operation = new org.ipro.telemetry.core.OperationContext(
+                    new org.ipro.telemetry.core.PerfCounterStore(60), () -> "tester", completed -> {
+                        new org.ipro.telemetry.core.SlowOperationHandler(500, 5, sink).onOperationComplete(completed);
+                        new org.ipro.telemetry.core.TraceDumpHandler(sink, 5).onOperationComplete(completed);
+                    }, 500);
+            filter.doFilter(requestWithTrace(sharedTrace), new org.springframework.mock.web.MockHttpServletResponse(),
+                    (request, response) -> {
+                        try (var scope = operation.beginOperation("save")) {
+                            operation.currentOperation().setTraceActive(true);
+                            ui.error(new ErrorEvent(new IllegalStateException("same message")));
+                            scope.fail(failure);
+                        }
+                        assertThat(operation.currentOperation()).isNull();
+                        ui.error(new ErrorEvent(new IllegalArgumentException("UI wrapper", failure)));
+                        ui.error(new ErrorEvent(new RuntimeException("outer wrapper", failure)));
+                    });
+            filter.doFilter(requestWithTrace(sharedTrace), new org.springframework.mock.web.MockHttpServletResponse(),
+                    (request, response) -> ui.error(new ErrorEvent(failure)));
+
+            assertThat(events).extracting(TelemetryEvent::operation)
+                    .containsExactly("ui:error", "save", "save", "ui:error", "ui:error", "ui:error");
+            var occurrences = events.stream().map(TelemetryEvent::payload)
+                    .map(org.ipro.telemetry.api.OperationDetailsReader::readOccurrence).toList();
+            assertThat(occurrences).doesNotContainNull();
+            var first = occurrences.get(1);
+            assertThat(occurrences.subList(1, 5)).containsOnly(first);
+            assertThat(first.operationId()).isNotBlank();
+            assertThat(occurrences.getFirst().operationId()).isEqualTo(first.operationId());
+            assertThat(occurrences.getFirst().occurrenceId()).isNotEqualTo(first.occurrenceId());
+            assertThat(occurrences.getLast().occurrenceId()).isNotEqualTo(first.occurrenceId());
+            assertThat(occurrences.getLast().operationId()).isNull();
+            assertThat(events).extracting(TelemetryEvent::traceId).containsOnly(sharedTrace);
+        } finally {
+            TelemetryBridge.clearSink(sink);
+        }
+    }
+
+    private org.springframework.mock.web.MockHttpServletRequest requestWithTrace(String trace) {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader("X-Trace-Id", trace);
+        return request;
+    }
 }

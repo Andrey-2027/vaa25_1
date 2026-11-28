@@ -6,6 +6,9 @@ import org.ip.model.User;
 import org.ipro.rls.AccessGrantRepository;
 import org.ip.repository.RoleRepository;
 import org.ip.repository.UserRepository;
+import org.ip.reports.ReportRights;
+import org.ipro.unidr.store.UniDrFileStore;
+import org.ipro.utr.UtrFileStore;
 import org.ipro.rls.AccessService;
 import org.ipro.rls.RlsDimensionKind;
 import org.ipro.rls.RlsDimensionRegistry;
@@ -50,6 +53,11 @@ public class AccessGrantAdminService {
 
     @org.springframework.beans.factory.annotation.Autowired
     private org.ip.persistence.access.PermissionSubjectLock permissionSubjectLock;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<UtrFileStore> utrReports;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<UniDrFileStore> uniDrReports;
 
     /**
      * Три флага прав; все false = записи гранта нет вообще (нет доступа). При сохранении
@@ -116,8 +124,10 @@ public class AccessGrantAdminService {
      */
     public List<String> availableDimensions() {
         var all = new TreeSet<>(dimensionRegistry.grantValueDimensions());
+        if (utrReports != null && utrReports.getIfAvailable() != null) all.add(ReportRights.UTR_DOCUMENT);
+        if (uniDrReports != null && uniDrReports.getIfAvailable() != null) all.add(ReportRights.UNIDR_DOCUMENT);
         for (String dimension : dimensionRegistry.dimensions()) {
-            if (dimensionRegistry.kindOf(dimension) == RlsDimensionKind.CHECK_ONLY) {
+            if (!ReportRights.isDocument(dimension) && dimensionRegistry.kindOf(dimension) == RlsDimensionKind.CHECK_ONLY) {
                 all.add(dimension);
             }
         }
@@ -125,6 +135,8 @@ public class AccessGrantAdminService {
     }
 
     public RlsDimensionKind kindOf(String dimension) {
+        // The matrix edits grants per report even though file-backed checks have no Hibernate filter.
+        if (ReportRights.isDocument(dimension)) return RlsDimensionKind.FILTERABLE;
         return dimensionRegistry.kindOf(dimension);
     }
 
@@ -176,6 +188,8 @@ public class AccessGrantAdminService {
      * появилось требование «чтения» для операции, которое решает не она.</p>
      */
     public GrantFlags expressibleFlags(String dimension) {
+        if (ReportRights.isDocument(dimension)) return new GrantFlags(true, true, false);
+        if (ReportRights.isCreation(dimension)) return new GrantFlags(false, true, false);
         if (isOperationDimension(dimension)) {
             return operationGrantFlags(operationsOf(dimension));
         }
@@ -212,6 +226,16 @@ public class AccessGrantAdminService {
 
     /** Все записи FILTERABLE-измерения, выведенные из metadata, без RLS текущего админа. */
     public List<ValueRow> allValues(String dimension) {
+        if (ReportRights.UTR_DOCUMENT.equals(dimension)) {
+            var files = utrReports.getIfAvailable();
+            return files == null ? List.of() : files.list(null).stream()
+                    .map(entry -> new ValueRow(entry.id(), Long.toString(entry.id()), entry.title())).toList();
+        }
+        if (ReportRights.UNIDR_DOCUMENT.equals(dimension)) {
+            var files = uniDrReports.getIfAvailable();
+            return files == null ? List.of() : files.list(null).stream()
+                    .map(entry -> new ValueRow(entry.id(), Long.toString(entry.id()), entry.name())).toList();
+        }
         if (dimensionRegistry.kindOf(dimension) != RlsDimensionKind.FILTERABLE) {
             throw new IllegalArgumentException("CHECK_ONLY dimension has no value catalog: " + dimension);
         }
@@ -243,6 +267,14 @@ public class AccessGrantAdminService {
                            Map<Long, GrantFlags> desiredByValueId) {
         permissionSubjectLock.acquire(subjectType, subjectKey);
         requireRegisteredEntityKey(dimension);
+        if (ReportRights.isDocument(dimension)) {
+            var reportIds = allValues(dimension).stream().map(ValueRow::id).collect(Collectors.toSet());
+            desiredByValueId.forEach((id, flags) -> {
+                if (flags.delete() || (flags.read() || flags.update()) && !reportIds.contains(id)) {
+                    throw new IllegalArgumentException("Недопустимые права на отчёт");
+                }
+            });
+        }
         if (isOperationDimension(dimension) || isC5ReadDimension(dimension)) {
             throw new IllegalArgumentException("C5 permission '" + dimension
                 + "' has no value-scoped grants; edit its independent flags with saveSingleGrant");
@@ -310,6 +342,7 @@ public class AccessGrantAdminService {
                                 GrantFlags flags) {
         permissionSubjectLock.acquire(subjectType, subjectKey);
         requireRegisteredEntityKey(dimension);
+        if (ReportRights.isDocument(dimension)) throw new IllegalArgumentException("Укажите конкретный отчёт");
         if (dimension != null && dimension.startsWith("ATTR:")) {
             throw new IllegalArgumentException("Права на поля отменены; настраивайте доступ к сущности");
         }

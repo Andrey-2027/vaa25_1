@@ -32,4 +32,9 @@ class UniDrDownloadsTest {
         when(exporter.export(print,ReportExportFormat.PDF)).thenThrow(new IllegalStateException("SQL secret"));
         var response=downloads.response(ReportExportFormat.PDF);assertThat(response.getError()).isEqualTo(500);assertThat(response.getErrorMessage()).doesNotContain("secret");
     }
+    @Test void changedDataGrantsInvalidateEvenPreviouslyGeneratedBytes() {
+        assertThat(downloads.response(ReportExportFormat.PDF).getInputStream()).isNotNull();
+        org.ipro.rls.AccessGrantVersion.bump();
+        assertThat(downloads.response(ReportExportFormat.PDF).getError()).isEqualTo(403);
+    }
 }

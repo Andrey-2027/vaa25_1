@@ -37,7 +37,7 @@ public class RestRlsResolverAutoConfiguration {
     @Bean
     RestAwareRlsReadableIdsResolver restAwareRlsReadableIdsResolver(
             ObjectProvider<RestReadableIdsCache> requestCacheProvider,
-            ObjectProvider<RlsReadableIdsCache> sessionCacheProvider) {
-        return new RestAwareRlsReadableIdsResolver(requestCacheProvider, sessionCacheProvider);
+            ObjectProvider<RlsReadableIdsCache> sessionCacheProvider, ObjectProvider<org.ipro.rls.AccessService> accessService) {
+        return new RestAwareRlsReadableIdsResolver(requestCacheProvider, sessionCacheProvider, accessService.getIfAvailable());
     }
 }

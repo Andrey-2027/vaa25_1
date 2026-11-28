@@ -129,6 +129,7 @@ API org.ipro.form.action.ActionRequirement
 API org.ipro.form.action.ActionSurface
 API org.ipro.form.action.ActionDecision
 API org.ipro.form.action.ActionResolvers
+API org.ipro.form.action.ReadOnlyReason
 API org.ipro.form.action.NavigationCommandAvailability
 API org.ipro.form.action.CrudAction
 API org.ipro.form.builder.FormBehavior
@@ -243,7 +244,13 @@ API org.ipro.settings.SettingsRegistry.GroupInfo
 API org.ipro.settings.SettingsService
 API org.ipro.settings.setting.Setting
 API org.ipro.settings.setting.SettingsGroup
+API org.ipro.telemetry.api.ErrorDetails
+API org.ipro.telemetry.api.EventType
 API org.ipro.telemetry.api.Measured
+API org.ipro.telemetry.api.OperationDetails
+API org.ipro.telemetry.api.OperationDetailsReader
+API org.ipro.telemetry.api.OperationTimeline
+API org.ipro.telemetry.api.ServiceTimeline
 API org.ipro.telemetry.api.TraceService
 API org.ipro.telemetry.api.UserContext
 # C5.8e: шов владельца свойства, которое generic-запись не переносит. Приложение его реализует
@@ -420,6 +427,7 @@ API org.ipro.query.GuardResult
 API org.ipro.query.QueryReadRefusedException
 API org.ipro.query.JpqlParameters
 API org.ipro.query.QueryBuilderMetadataCatalog
+API org.ipro.query.QueryProjectionCompiler
 API org.ipro.query.QuerySnapshotService
 API org.ipro.query.ReportContext
 API org.ipro.query.ReportPreviewService
@@ -449,6 +457,16 @@ API org.ipro.query.ui.grid.QueryGridState
 SPI org.ipro.query.ui.grid.QueryReferenceOpener
 SPI org.ipro.query.ui.grid.QueryTaskRunner
 API org.ipro.query.ui.listform.ProjectionListForm
+API org.ipro.query.ui.listform.QueryLists
+SPI org.ipro.query.list.QueryListDeclaration
+# FQ-9: declared query-list metadata and the application form/query bridge.
+API org.ipro.filtergrid.projection.ProjectionExecutionMode
+API org.ipro.filtergrid.projection.QueryProvenance
+API org.ipro.query.model.QueryParameterKind
+API org.ipro.form.builder.layout.QueryListNode
+API org.ipro.form.builder.layout.SelectionValue
+SPI org.ipro.form.registry.EmbeddedListContent
+SPI org.ipro.form.registry.EmbeddedQueryListFactory
 API org.ipro.query.ui.listform.QueryListOptions
 SPI org.ipro.query.ui.listform.QueryListCommands
 SPI org.ipro.query.ui.listform.QueryListViews
@@ -489,6 +507,7 @@ API org.ipro.unidr.source.UniDrSourceDefinition
 API org.ipro.unidr.store.UniDrCatalogContributor
 API org.ipro.unidr.store.UniDrFileStore
 API org.ipro.unidr.ui.UniDrRunDialogFactory
+API org.ipro.unidr.ui.UniDrView
 
 # ET6 semantic classification
 
@@ -519,3 +538,15 @@ API org.ipro.navigation.NavigationStructure.Entry
 API org.ipro.navigation.NavigationImportance
 API org.ipro.navigation.NavigationConflictException
 API org.ipro.rls.RlsReadGate
+
+# FQ-5: табличный отчёт и необязательные порты входа.
+SPI org.ipro.query.ui.editor.QueryTableReportOpener
+SPI org.ipro.report.ui.utr.UtrCatalogGateway
+API org.ipro.report.catalog.ReportCatalogItem
+SPI org.ipro.report.catalog.ReportDocumentAccess
+API org.ipro.utr.UtrCatalogContributor
+API org.ipro.utr.UtrExportService
+API org.ipro.utr.UtrFileStore
+API org.ipro.utr.UtrStoreException
+API org.ipro.utr.ui.UtrUiEnvironment
+API org.ipro.utr.ui.UtrEditorPanel

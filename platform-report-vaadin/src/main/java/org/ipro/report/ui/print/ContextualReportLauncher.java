@@ -6,6 +6,7 @@ import org.ipro.query.ReportContext;
 import org.ipro.jr.service.JrxmlTemplateService;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
 
 import java.util.function.Supplier;
 
@@ -27,6 +28,7 @@ public class ContextualReportLauncher extends Button {
     private final JrxmlRunLauncher jrRuns;
     private final UniDrCatalogGateway uniDrFiles;
     private final UniDrRunLauncher uniDrRuns;
+    private final UtrCatalogGateway utr;
 
     public ContextualReportLauncher(
             Supplier<ReportContext> contextSupplier,
@@ -44,19 +46,27 @@ public class ContextualReportLauncher extends Button {
             JrxmlRunLauncher jrRuns,
             UniDrCatalogGateway uniDrFiles,
             UniDrRunLauncher uniDrRuns) {
+        this(caption, contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, null);
+    }
+
+    ContextualReportLauncher(
+            String caption, Supplier<ReportContext> contextSupplier, JrxmlTemplateService jrTemplateService,
+            JrxmlRunLauncher jrRuns, UniDrCatalogGateway uniDrFiles, UniDrRunLauncher uniDrRuns,
+            UtrCatalogGateway utr) {
         super(caption);
         this.contextSupplier = contextSupplier;
         this.jrTemplateService = jrTemplateService;
         this.jrRuns = jrRuns;
         this.uniDrFiles = uniDrFiles;
         this.uniDrRuns = uniDrRuns;
+        this.utr = utr;
         addClickListener(event -> printDialog().open(contextSupplier.get()));
     }
 
     /** Диалог выбора печатной формы с теми же зависимостями, что получила кнопка. */
     protected ReportPrintDialog printDialog() {
         return new ReportPrintDialog(jrTemplateService, jrRuns,
-                uniDrFiles, uniDrRuns, this::openDialog);
+                uniDrFiles, uniDrRuns, utr, this::openDialog);
     }
 
     /**

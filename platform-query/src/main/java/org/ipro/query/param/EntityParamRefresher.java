@@ -63,9 +63,7 @@ public class EntityParamRefresher {
         return entityManager
             .createQuery("select e from " + entityName + " e where e.id = :id", entityClass)
             .setParameter("id", id)
-            .getResultStream()
-            .findFirst()
-            .orElse(null);
+            .getSingleResultOrNull();
     }
 
     private String entityName(Class<?> entityClass) {

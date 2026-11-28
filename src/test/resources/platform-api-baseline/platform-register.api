@@ -137,6 +137,7 @@ class public final org.ipro.register.RegisterKeyWrites
 class public final org.ipro.register.RegisterNamedOperations
   ctor public(org.ipro.register.RegisterRegistry)
   method public java.util.List<org.ipro.register.RegisterNamedOperations$Operation> operations()
+  method public java.util.Optional<java.lang.Class<?>> ownerType(java.lang.String)
 
 class public final org.ipro.register.RegisterPeriodListener
   ctor public()

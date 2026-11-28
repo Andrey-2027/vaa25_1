@@ -140,6 +140,7 @@ class EmbeddedListRuntimeIT {
         previousUi=UI.getCurrent(); previousSession=VaadinSession.getCurrent();
         var session=mock(VaadinSession.class);
         when(session.getService()).thenReturn(mock(VaadinService.class, RETURNS_DEEP_STUBS));
+        when(session.getConfiguration()).thenReturn(mock(com.vaadin.flow.function.DeploymentConfiguration.class));
         when(session.getState()).thenReturn(VaadinSessionState.OPEN);
         when(session.hasLock()).thenReturn(true); when(session.getLockInstance()).thenReturn(new ReentrantLock());
         Map<Class<?>,Object> attributes=new HashMap<>();
@@ -249,8 +250,10 @@ class EmbeddedListRuntimeIT {
         var portable=list.captureViewState();
         assertThat(portable.toJson()).doesNotContain("receivingWorkshop");
         list.setContextFilter("journal",journal);
-        try(var dialogs=mockConstruction(com.vaadin.flow.component.dialog.Dialog.class)) {
-            list.getAddButton().click(); assertThat(dialogs.constructed()).hasSize(1);
+        {
+            list.getAddButton().click();
+            ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+            assertThat(ui.getChildren().filter(org.ipro.form.DialogForm.class::isInstance).toList()).hasSize(1);
             assertThat(action.child).isNotNull();
             assertThat(action.child.<Workshop>entityField("receivingWorkshop").getValue().getId()).isEqualTo(first.getId());
             assertThat(action.child.<Journal>entityField("journal").getValue().getId()).isEqualTo(journal.getId());
@@ -319,8 +322,10 @@ class EmbeddedListRuntimeIT {
         list.setContextFilter("journal",journal);
         assertThat(list.getAddButton().isEnabled()).isTrue();
         Long childId;
-        try(var dialogs=mockConstruction(com.vaadin.flow.component.dialog.Dialog.class)) {
-            list.getAddButton().click(); assertThat(dialogs.constructed()).hasSize(1);
+        {
+            list.getAddButton().click();
+            ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+            assertThat(ui.getChildren().filter(org.ipro.form.DialogForm.class::isInstance).toList()).hasSize(1);
             var child=action.child; assertThat(child).isNotNull();
             assertThat(child.<Workshop>entityField("receivingWorkshop").getValue().getId()).isEqualTo(parent.getId());
             assertThat(child.<Journal>entityField("journal").getValue().getId()).isEqualTo(journal.getId());

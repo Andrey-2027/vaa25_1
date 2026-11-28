@@ -73,6 +73,8 @@ public class UserRoleAssignmentPermission implements InitializingBean, NamedOper
         this.currentUser = Objects.requireNonNull(currentUser, "currentUser must not be null");
     }
 
+    @Override public Class<?> objectType() { return User.class; }
+
     @Override
     public String permissionId() {
         return PERMISSION_ID;

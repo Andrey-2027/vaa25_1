@@ -34,6 +34,45 @@ import static org.mockito.Mockito.when;
 class ReportCatalogViewTest {
 
     @Test
+    void utrIsOfferedOnlyWhenItsSwitchAndGatewayArePresent() {
+        var gateway = mock(org.ipro.report.ui.utr.UtrCatalogGateway.class);
+        ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(gateway);
+        var enabled = new ReportCatalogView(catalog(), new ReportTypeAvailability(false, false, true),
+                mock(JrxmlTemplateService.class), null, null, null, provider);
+        assertThat(enabled.offeredTypes()).containsExactly(ReportEngineType.UTR);
+        var absent = new ReportCatalogView(catalog(), new ReportTypeAvailability(false, false, true),
+                mock(JrxmlTemplateService.class), null, null, null, null);
+        assertThat(absent.offeredTypes()).isEmpty();
+    }
+
+    @Test
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void aTabularReportCanBeRunButHasNoCopyOrDefinitionExportInTheCatalog() {
+        var gateway = mock(org.ipro.report.ui.utr.UtrCatalogGateway.class);
+        ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway> provider = mock(ObjectProvider.class);
+        when(provider.getIfAvailable()).thenReturn(gateway);
+        var item = new ReportCatalogItem(17L, ReportEngineType.UTR, "Табличный отчёт", null, true, false);
+        var catalog = mock(ReportCatalogService.class);
+        when(catalog.findAll(any(), anyBoolean())).thenReturn(List.of(item));
+        var view = new ReportCatalogView(catalog, new ReportTypeAvailability(false, false, true),
+                mock(JrxmlTemplateService.class), null, null, null, provider);
+        Grid<ReportCatalogItem> grid = (Grid) descendants(view, Grid.class).getFirst();
+        grid.select(item);
+        assertThat(button(view, "Создать копию").isVisible()).isFalse();
+        assertThat(button(view, "Экспорт JSON").isVisible()).isFalse();
+        assertThat(button(view, "Редактировать").isVisible()).isFalse();
+        button(view, "Выполнить").click();
+        org.mockito.Mockito.verify(gateway).open(17L);
+        when(gateway.canEdit(17L)).thenReturn(true);
+        grid.deselectAll();
+        grid.select(item);
+        assertThat(button(view, "Редактировать").isVisible()).isTrue();
+        button(view, "Редактировать").click();
+        org.mockito.Mockito.verify(gateway).edit(17L);
+    }
+
+    @Test
     void catalogListsJrAndUniDrWithoutUdrEntryPoints() {
         ReportCatalogView view = view(catalog(), new ReportTypeAvailability(true, true), true);
 
@@ -127,7 +166,9 @@ class ReportCatalogViewTest {
         ObjectProvider files = mock(ObjectProvider.class);
         ObjectProvider runs = mock(ObjectProvider.class);
         ObjectProvider jr = mock(ObjectProvider.class);
-        when(files.getIfAvailable()).thenReturn(uniDrPorts ? mock(UniDrCatalogGateway.class) : null);
+        UniDrCatalogGateway uniDr = uniDrPorts ? mock(UniDrCatalogGateway.class) : null;
+        if (uniDr != null) when(uniDr.canCreate()).thenReturn(true);
+        when(files.getIfAvailable()).thenReturn(uniDr);
         when(runs.getIfAvailable()).thenReturn(null);
         when(jr.getIfAvailable()).thenReturn(null);
         return new ReportCatalogView(catalog, availability, mock(JrxmlTemplateService.class),

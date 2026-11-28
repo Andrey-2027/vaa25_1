@@ -34,6 +34,7 @@ public class FormContext {
     private final BaseService<?, ?> service;
     private final FormNavigator formNavigator;
     private final EmbeddedListFactory embeddedListFactory;
+    private final EmbeddedQueryListFactory embeddedQueryListFactory;
     private final Map<String, Object> parameters;
 
     public FormContext(Class<?> entityClass, Object id,
@@ -55,6 +56,14 @@ public class FormContext {
                        MetadataResolver metadataResolver, FieldFactory fieldFactory, EntityLookup entityLookup,
                        BaseService<?, ?> service, FormNavigator formNavigator,
                        EmbeddedListFactory embeddedListFactory, Map<String, Object> parameters) {
+        this(entityClass, id, metadataResolver, fieldFactory, entityLookup, service, formNavigator,
+                embeddedListFactory, null, parameters);
+    }
+
+    public FormContext(Class<?> entityClass, Object id, MetadataResolver metadataResolver, FieldFactory fieldFactory,
+                       EntityLookup entityLookup, BaseService<?, ?> service, FormNavigator formNavigator,
+                       EmbeddedListFactory embeddedListFactory, EmbeddedQueryListFactory embeddedQueryListFactory,
+                       Map<String, Object> parameters) {
         this.entityClass = entityClass;
         this.id = id;
         this.metadataResolver = metadataResolver;
@@ -63,6 +72,7 @@ public class FormContext {
         this.service = service;
         this.formNavigator = formNavigator;
         this.embeddedListFactory = embeddedListFactory;
+        this.embeddedQueryListFactory = embeddedQueryListFactory;
         this.parameters = parameters != null ? new HashMap<>(parameters) : new HashMap<>();
     }
 
@@ -106,6 +116,7 @@ public class FormContext {
 
     /** Infrastructure for nested lists, separate from business parameters; null in legacy manual contexts. */
     public EmbeddedListFactory embeddedListFactory() { return embeddedListFactory; }
+    public EmbeddedQueryListFactory embeddedQueryListFactory() { return embeddedQueryListFactory; }
 
     public Map<String, Object> getParameters() {
         return parameters;
@@ -141,6 +152,7 @@ public class FormContext {
         private BaseService<?, ?> service;
         private FormNavigator formNavigator;
         private EmbeddedListFactory embeddedListFactory;
+        private EmbeddedQueryListFactory embeddedQueryListFactory;
         private Map<String, Object> parameters = new HashMap<>();
 
         private Builder(Class<?> entityClass) {
@@ -181,6 +193,10 @@ public class FormContext {
             this.embeddedListFactory = factory;
             return this;
         }
+        public Builder embeddedQueryListFactory(EmbeddedQueryListFactory factory) {
+            this.embeddedQueryListFactory = factory;
+            return this;
+        }
 
         public Builder parameter(String key, Object value) {
             this.parameters.put(key, value);
@@ -196,7 +212,7 @@ public class FormContext {
 
         public FormContext build() {
             return new FormContext(entityClass, id, metadataResolver, fieldFactory, entityLookup,
-                service, formNavigator, embeddedListFactory, parameters);
+                service, formNavigator, embeddedListFactory, embeddedQueryListFactory, parameters);
         }
     }
 }

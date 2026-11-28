@@ -67,6 +67,12 @@ class Fq2ProjectionIT {
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("алиас");
             assertThatThrownBy(() -> compiler.describe(query("select p.code as code from Q6Product p limit 1")))
                     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("LIMIT");
+            var incompatible = new QueryParameter("minimum", "minimum", "minimum",
+                    org.ipro.query.model.QueryParameterKind.SCALAR, org.ipro.query.model.QueryScalarType.TEXT, null,
+                    org.ipro.query.model.QueryValueSource.COMPUTED, false, false, null,
+                    org.ipro.query.model.QueryComputedValue.NOW, null, 0);
+            assertThatThrownBy(() -> compiler.describe(query("select p.code as code from Q6Product p where p.amount >= :minimum")
+                    .withParameters(List.of(incompatible)))).hasMessageContaining("несовместимо");
             verifyNoInteractions(access, permissions, resolver, refresher);
         }
     }

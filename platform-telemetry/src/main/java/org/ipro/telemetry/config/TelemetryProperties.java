@@ -9,6 +9,7 @@ public class TelemetryProperties {
     private boolean enabled = true;
     private boolean dbJournal = true;
     private long methodThresholdMs = 200;
+    private long actionThresholdMs = 500;
     private long sqlThresholdMs = 100;
     private int n1Threshold = 5;
     private long l0WindowSeconds = 60;
@@ -17,9 +18,15 @@ public class TelemetryProperties {
     private boolean entityDataEnabled = true;
     private int queueSize = 10_000;
     private int frameLimit = 500;
+    private int traceSqlLimit = 2000;
+    private int traceSqlMaxLength = 4000;
+    private int tracePayloadMaxBytes = 1024 * 1024;
     private String fileDir = "logs";
-    private String traceDir = "logs/traces";
     private String appName = "app";
+    /** Stable installation label; defaults to appName in a standalone installation. */
+    private String instanceId;
+    /** Optional application build identifier. Empty means unknown. */
+    private String build;
 
     @NestedConfigurationProperty
     private Sql sql = new Sql();
@@ -49,6 +56,10 @@ public class TelemetryProperties {
     public long getMethodThresholdMs() {
         return methodThresholdMs;
     }
+
+    public long getActionThresholdMs() { return actionThresholdMs; }
+
+    public void setActionThresholdMs(long actionThresholdMs) { this.actionThresholdMs = actionThresholdMs; }
 
     public void setMethodThresholdMs(long methodThresholdMs) {
         this.methodThresholdMs = methodThresholdMs;
@@ -118,6 +129,13 @@ public class TelemetryProperties {
         this.frameLimit = frameLimit;
     }
 
+    public int getTraceSqlLimit() { return traceSqlLimit; }
+    public void setTraceSqlLimit(int value) { traceSqlLimit = value; }
+    public int getTraceSqlMaxLength() { return traceSqlMaxLength; }
+    public void setTraceSqlMaxLength(int value) { traceSqlMaxLength = value; }
+    public int getTracePayloadMaxBytes() { return tracePayloadMaxBytes; }
+    public void setTracePayloadMaxBytes(int value) { tracePayloadMaxBytes = value; }
+
     public String getFileDir() {
         return fileDir;
     }
@@ -134,12 +152,20 @@ public class TelemetryProperties {
         this.appName = appName;
     }
 
-    public String getTraceDir() {
-        return traceDir;
+    public String getInstanceId() {
+        return instanceId;
     }
 
-    public void setTraceDir(String traceDir) {
-        this.traceDir = traceDir;
+    public void setInstanceId(String instanceId) {
+        this.instanceId = instanceId;
+    }
+
+    public String getBuild() {
+        return build;
+    }
+
+    public void setBuild(String build) {
+        this.build = build;
     }
 
     public Sql getSql() {

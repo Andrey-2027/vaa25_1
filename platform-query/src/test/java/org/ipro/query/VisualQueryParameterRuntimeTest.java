@@ -32,6 +32,17 @@ class VisualQueryParameterRuntimeTest {
     }
 
     @Test
+    void optionalNullIsBoundAndExplicitNullOverridesADefault() {
+        var definitions = List.of(new VisualQueryDefinition.Parameter("workshop", "INTEGER", false, 10));
+        var supplied = new java.util.HashMap<String, Object>();
+        supplied.put("workshop", null);
+        assertThat(VisualQueryParameterRuntime.resolve(definitions, supplied)).containsEntry("workshop", null);
+        assertThat(VisualQueryParameterRuntime.resolve(
+                List.of(new VisualQueryDefinition.Parameter("workshop", "INTEGER", false, null)), Map.of()))
+                .containsEntry("workshop", null);
+    }
+
+    @Test
     void rejectsMissingRequiredAndUnknownValues() {
         assertThatThrownBy(() -> VisualQueryParameterRuntime.resolve(
                 List.of(new VisualQueryDefinition.Parameter("rate", "DECIMAL", true, null)), Map.of()))

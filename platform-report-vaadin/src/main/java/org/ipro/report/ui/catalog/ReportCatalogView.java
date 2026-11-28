@@ -31,6 +31,8 @@ import org.ipro.jr.dom.JrxmlTemplate;
 import org.ipro.jr.service.JrxmlTemplateService;
 import org.ipro.report.ui.print.JrxmlRunLauncher;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
 import org.ipro.unidr.store.UniDrFileStore;
 import org.springframework.beans.factory.ObjectProvider;
@@ -42,7 +44,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Каталог отчётов UniDR и JR.
+ * Каталог отчётов UniDR, JR и табличных отчётов UTR.
  *
  * <p>R3 снял UDR-вход: конструктор UDR, его редактор и запуск больше не доступны,
  * а строки UDR не попадают в каталог (адаптер {@code UdrCatalogContributor} удалён
@@ -74,6 +76,7 @@ public class ReportCatalogView extends VerticalLayout {
     private final UniDrCatalogGateway uniDrFiles;
     /** nullable: без порта UniDR-отчёт не запускается из каталога. */
     private final UniDrRunLauncher uniDrRuns;
+    private final UtrCatalogGateway utr;
 
     private final Grid<ReportCatalogItem> grid = new Grid<>(ReportCatalogItem.class, false);
     private final TextField search = new TextField();
@@ -85,12 +88,21 @@ public class ReportCatalogView extends VerticalLayout {
             ObjectProvider<JrxmlRunLauncher> jrRuns,
             ObjectProvider<UniDrCatalogGateway> uniDrFiles,
             ObjectProvider<UniDrRunLauncher> uniDrRuns) {
+        this(catalogService, availability, jrxmlTemplateService, jrRuns, uniDrFiles, uniDrRuns, null);
+    }
+
+    @Autowired
+    public ReportCatalogView(ReportCatalogService catalogService, ReportTypeAvailability availability,
+            JrxmlTemplateService jrxmlTemplateService, ObjectProvider<JrxmlRunLauncher> jrRuns,
+            ObjectProvider<UniDrCatalogGateway> uniDrFiles, ObjectProvider<UniDrRunLauncher> uniDrRuns,
+            ObjectProvider<UtrCatalogGateway> utr) {
         this.catalogService = catalogService;
         this.availability = availability;
         this.jrxmlTemplateService = jrxmlTemplateService;
         this.jrRuns = jrRuns == null ? null : jrRuns.getIfAvailable();
         this.uniDrFiles = uniDrFiles == null ? null : uniDrFiles.getIfAvailable();
         this.uniDrRuns = uniDrRuns == null ? null : uniDrRuns.getIfAvailable();
+        this.utr = utr == null ? null : utr.getIfAvailable();
 
         setSizeFull();
         setPadding(true);
@@ -108,10 +120,23 @@ public class ReportCatalogView extends VerticalLayout {
         create.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         Button open = new Button("Открыть", event -> openSelected());
         Button run = new Button("Выполнить", event -> runSelected());
+        Button editUtr = new Button("Редактировать", event -> editSelectedUtr());
+        editUtr.setVisible(false);
         Button copy = new Button("Создать копию", event -> copySelected());
         Button export = new Button("Экспорт JSON", event -> exportSelected());
         Button delete = new Button("Удалить", event -> deleteSelected());
-        HorizontalLayout actions = new HorizontalLayout(create, open, run, copy, export, delete);
+        grid.asSingleSelect().addValueChangeListener(event -> {
+            var item = event.getValue();
+            boolean tabular = item != null && item.type() == ReportEngineType.UTR;
+            boolean printed = item != null && item.type() == ReportEngineType.UNIDR;
+            boolean editable = !printed || this.uniDrFiles != null && this.uniDrFiles.canEdit(item.id());
+            open.setEnabled(editable);
+            copy.setVisible(!tabular && editable && (!printed || this.uniDrFiles.canCreate()));
+            export.setVisible(!tabular && editable);
+            delete.setVisible(!tabular && editable);
+            editUtr.setVisible(tabular && this.utr != null && this.utr.canEdit(item.id()));
+        });
+        HorizontalLayout actions = new HorizontalLayout(create, open, run, editUtr, copy, export, delete);
         actions.setWrap(true);
 
         MemoryBuffer importBuffer = new MemoryBuffer();
@@ -123,7 +148,7 @@ public class ReportCatalogView extends VerticalLayout {
         importUpload.addSucceededListener(event -> importJson(importBuffer));
         // Импорт — второй вход создания UniDR (мимо окна выбора типа): выключенный тип
         // не предлагается и здесь, иначе настройка обходится одной кнопкой.
-        importUpload.setVisible(offeredTypes().contains(ReportEngineType.UNIDR));
+        importUpload.setVisible(offeredTypes().contains(ReportEngineType.UNIDR) && this.uniDrFiles.canCreate());
 
         String hiddenHint = hiddenTypesHint();
         Paragraph hiddenTypes = new Paragraph(hiddenHint);
@@ -132,7 +157,7 @@ public class ReportCatalogView extends VerticalLayout {
 
         add(new H2("Каталог отчётов"), new Paragraph(
                 "UniDR — отчёт, привязанный к типу сущности. "
-                + "JR — макет .jrxml из Jaspersoft Studio. "
+                + "JR — макет .jrxml из Jaspersoft Studio. UTR — таблица по произвольному запросу. "
                 + "UDR-конструктор закрыт и удалён (R3): старые UDR-шаблоны не переносятся."),
                 hiddenTypes, search, grid, actions, importUpload);
         setFlexGrow(1, grid);
@@ -161,6 +186,7 @@ public class ReportCatalogView extends VerticalLayout {
         if (availability.enabled(ReportEngineType.UNIDR) && uniDrFiles != null) {
             offered.add(ReportEngineType.UNIDR);
         }
+        if (availability.enabled(ReportEngineType.UTR) && utr != null) offered.add(ReportEngineType.UTR);
         return offered;
     }
 
@@ -187,6 +213,7 @@ public class ReportCatalogView extends VerticalLayout {
         return switch (type) {
             case JR -> "app.jrxml.enabled=false";
             case UNIDR -> "app.unidr.enabled=false";
+            case UTR -> "app.utr.enabled=false";
         };
     }
 
@@ -209,10 +236,14 @@ public class ReportCatalogView extends VerticalLayout {
     }
 
     private void showCreateTypeDialog() {
-        List<ReportEngineType> offered = offeredTypes();
+        List<ReportEngineType> offered = offeredTypes().stream()
+                .filter(type -> switch (type) {
+                    case UTR -> utr.canCreate();
+                    case UNIDR -> uniDrFiles.canCreate();
+                    default -> true;
+                }).toList();
         if (offered.isEmpty()) {
-            showError("Ни один тип отчётов не включён в конфигурации: "
-                    + "включите app.jrxml.enabled или app.unidr.enabled");
+            showError("Нет доступных типов отчётов для создания");
             return;
         }
         if (offered.size() == 1) {
@@ -238,7 +269,7 @@ public class ReportCatalogView extends VerticalLayout {
         }
         Paragraph hint = new Paragraph(
                 "UDR больше не создаётся и не поддерживается: его шаблоны были тестовыми "
-                + "и не переносятся. Табличные отчёты собираются в UniDR, макеты — в JR.");
+                + "и не переносятся. Табличные отчёты по запросам создаются в UTR, печатные макеты — в UniDR и JR.");
         hint.getStyle().set("color", "var(--lumo-secondary-text-color)");
         options.add(hint);
         dialog.add(options);
@@ -250,6 +281,7 @@ public class ReportCatalogView extends VerticalLayout {
         return switch (type) {
             case JR -> "JR — Jaspersoft Studio (.jrxml)";
             case UNIDR -> "UniDR — универсальный отчёт";
+            case UTR -> "UTR — табличный отчёт по запросу";
         };
     }
 
@@ -258,6 +290,13 @@ public class ReportCatalogView extends VerticalLayout {
         switch (type) {
             case JR -> showCreateJrDialog();
             case UNIDR -> getUI().ifPresent(ui -> ui.navigate("unidr"));
+            case UTR -> {
+                try {
+                    if (utr != null) utr.create();
+                } catch (RuntimeException failure) {
+                    showError("Не удалось создать отчёт UTR: " + failure.getMessage());
+                }
+            }
         }
     }
 
@@ -318,7 +357,18 @@ public class ReportCatalogView extends VerticalLayout {
         switch (selected.type()) {
             case JR -> runJr(selected);
             case UNIDR -> runUniDr(selected);
+            case UTR -> { if (utr != null) utr.open(selected.id()); }
             default -> showError("Движок " + typeLabel(selected) + " больше не поддерживается");
+        }
+    }
+
+    private void editSelectedUtr() {
+        var selected = grid.asSingleSelect().getValue();
+        if (selected == null || selected.type() != ReportEngineType.UTR || utr == null) return;
+        try {
+            utr.edit(selected.id());
+        } catch (RuntimeException failure) {
+            showError("Не удалось открыть редактор отчёта UTR");
         }
     }
 
@@ -342,7 +392,7 @@ public class ReportCatalogView extends VerticalLayout {
             return;
         }
         try {
-            uniDrRuns.open(uniDrFiles.load(item.id()).definition());
+            uniDrRuns.openSaved(uniDrFiles.load(item.id()), null);
         } catch (RuntimeException failed) {
             showError("Не удалось открыть параметры UniDR: " + failed.getMessage());
         }
@@ -355,11 +405,16 @@ public class ReportCatalogView extends VerticalLayout {
         }
         switch (ReportEngineCapabilities.of(item.type()).openTarget()) {
             case UNIDR_EDITOR -> openUniDr(item);
+            case UTR_EDITOR -> { if (utr != null) utr.open(item.id()); }
             case INFO -> openJrInfo(item);
         }
     }
 
     private void openUniDr(ReportCatalogItem item) {
+        if (uniDrFiles == null || !uniDrFiles.canEdit(item.id())) {
+            showError("Нет права изменять отчёт UniDR");
+            return;
+        }
         getUI().ifPresent(ui -> ui.navigate("unidr",
                 com.vaadin.flow.router.QueryParameters.simple(java.util.Map.of(
                         "id", String.valueOf(item.id())))));
@@ -384,7 +439,7 @@ public class ReportCatalogView extends VerticalLayout {
             return;
         }
         if (selected.type() != ReportEngineType.UNIDR) {
-            showError("Копирование поддерживается только для UniDR");
+            showError("Копирование для этого типа отчёта недоступно");
             return;
         }
         if (uniDrFiles == null) {
@@ -409,7 +464,7 @@ public class ReportCatalogView extends VerticalLayout {
             return;
         }
         if (selected.type() != ReportEngineType.UNIDR) {
-            showError("Экспорт JSON поддерживается только для UniDR");
+            showError("Экспорт JSON для этого типа отчёта недоступен");
             return;
         }
         if (uniDrFiles == null) {

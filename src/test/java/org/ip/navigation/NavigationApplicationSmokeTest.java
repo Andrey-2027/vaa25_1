@@ -174,7 +174,7 @@ class NavigationApplicationSmokeTest {
         assertThat(commands.execute(item.function(), navigator).actionable()).isTrue();
         org.mockito.Mockito.verify(gateway).open(
             org.mockito.ArgumentMatchers.eq(org.ipro.form.coordinator.ItemFormWrapperView.class),
-            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.startsWith("Создание: "),
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.endsWith(" (создание)"),
             org.mockito.ArgumentMatchers.any());
 
         org.mockito.Mockito.doReturn("Нет гранта").when(operationPermissions)

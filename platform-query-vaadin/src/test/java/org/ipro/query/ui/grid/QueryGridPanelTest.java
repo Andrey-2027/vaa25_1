@@ -32,6 +32,11 @@ class QueryGridPanelTest {
         history = new QueryRunHistory();
     }
 
+    @org.junit.jupiter.api.AfterEach
+    void clearCurrentUi() {
+        com.vaadin.flow.component.UI.setCurrent(null);
+    }
+
     private QueryGridPanel panel(ProjectionExecutionMode mode, QueryParameter... parameters) {
         return new QueryGridPanel(GridFixtures.environment(GridFixtures.source(mode, prepares, fetches), history),
                 GridFixtures.spec(mode, parameters));
@@ -39,6 +44,42 @@ class QueryGridPanelTest {
 
     private static FilterConditionNode name(String value) {
         return FilterConditionNode.of(new FilterCondition("name", FilterOperator.EQ, value, null, FilterDataType.TEXT));
+    }
+
+    @Test
+    void revokedDocumentAccessBlocksTheNextPageWithoutRebuildingThePanel() {
+        var allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var source = GridFixtures.source(ProjectionExecutionMode.LAZY, prepares, fetches).withReadAccess(() -> {
+            if (!allowed.get()) throw new org.springframework.security.access.AccessDeniedException("Revoked");
+        });
+        var panel = new QueryGridPanel(GridFixtures.environment(source, history), GridFixtures.spec(ProjectionExecutionMode.LAZY));
+        panel.open();
+        var provider = panel.grid().orElseThrow().getGrid().getDataProvider();
+        assertThat(provider.fetch(new com.vaadin.flow.data.provider.Query<>()).count()).isEqualTo(4);
+        int before = fetches.get();
+        allowed.set(false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.fetch(new com.vaadin.flow.data.provider.Query<>()).count())
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(fetches).hasValue(before);
+        assertThat(prepares).hasValue(1);
+    }
+
+    @Test
+    void revokedDocumentAccessBlocksRetainedRowsAndKeepsTheMaterializedStrategy() {
+        var allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        var definition = GridFixtures.definition(ProjectionExecutionMode.IN_MEMORY);
+        var original = new org.ipro.filtergrid.projection.MaterializedStrategy(definition,
+                org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class));
+        QueryProjectionSource source = (spec, context, values) -> new QueryProjectionSource.Prepared(
+                definition, Map.of(), original, org.mockito.Mockito.mock(jakarta.persistence.EntityManager.class), 30000);
+        var prepared = source.withReadAccess(() -> {
+            if (!allowed.get()) throw new org.springframework.security.access.AccessDeniedException("Revoked");
+        }).prepare(GridFixtures.spec(ProjectionExecutionMode.IN_MEMORY), org.ipro.query.ReportContext.empty("tester"), Map.of());
+        assertThat(prepared.strategy()).isInstanceOf(org.ipro.filtergrid.projection.MaterializedStrategy.class);
+        prepared.strategy().queryPolicy().accessRevision();
+        allowed.set(false);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> prepared.strategy().queryPolicy().accessRevision())
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
     }
 
     @Test
@@ -87,6 +128,82 @@ class QueryGridPanelTest {
         assertThat(panel.statusText()).startsWith("Целиком в памяти · 1 из 4 строк");
     }
 
+    private QueryGridEnvironment retainedEnvironment(org.ipro.query.QueryMaterializationQuota quota,
+                                                     QueryTaskRunner tasks, boolean failFetch) {
+        QueryProjectionSource delegate = GridFixtures.source(ProjectionExecutionMode.IN_MEMORY, prepares, fetches);
+        return new QueryGridEnvironment((spec, context, values) -> {
+            var prepared = delegate.prepare(spec, context, values);
+            var strategy = failFetch ? new org.ipro.filtergrid.projection.ExecutionStrategy() {
+                @Override public org.ipro.filtergrid.projection.ProjectionDefinition definition() { return prepared.definition(); }
+                @Override public long count(org.ipro.filtergrid.projection.ExecutionContext context) { return 0; }
+                @Override public List<?> fetch(org.ipro.filtergrid.projection.ExecutionContext context) {
+                    throw new IllegalStateException("Failed loading");
+                }
+            } : prepared.strategy();
+            return new QueryProjectionSource.Prepared(prepared.definition(), prepared.bindings(), strategy,
+                    prepared.entityManager(), prepared.inMemoryLimit(), quota.acquire("tester"));
+        }, (type, id) -> "#" + id, null, tasks, history, () -> "tester");
+    }
+
+    @Test
+    void replacingDetachingAndReattachingAResultReleasesItsMemoryReservation() {
+        var quota = new org.ipro.query.QueryMaterializationQuota(1);
+        var panel = new QueryGridPanel(retainedEnvironment(quota, QueryTaskRunner.direct(), false),
+                GridFixtures.spec(ProjectionExecutionMode.IN_MEMORY));
+        var ui = new com.vaadin.flow.component.UI();
+        var session = org.mockito.Mockito.mock(com.vaadin.flow.server.VaadinSession.class);
+        org.mockito.Mockito.when(session.hasLock()).thenReturn(true);
+        org.mockito.Mockito.when(session.getLocale()).thenReturn(java.util.Locale.forLanguageTag("ru"));
+        org.mockito.Mockito.when(session.getResourceRegistry())
+                .thenReturn(new com.vaadin.flow.server.StreamResourceRegistry(session));
+        ui.getInternals().setSession(session);
+        com.vaadin.flow.component.UI.setCurrent(ui);
+        ui.add(panel);
+        panel.run();
+        assertThat(panel.phase()).as("%s", panel.failure()).isEqualTo(QueryGridPanel.Phase.READY);
+        assertThat(quota.retainedResults()).isEqualTo(1);
+        panel.run();
+        assertThat(panel.phase()).isEqualTo(QueryGridPanel.Phase.READY);
+        assertThat(quota.retainedResults()).isEqualTo(1);
+        ui.remove(panel);
+        assertThat(quota.retainedResults()).isZero();
+        assertThat(panel.grid()).isEmpty();
+        ui.add(panel);
+        assertThat(panel.phase()).isEqualTo(QueryGridPanel.Phase.NOT_RUN);
+        panel.run();
+        assertThat(quota.retainedResults()).isEqualTo(1);
+        ui.remove(panel);
+        assertThat(quota.retainedResults()).isZero();
+    }
+
+    @Test
+    void aFailedBuildReleasesItsMemoryReservation() {
+        var quota = new org.ipro.query.QueryMaterializationQuota(1);
+        var panel = new QueryGridPanel(retainedEnvironment(quota, QueryTaskRunner.direct(), true),
+                GridFixtures.spec(ProjectionExecutionMode.IN_MEMORY));
+        panel.run();
+        assertThat(panel.phase()).isEqualTo(QueryGridPanel.Phase.FAILED);
+        assertThat(quota.retainedResults()).isZero();
+    }
+
+    @Test
+    void aBackgroundResultFinishingAfterDetachIsDiscardedAndReleased() {
+        var work = new java.util.ArrayDeque<Runnable>();
+        var quota = new org.ipro.query.QueryMaterializationQuota(1);
+        var panel = new QueryGridPanel(retainedEnvironment(quota, QueryTaskRunner.of(work::add), false),
+                GridFixtures.spec(ProjectionExecutionMode.IN_MEMORY));
+        var ui = new com.vaadin.flow.component.UI();
+        ui.add(panel);
+        panel.run();
+        assertThat(panel.phase()).isEqualTo(QueryGridPanel.Phase.RUNNING);
+        ui.remove(panel);
+        work.remove().run();
+        assertThat(prepares).hasValue(1);
+        assertThat(quota.retainedResults()).isZero();
+        assertThat(panel.grid()).isEmpty();
+        assertThat(panel.phase()).isEqualTo(QueryGridPanel.Phase.NOT_RUN);
+    }
+
     @Test
     void referenceColumnsAreNeverSortableOthersAre() {
         var panel = panel(ProjectionExecutionMode.LAZY);
@@ -95,6 +212,20 @@ class QueryGridPanelTest {
 
         assertThat(grid.getColumnByKey("workshop").isSortable()).isFalse();
         assertThat(grid.getColumnByKey("amount").isSortable()).isTrue();
+    }
+
+    @Test
+    void ownerIsNotifiedOfPersistentGridChangesWithoutPersistingRuntimeValues() {
+        var panel = panel(ProjectionExecutionMode.IN_MEMORY, new QueryParameter("code"));
+        panel.run();
+        var changes = new AtomicInteger();
+        panel.addStateListener(changes::incrementAndGet);
+        panel.applyTotals(Map.of("amount", FooterAggregateKind.SUM));
+        panel.grid().orElseThrow().applyFilterState(name("Вал"));
+        assertThat(changes.get()).isGreaterThanOrEqualTo(2);
+        var before = panel.captureState();
+        panel.parameterFields().setValue("code", "session-only");
+        assertThat(panel.captureState()).isEqualTo(before);
     }
 
     @Test
@@ -134,6 +265,8 @@ class QueryGridPanelTest {
     void settingsSurviveARepeatedRun() {
         var panel = panel(ProjectionExecutionMode.IN_MEMORY);
         panel.run();
+        panel.applyState(QueryGridState.fromViewState(new org.ipro.metadata.GridViewState(
+                List.of(), List.of(), null, null, Map.of("query.future", "opaque:payload,other"))));
         panel.applyColumnEdits(List.of(
                 new QueryGridPanel.ColumnEdit("amount", "Всего", 150, true),
                 new QueryGridPanel.ColumnEdit("name", null, null, true),
@@ -150,6 +283,7 @@ class QueryGridPanelTest {
         assertThat(after.columns().getFirst().width()).isEqualTo("150px");
         assertThat(after.hidden()).containsExactlyInAnyOrder("workshop", "day", "id");
         assertThat(after.totals()).containsEntry("amount", FooterAggregateKind.SUM);
+        assertThat(after.extraOptions()).containsEntry("query.future", "opaque:payload,other");
         assertThat(prepares).hasValue(2);
     }
 

@@ -1,0 +1,9 @@
+.permission-z0 { min-height: 0; overflow: hidden; }
+.permission-z0 vaadin-grid { min-height: 160px; }
+.permission-z0-cell { align-items: center; }
+.permission-z0-cell.inherited vaadin-checkbox::part(checkbox) { outline: 1px dashed var(--lumo-secondary-text-color, #637386); outline-offset: 2px; }
+.permission-z0-cell.role-only vaadin-checkbox::part(checkbox) { background: var(--lumo-contrast-50pct, #73879c); }
+.permission-z0-cell.dirty { box-shadow: inset 0 0 0 2px var(--lumo-primary-color, #2563eb); border-radius: var(--lumo-border-radius-s, 4px); }
+.permission-z0-sources { flex: 0 0 auto; min-height: 0; max-height: 25%; box-sizing: border-box; border: 1px solid var(--lumo-contrast-20pct, #cbd5e1); }
+.permission-z0-sources > :not(.permission-z0-source-list) { flex-shrink: 0; }
+.permission-z0-source-list { min-height: 0; overflow: auto; }

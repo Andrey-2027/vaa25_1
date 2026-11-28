@@ -75,7 +75,8 @@ public class PermissionScopeP3IT extends PermissionSubjectSupport {
             assertThat(result.total()).isEqualTo(50000); assertThat(result.values()).hasSize(50);
             assertThat(result.permissions().cells()).hasSize(150);
             assertThat(stats.getPrepareStatementCount()).isLessThanOrEqualTo(6);
-            System.out.println("P3 H2 50000: page=50, SQL=" + stats.getPrepareStatementCount() + ", elapsedMs=" + elapsed);
+            System.out.println("P3 " + (System.getenv("PERMISSIONS_ACCEPTANCE_URL") == null ? "H2" : "PostgreSQL")
+                + " 50000: page=50, SQL=" + stats.getPrepareStatementCount() + ", elapsedMs=" + elapsed);
         } finally { stats.setStatisticsEnabled(false); }
     }
 

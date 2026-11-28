@@ -18,6 +18,7 @@ import org.ip.model.AttributeValueType;
 import org.ip.service.AttributeValueService;
 import org.ipro.form.FieldFactory;
 import org.ipro.form.builtin.ItemForm;
+import org.ipro.form.action.ReadOnlyReason;
 import org.ipro.metadata.EntityMetadataInfo;
 
 import java.util.List;
@@ -47,7 +48,6 @@ public class AttributeTypeForm extends ItemForm<AttributeType> {
 
     private AttributeType current;
     private AttributeValue selectedValue;
-    private boolean readOnly;
 
     public AttributeTypeForm(EntityMetadataInfo meta, FieldFactory fieldFactory,
                              AttributeValueService valueService,
@@ -80,19 +80,15 @@ public class AttributeTypeForm extends ItemForm<AttributeType> {
 
         // секция — перед footer'ом (footer всегда последний компонент формы)
         addComponentAtIndex(getComponentCount() - 1, section);
+        addEntityStateListener(entity -> {
+            this.current = entity;
+            refreshValues();
+        });
     }
 
     @Override
-    public void setEntity(AttributeType entity) {
-        super.setEntity(entity);
-        this.current = entity;
-        refreshValues();
-    }
-
-    @Override
-    public void setReadOnly(boolean readOnly) {
-        super.setReadOnly(readOnly);
-        this.readOnly = readOnly;
+    public void setReadOnly(ReadOnlyReason reason) {
+        super.setReadOnly(reason);
         updateButtons();
     }
 
@@ -108,7 +104,7 @@ public class AttributeTypeForm extends ItemForm<AttributeType> {
 
     private void updateButtons() {
         AttributeType type = current;
-        boolean editable = !readOnly && type != null && type.getId() != null;
+        boolean editable = !isReadOnly() && type != null && type.getId() != null;
         // Доменное сужение действует вместе с решением C5, а не вместо него: кнопка открыта
         // ровно там, где серверный путь исполнит операцию.
         addValueButton.setEnabled(editable && type.getValueType() == AttributeValueType.ENUM

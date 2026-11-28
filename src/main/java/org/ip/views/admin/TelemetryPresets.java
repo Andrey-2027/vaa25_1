@@ -73,7 +73,7 @@ final class TelemetryPresets extends HorizontalLayout {
     /** Применить пресет: заполнить DateRangeFilter и уведомить слушателя. */
     void apply(Preset preset) {
         current = preset;
-        ZoneId zone = ZoneId.systemDefault();
+        ZoneId zone = TelemetryUi.ZONE;
         LocalDate today = LocalDate.now(zone);
         LocalDate from;
         LocalDate to = null; // null = «по сейчас»

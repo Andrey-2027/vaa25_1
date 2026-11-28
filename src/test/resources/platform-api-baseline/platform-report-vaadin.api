@@ -24,6 +24,7 @@ class public final org.ipro.unidr.ui.UniDrRunDialogFactory
   ctor public(org.ipro.unidr.run.UniDrRunService, org.ipro.unidr.query.UniDrReferenceCatalog, org.ipro.unidr.ui.UniDrQueryUiSupport, org.ipro.unidr.source.UniDrSourceCatalog)
   method public org.ipro.unidr.ui.UniDrRunDialog open(org.ipro.unidr.model.UniDrDefinition)
   method public org.ipro.unidr.ui.UniDrRunDialog open(org.ipro.unidr.model.UniDrDefinition, org.ipro.query.ReportContext)
+  method public org.ipro.unidr.ui.UniDrRunDialog open(org.ipro.unidr.model.UniDrDefinition, org.ipro.query.ReportContext, java.lang.Runnable)
 
 class public org.ipro.report.ui.ReportContextFactory
   ctor public(org.ipro.rls.RlsCurrentUser, java.time.Clock)
@@ -39,15 +40,17 @@ class public org.ipro.report.ui.catalog.ReportCatalogView
   annotation com.vaadin.flow.router.RouteAlias$Container
   annotation jakarta.annotation.security.PermitAll
   ctor public(org.ipro.report.catalog.ReportCatalogService, org.ipro.report.ui.config.ReportTypeAvailability, org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>)
+  ctor public(org.ipro.report.catalog.ReportCatalogService, org.ipro.report.ui.config.ReportTypeAvailability, org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway>)
 
 class public org.ipro.report.ui.config.ReportUiAutoConfiguration
   annotation org.springframework.boot.autoconfigure.AutoConfiguration
   ctor public()
   method public org.ipro.report.ui.ReportContextFactory reportContextFactory(org.ipro.rls.RlsCurrentUser)
   method public org.ipro.report.ui.config.ReportTypeAvailability reportTypeAvailability(boolean, boolean)
-  method public org.ipro.report.ui.print.ItemFormReportActions$CardLauncher reportCardLauncher(org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>)
+  method public org.ipro.report.ui.config.ReportTypeAvailability reportTypeAvailability(boolean, boolean, boolean)
+  method public org.ipro.report.ui.print.ItemFormReportActions$CardLauncher reportCardLauncher(org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway>)
   method public org.ipro.report.ui.print.ReportCardPrintCustomization reportCardPrintCustomization(org.ipro.report.ui.print.ItemFormReportActions$CardLauncher, org.ipro.report.ui.ReportContextFactory)
-  method public org.ipro.report.ui.print.ReportPrintAction reportPrintAction(org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.ipro.report.ui.ReportContextFactory, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>)
+  method public org.ipro.report.ui.print.ReportPrintAction reportPrintAction(org.ipro.jr.service.JrxmlTemplateService, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.print.JrxmlRunLauncher>, org.ipro.report.ui.ReportContextFactory, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway>)
   method public org.ipro.unidr.ui.UniDrQueryUiSupport uniDrQueryUiSupport(org.ipro.query.ui.editor.QueryEditorAnalysisService, org.ipro.query.ui.editor.QueryMetadataCatalogService, org.ipro.query.ReportPreviewService, org.ipro.crud.EntityLookup, org.ipro.form.SelectionFormAssembler, org.ipro.query.ui.selection.EntitySelection, org.ipro.unidr.query.UniDrReferenceCatalog, org.ipro.query.ReportQueryAssemblyService, org.ipro.query.QueryBuilderMetadataCatalog, org.springframework.beans.factory.ObjectProvider<org.ipro.query.register.RegisterSliceReportTemplates>, org.ipro.unidr.query.UniDrQuerySourceService, org.ipro.unidr.source.UniDrSourceCatalog, jakarta.persistence.EntityManagerFactory)
   method public org.ipro.unidr.ui.UniDrRunDialogFactory uniDrRunDialogFactory(org.ipro.unidr.run.UniDrRunService, org.ipro.unidr.query.UniDrReferenceCatalog, org.ipro.unidr.ui.UniDrQueryUiSupport, org.ipro.unidr.source.UniDrSourceCatalog)
 
@@ -86,6 +89,7 @@ class public org.ipro.report.ui.print.ReportPrintAction
   implements org.ipro.form.action.ActionHandler
   ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.ipro.report.ui.ReportContextFactory)
   ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.ipro.report.ui.ReportContextFactory, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>)
+  ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.ipro.report.ui.ReportContextFactory, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway>)
   field public static final int ORDER = 10
   field public static final java.lang.String ICON = PRINT
   field public static final org.ipro.form.action.ActionId ID
@@ -96,6 +100,7 @@ class public org.ipro.report.ui.print.ReportPrintAction
 
 class public org.ipro.report.ui.print.ReportPrintDialog
   ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.ipro.report.ui.unidr.UniDrCatalogGateway, org.ipro.report.ui.unidr.UniDrRunLauncher, java.util.function.Consumer<com.vaadin.flow.component.dialog.Dialog>)
+  ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.ipro.report.ui.unidr.UniDrCatalogGateway, org.ipro.report.ui.unidr.UniDrRunLauncher, org.ipro.report.ui.utr.UtrCatalogGateway, java.util.function.Consumer<com.vaadin.flow.component.dialog.Dialog>)
   method public void open(org.ipro.query.ReportContext)
 
 class public org.ipro.report.ui.query.ReportQueryDialog
@@ -109,16 +114,23 @@ class public org.ipro.unidr.ui.UniDrView
   extends com.vaadin.flow.component.orderedlayout.VerticalLayout
   implements com.vaadin.flow.router.BeforeEnterObserver
   implements com.vaadin.flow.router.BeforeLeaveObserver
+  implements org.ipro.form.Dirtyable
   annotation com.vaadin.flow.component.dependency.CssImport
   annotation com.vaadin.flow.router.PageTitle
   annotation com.vaadin.flow.router.Route
   annotation jakarta.annotation.security.PermitAll
   ctor public(org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.run.UniDrRunService>, org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.query.UniDrReferenceCatalog>, org.springframework.core.env.Environment, org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.ui.UniDrQueryUiSupport>, org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.store.UniDrFileStore>, org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.source.UniDrSourceCatalog>, org.springframework.beans.factory.ObjectProvider<org.ipro.unidr.model.UniDrDefinition>)
+  method public boolean isDirty()
+  method public java.lang.Long reportId()
+  method public java.lang.String getCloseConfirmMessage()
+  method public java.lang.String tabTitle()
   method public void beforeEnter(com.vaadin.flow.router.BeforeEnterEvent)
   method public void beforeLeave(com.vaadin.flow.router.BeforeLeaveEvent)
+  method public void mountEditor(java.lang.Long, java.lang.String, java.util.function.LongConsumer, java.lang.Runnable)
 
 class public static final org.ipro.report.ui.print.ItemFormReportActions$CardLauncher
   ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>)
+  ctor public(org.ipro.jr.service.JrxmlTemplateService, org.ipro.report.ui.print.JrxmlRunLauncher, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrCatalogGateway>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.unidr.UniDrRunLauncher>, org.springframework.beans.factory.ObjectProvider<org.ipro.report.ui.utr.UtrCatalogGateway>)
   method public org.ipro.form.FormCommand addCommandTo(org.ipro.form.builtin.ItemForm<?>, java.util.function.Supplier<org.ipro.query.ReportContext>)
   method public org.ipro.report.ui.print.ContextualReportLauncher addTo(org.ipro.form.builtin.ItemForm<?>, java.util.function.Supplier<org.ipro.query.ReportContext>)
 
@@ -138,17 +150,30 @@ interface public abstract interface org.ipro.report.ui.unidr.UniDrCatalogGateway
   method public abstract org.ipro.unidr.store.UniDrFileStore$Saved importJson(java.lang.String, java.lang.String)
   method public abstract org.ipro.unidr.store.UniDrFileStore$Saved load(long)
   method public abstract void delete(long, java.lang.String)
+  method public boolean canCreate()
+  method public boolean canEdit(long)
 
 interface public abstract interface org.ipro.report.ui.unidr.UniDrRunLauncher
   method public abstract void open(org.ipro.unidr.model.UniDrDefinition)
   method public abstract void open(org.ipro.unidr.model.UniDrDefinition, org.ipro.query.ReportContext)
+  method public void openSaved(org.ipro.unidr.store.UniDrFileStore$Saved, org.ipro.query.ReportContext)
+
+interface public abstract interface org.ipro.report.ui.utr.UtrCatalogGateway
+  method public abstract boolean canCreate()
+  method public abstract boolean canEdit(long)
+  method public abstract java.util.List<org.ipro.report.catalog.ReportCatalogItem> list()
+  method public abstract void create()
+  method public abstract void edit(long)
+  method public abstract void open(long)
 
 record public final org.ipro.report.ui.config.ReportTypeAvailability
   extends java.lang.Record
   ctor public(boolean, boolean)
+  ctor public(boolean, boolean, boolean)
   method public boolean enabled(org.ipro.report.catalog.ReportEngineType)
   method public boolean jrxmlEnabled()
   method public boolean unidrEnabled()
+  method public boolean utrEnabled()
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
   method public final java.lang.String toString()

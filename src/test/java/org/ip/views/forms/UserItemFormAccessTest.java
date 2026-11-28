@@ -143,6 +143,23 @@ class UserItemFormAccessTest {
             rolePermissions, passwordPermissions);
     }
 
+    @Test
+    void persistedUserClearsPasswordDraftAndRefreshesAdministrationDecisions() {
+        when(rolePermissions.canAssignRoles()).thenReturn(true);
+        when(rolePermissions.canAssignRolesFor(null)).thenReturn(true);
+        when(passwordPermissions.canChangePassword()).thenReturn(true);
+        var form = form();
+        form.initializeNewEntity(null);
+        passwordField(form).setValue("test-password-draft");
+
+        form.applyPersistedEntity(user("self"));
+
+        assertThat(passwordField(form).getValue()).isEmpty();
+        assertThat(passwordField(form).isRequiredIndicatorVisible()).isFalse();
+        assertThat(rolesField(form).isReadOnly()).isTrue();
+        assertThat(form.getEntity().getRawPassword()).isNull();
+    }
+
     private static User user(String username) {
         User user = new User(username, "stored-hash");
         user.setId(7L);

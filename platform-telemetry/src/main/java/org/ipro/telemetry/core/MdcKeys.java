@@ -6,6 +6,10 @@ public final class MdcKeys {
     public static final String USER = "user";
     public static final String SESSION = "session";
     public static final String OPERATION = "operation";
+    public static final String OPERATION_ID = "operationId";
+    public static final String INSTANCE_ID = "instanceId";
+    public static final String RUN_ID = "runId";
+    public static final String BUILD = "build";
     public static final String ENTITY = "entity";
     public static final String ENTITY_ID = "entityId";
     /** JSON-снимок значения сущности (только в контексте операции, не в MDC). */

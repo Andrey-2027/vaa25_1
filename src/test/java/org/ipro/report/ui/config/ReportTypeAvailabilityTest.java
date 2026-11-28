@@ -13,6 +13,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 class ReportTypeAvailabilityTest {
 
     @Test
+    void utrHasAnIndependentDisabledByDefaultSwitch() {
+        assertThat(new ReportTypeAvailability(true, true).enabled(ReportEngineType.UTR)).isFalse();
+        assertThat(new ReportTypeAvailability(false, false, true).enabledTypes()).containsExactly(ReportEngineType.UTR);
+    }
+
+    @Test
     void eachTypeFollowsItsOwnSwitch() {
         ReportTypeAvailability both = new ReportTypeAvailability(true, true);
         assertThat(both.enabled(ReportEngineType.JR)).isTrue();

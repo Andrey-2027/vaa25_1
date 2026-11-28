@@ -19,6 +19,8 @@ import java.util.stream.Collectors;
  * документа UTR и стандартного вида списка по запросу: в обоих настройки переживают правку запроса.
  */
 public final class QueryLayoutReconciler {
+    private static final Set<String> COLUMN_OPTIONS = Set.of("query.sort", "query.group", "query.groupAgg",
+            "query.totals", "query.hidden");
     private QueryLayoutReconciler() { }
 
     /**
@@ -38,6 +40,10 @@ public final class QueryLayoutReconciler {
                 .filter(column -> present(column.path(), aliases, missing)).toList();
         var options = new LinkedHashMap<String, String>();
         layout.options().forEach((key, value) -> {
+            if (!COLUMN_OPTIONS.contains(key)) {
+                options.put(key, value);
+                return;
+            }
             var retained = Arrays.stream(value.split(",")).map(String::strip).filter(token -> !token.isEmpty())
                     .filter(token -> present(token.split(":", 2)[0], aliases, missing))
                     .collect(Collectors.joining(","));

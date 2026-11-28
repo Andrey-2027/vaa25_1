@@ -38,8 +38,9 @@ public record QueryListOptions(String variant, boolean embedded, QueryListViews 
         return new QueryListOptions(variant, embedded, views, value);
     }
 
-    /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[.<вариант>]}. */
+    /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[:<вариант>]}. */
     public String formKey(String listKey) {
-        return "querylist." + listKey + (variant == null ? "" : "." + variant);
+        // ':' cannot occur in a list key, unlike '.', so the two parts are unambiguous.
+        return "querylist." + listKey + (variant == null ? "" : ":" + variant);
     }
 }

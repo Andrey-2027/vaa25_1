@@ -57,15 +57,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(classes = org.ip.Application.class)
 class RlsDimensionFactsIT {
 
-    /** RLS dimensions, объявленные приложением: восемь имён и двенадцать сайтов-аннотаций. */
+    /** RLS dimensions, объявленные приложением, включая права UTR. */
     private static final Set<String> DIMENSIONS = Set.of(
-        "BRANCH", "JOURNAL", "REPORTS:JPQL_PREVIEW",
+        "BRANCH", "JOURNAL", "REPORTS:JPQL_PREVIEW", ReportRights.UTR, ReportRights.UNIDR,
         "SETTINGS:Directories", "SETTINGS:Documents", "SETTINGS:ProductionDocuments",
         "SETTINGS:Production");
 
     /** Аннотированные CHECK_ONLY RLS dimensions: четыре SETTINGS:* и REPORTS:*. */
     private static final Set<String> CHECK_ONLY = Set.of(
-        "REPORTS:JPQL_PREVIEW", "SETTINGS:Directories",
+        "REPORTS:JPQL_PREVIEW", ReportRights.UTR, ReportRights.UNIDR, "SETTINGS:Directories",
         "SETTINGS:Documents", "SETTINGS:ProductionDocuments", "SETTINGS:Production");
 
     @MockitoBean
@@ -99,8 +99,9 @@ class RlsDimensionFactsIT {
 
     /** Аннотированные RLS dimensions плюс динамические ключи C5: read (FQN) и операционные. */
     @Test
-    void applicationHasSevenAnnotatedDimensionsAndC5Keys() {
+    void applicationHasAnnotatedDimensionsAndC5Keys() {
         Set<String> expected = new TreeSet<>(DIMENSIONS);
+        expected.addAll(Set.of(ReportRights.UTR_DOCUMENT, ReportRights.UNIDR_DOCUMENT));
         expected.addAll(canonicalEntityReadKeys());
         expected.addAll(c5OperationKeys());
         assertThat(dimensions.dimensions())
@@ -110,12 +111,12 @@ class RlsDimensionFactsIT {
     }
 
     /**
-     * Двенадцать сайтов объявления на восьми измерениях: три измерения объявлены повторно, и
-     * каждое объявление несёт своё правило. Место объявления возвращается самим реестром
+     * Некоторые измерения объявлены повторно, и каждое объявление несёт своё правило.
+     * Место объявления возвращается самим реестром
      * ({@code dimensionsOf}), то есть берётся у владельца факта, а не выводится в UI.
      */
     @Test
-    void elevenDeclarationSitesAcrossTenCarryingTypes() {
+    void expectedDeclarationSites() {
         Map<String, Set<Class<?>>> sites = declarationSites();
         assertThat(sites.keySet())
             .as("каждое измерение обязано иметь носителя: неизвестного измерения в реестре нет")
@@ -129,18 +130,19 @@ class RlsDimensionFactsIT {
             .containsExactly(Subsystems.Production.class);
         assertThat(sites.get("REPORTS:JPQL_PREVIEW"))
             .containsExactly(ReportRights.JpqlPreview.class);
+        assertThat(sites.get(ReportRights.UTR)).containsExactly(ReportRights.Utr.class);
+        assertThat(sites.get(ReportRights.UNIDR)).containsExactly(ReportRights.UniDr.class);
 
         int sitesCount = sites.values().stream().mapToInt(Set::size).sum();
         assertThat(sitesCount)
-            .as("одиннадцать сайтов объявления: одинарные Journal/Branch/PrdSpec/Workshop, два у"
-                + " ReceivingDocument, четыре SETTINGS:* и один REPORTS:*")
-            .isEqualTo(11);
+            .as("объявления сущностей, четырёх SETTINGS:* и трёх REPORTS:*")
+            .isEqualTo(13);
     }
 
     /** Носителем измерения бывает вложенный интерфейс-маркер: у него нет ни сущности, ни таблицы. */
     @Test
     void markerCarriersAreNestedTypesNotEntities() {
-        for (Class<?> marker : List.of(ReportRights.JpqlPreview.class, Subsystems.Directories.class,
+        for (Class<?> marker : List.of(ReportRights.JpqlPreview.class, ReportRights.Utr.class, ReportRights.UniDr.class, Subsystems.Directories.class,
                 Subsystems.Documents.class, Subsystems.ProductionDocuments.class,
                 Subsystems.Production.class)) {
             assertThat(marker.isAnnotationPresent(jakarta.persistence.Entity.class))
@@ -235,6 +237,7 @@ class RlsDimensionFactsIT {
             kinds.put(dimension, dimensions.kindOf(dimension));
         }
         Set<String> expectedCheckOnly = new TreeSet<>(CHECK_ONLY);
+        expectedCheckOnly.addAll(Set.of(ReportRights.UTR_DOCUMENT, ReportRights.UNIDR_DOCUMENT));
         expectedCheckOnly.addAll(canonicalEntityReadKeys());
         expectedCheckOnly.addAll(c5OperationKeys());
         assertThat(kinds.entrySet().stream()
@@ -244,7 +247,7 @@ class RlsDimensionFactsIT {
         assertThat(kinds.entrySet().stream()
                 .filter(entry -> entry.getValue() == RlsDimensionKind.FILTERABLE)
                 .map(Map.Entry::getKey).toList())
-            .as("фильтруемые измерения — те, у которых есть @Filter с тем же именем")
+            .as("только измерения справочников активируют Hibernate-фильтры")
             .containsExactlyInAnyOrder("BRANCH", "JOURNAL");
         assertThat(dimensions.kindOf(C5PermissionKeys.entity(ReceivingDocument.class)))
             .as("P-U: C5 entity-ключ зарегистрирован динамически как CHECK_ONLY")
@@ -351,14 +354,15 @@ class RlsDimensionFactsIT {
         return keys;
     }
 
-    /** Десять типов-носителей: пять сущностей и пять вложенных маркеров. */
+    /** Пять сущностей и шесть вложенных маркеров. */
     private List<Class<?>> carrierTypes() {
         List<Class<?>> carriers = new ArrayList<>(List.of(Branch.class, Journal.class, PrdSpec.class,
-            ReceivingDocument.class, Workshop.class, ReportRights.JpqlPreview.class,
+            ReceivingDocument.class, Workshop.class, ReportRights.JpqlPreview.class, ReportRights.Utr.class,
+            ReportRights.UniDr.class,
             Subsystems.Directories.class, Subsystems.Documents.class,
             Subsystems.ProductionDocuments.class, Subsystems.Production.class));
         assertThat(carriers).as("замер обязан покрывать всех носителей, иначе факт неполон")
-            .hasSize(10);
+            .hasSize(12);
         return carriers;
     }
 

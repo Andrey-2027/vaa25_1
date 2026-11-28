@@ -1,0 +1,20 @@
+{
+  "sourcesElapsedMs": 649,
+  "before": [
+    {
+      "ariaRows": "50004",
+      "rows": 17,
+      "htmlBytes": 104253
+    }
+  ],
+  "after": [
+    {
+      "labels": [
+        "PERF-00169",
+        "PERF-00170"
+      ],
+      "rows": 17,
+      "htmlBytes": 104548
+    }
+  ]
+}

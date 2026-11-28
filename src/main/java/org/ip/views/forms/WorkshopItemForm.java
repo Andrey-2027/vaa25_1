@@ -25,7 +25,10 @@ public class WorkshopItemForm extends ItemForm<Workshop> {
                         c.command(CrudAction.CREATE.id()).title("Создать накладную");
                         c.exclude(CrudAction.COPY.id(), CrudAction.DELETE.id());
                         c.panel(CrudAction.CREATE.id(), CrudAction.REFRESH.id());
-                    }))));
+                    })),
+            l.tab("receipts-tab").setTitle("Поступление по номенклатуре").add(
+                l.queryList("receipts", WorkshopQueryLists.RECEIPTS)
+                    .setVariant("by-workshop").setParameter("workshop", l.self()))));
     }
     @Override protected void adjust(FormAdjust a) { a.element("branch").setWidth("24em"); }
 }

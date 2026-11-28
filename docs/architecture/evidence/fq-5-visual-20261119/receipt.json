@@ -1,0 +1,45 @@
+{
+  "stand": "http://127.0.0.1:8097",
+  "database": "disposable H2 memory",
+  "viewportChecks": [
+    {
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "width": 600,
+      "height": 900,
+      "documentWidth": 600
+    }
+  ],
+  "reportId": "6944117827971113",
+  "passed": [
+    "UTR new draft",
+    "LAZY three synthetic units",
+    "save document",
+    "open another workspace tab",
+    "column visibility and custom caption persisted",
+    "grouping persisted and reopened from catalog",
+    "unsaved close cancel",
+    "conflict preserves draft and tab after failed save",
+    "private report denied to viewer",
+    "browser back/forward preserves both workspace tabs",
+    "runtime parameter unit=кг returns one row"
+  ],
+  "failed": [
+    "HYBRID: session-scoped RLS cache unavailable on background worker",
+    "IN_MEMORY: session-scoped RLS cache unavailable on background worker"
+  ],
+  "deferred": [
+    "shared visibility and viewer read-only test: approval deferred by user to parameter discussion"
+  ],
+  "notes": [
+    "author parameter definition editor missing; existing query Parameters UI edits test inputs and transfers minimal declarations",
+    "three client TypeError getByNodeId observed on the original page during later multi-page testing; no stack recorded"
+  ],
+  "clientErrors": [
+    "TypeError: Cannot read properties of undefined (reading 'getByNodeId')",
+    "TypeError: Cannot read properties of undefined (reading 'getByNodeId')",
+    "TypeError: Cannot read properties of undefined (reading 'getByNodeId')"
+  ]
+}

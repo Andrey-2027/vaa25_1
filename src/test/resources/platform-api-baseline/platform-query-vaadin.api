@@ -171,9 +171,11 @@ class public final org.ipro.query.ui.editor.QueryTestParam
 
 class public final org.ipro.query.ui.grid.QueryParameterFields
   ctor public(java.util.List<org.ipro.query.model.QueryParameter>, org.ipro.query.ui.selection.EntitySelection)
+  ctor public(java.util.List<org.ipro.query.model.QueryParameter>, org.ipro.query.ui.selection.EntitySelection, boolean)
   method public boolean isEmpty()
   method public com.vaadin.flow.component.Component component()
   method public java.util.List<java.lang.String> missingRequired()
+  method public java.util.List<java.lang.String> missingRequired(java.util.Map<java.lang.String, java.lang.Object>)
   method public java.util.Map<java.lang.String, java.lang.Object> values()
   method public void setValue(java.lang.String, java.lang.Object)
 
@@ -193,6 +195,25 @@ class public final org.ipro.query.ui.list.ListCteGenerator
   method public org.ipro.query.ui.list.ConstructorList generate(org.ipro.query.VisualQueryPackage, java.lang.String, java.lang.String, java.lang.String, boolean, org.ipro.query.VisualQueryOrder$Direction, java.util.Set<java.lang.String>)
   method public org.ipro.query.ui.list.ConstructorList generateNamed(java.lang.String, java.lang.String, java.lang.String, java.lang.String, boolean, org.ipro.query.VisualQueryOrder$Direction)
   method public org.ipro.query.ui.list.ConstructorList generateNamed(java.lang.String, org.ipro.query.VisualQueryPackage, java.lang.String, java.lang.String, java.lang.String, boolean, org.ipro.query.VisualQueryOrder$Direction)
+
+class public final org.ipro.query.ui.listform.QueryLists
+  ctor public(java.util.List<org.ipro.query.list.QueryListDeclaration>, org.ipro.query.list.QueryListRegistry, org.ipro.query.ui.grid.QueryGridEnvironment, org.ipro.query.ui.listform.QueryListViews, org.ipro.query.ui.grid.QueryReferenceOpener, java.util.function.Function<org.ipro.query.list.QueryListRegistry$Entry, org.ipro.query.ui.listform.QueryListCommands>)
+  method public boolean canRead(java.lang.String)
+  method public java.util.Map<java.lang.String, org.ipro.query.model.QueryParameter> parameters(java.lang.String)
+  method public java.util.Set<java.lang.String> requiredParameters(java.lang.String)
+  method public org.ipro.metadata.GridViewState layout(java.lang.String, java.lang.String)
+  method public org.ipro.query.list.QueryListDefinition definition(java.lang.String)
+  method public org.ipro.query.ui.listform.QueryLists$Instance create(java.lang.String)
+
+class public final org.ipro.query.ui.listform.QueryLists$Instance
+  extends com.vaadin.flow.component.orderedlayout.VerticalLayout
+  method protected void onAttach(com.vaadin.flow.component.AttachEvent)
+  method public org.ipro.query.ui.listform.ProjectionListForm form()
+  method public org.ipro.query.ui.listform.QueryLists$Instance embedded()
+  method public org.ipro.query.ui.listform.QueryLists$Instance setParameter(java.lang.String, java.lang.Object)
+  method public org.ipro.query.ui.listform.QueryLists$Instance setParameters(java.util.Map<java.lang.String, java.lang.Object>)
+  method public org.ipro.query.ui.listform.QueryLists$Instance setVariant(java.lang.String)
+  method public void setReadOnly(boolean)
 
 class public final org.ipro.query.ui.listform.QueryViewsController
   ctor public(org.ipro.query.ui.grid.QueryGridPanel, org.ipro.query.ui.listform.QueryListViews, java.lang.String)
@@ -260,6 +281,7 @@ class public org.ipro.query.ui.editor.ReportQueryEditor
   field public static final int MAX_PREVIEW_ROWS = 500
   method public java.lang.String getJpql()
   method public java.util.List<java.lang.String> usedParameterNames()
+  method public java.util.Map<java.lang.String, java.lang.String> parameterEntityTypes()
   method public org.ipro.query.VisualQueryPackage visualQueryPackage()
   method public org.ipro.query.ui.editor.QueryDraft draft()
   method public org.ipro.query.ui.editor.QueryEditorAnalysis analyze()
@@ -273,6 +295,7 @@ class public org.ipro.query.ui.editor.ReportQueryEditor
   method public void setChangeListener(java.util.function.Consumer<org.ipro.query.ui.editor.QueryDraft>)
   method public void setPresentationHints(java.util.List<java.lang.String>, java.util.List<org.ipro.query.model.QuerySort>)
   method public void setQueryConstructorCatalog(org.ipro.query.QueryBuilderMetadataCatalog)
+  method public void setReadOnly(boolean)
   method public void setRegisterSliceRecipes(org.ipro.query.register.RegisterSliceReportTemplates)
 
 class public org.ipro.query.ui.grid.QueryGridPanel
@@ -287,14 +310,17 @@ class public org.ipro.query.ui.grid.QueryGridPanel
   method public java.util.List<org.ipro.query.ui.grid.QueryGridPanel$TotalOption> totalOptions()
   method public java.util.Optional<org.ipro.filtergrid.projection.GroupableProjectionFilterGrid> grid()
   method public java.util.Optional<org.ipro.query.ui.grid.QueryGridFailure> failure()
+  method public org.ipro.query.ui.grid.QueryGridPanel$ExportSnapshot exportSnapshot(boolean, int)
   method public org.ipro.query.ui.grid.QueryGridPanel$Phase phase()
   method public org.ipro.query.ui.grid.QueryGridSpec spec()
   method public org.ipro.query.ui.grid.QueryGridState captureState()
   method public org.ipro.query.ui.grid.QueryParameterFields parameterFields()
   method public void addGridListener(java.util.function.Consumer<java.util.Optional<org.ipro.filtergrid.projection.GroupableProjectionFilterGrid>>)
+  method public void addStateListener(java.lang.Runnable)
   method public void applyColumnEdits(java.util.List<org.ipro.query.ui.grid.QueryGridPanel$ColumnEdit>)
   method public void applyState(org.ipro.query.ui.grid.QueryGridState)
   method public void applyTotals(java.util.Map<java.lang.String, org.ipro.filtergrid.FooterAggregateKind>)
+  method public void configureReportViewer(com.vaadin.flow.component.Component)
   method public void open()
   method public void openColumnsDialog()
   method public void openTotalsDialog()
@@ -302,6 +328,7 @@ class public org.ipro.query.ui.grid.QueryGridPanel
   method public void resetFilters()
   method public void run()
   method public void setBoundValue(java.lang.String, java.lang.Object)
+  method public void setBoundValues(java.util.Map<java.lang.String, java.lang.Object>)
   method public void setContext(org.ipro.query.ReportContext)
   method public void setDetailsVisible(boolean)
   method public void setGroupingOpen(boolean)
@@ -320,6 +347,18 @@ class public org.ipro.query.ui.listform.ProjectionListForm
   method public void addSelectionListener(java.util.function.Consumer<java.util.Optional<org.ipro.filtergrid.projection.CompositeRowKey>>)
   method public void configureCommands(java.util.Set<org.ipro.query.list.QueryListDefinition$Command>, org.ipro.query.ui.listform.QueryListCommands)
   method public void openViews()
+  method public void setReadOnly(boolean)
+
+class public org.ipro.query.ui.parameters.QueryParametersEditor
+  extends com.vaadin.flow.component.orderedlayout.VerticalLayout
+  ctor public(org.ipro.query.ui.selection.EntitySelection, java.util.function.Function<java.lang.String, java.lang.String>, java.lang.Runnable)
+  method public boolean isBuilt()
+  method public java.util.List<java.lang.String> problems()
+  method public java.util.List<org.ipro.query.model.QueryParameter> parameters()
+  method public void refresh(java.util.List<org.ipro.query.model.QueryParameter>, java.util.List<java.lang.String>, boolean, java.util.function.Function<java.lang.String, org.ipro.query.model.QueryParameter>)
+  method public void reset()
+  method public void setEntityTypes(java.util.Map<java.lang.String, java.lang.String>)
+  method public void setReadOnly(boolean)
 
 class public org.ipro.query.ui.result.QueryResultTable
   extends com.vaadin.flow.component.orderedlayout.VerticalLayout
@@ -412,8 +451,13 @@ enum public static final org.ipro.query.ui.grid.QueryGridSpec$Subject
   method public static org.ipro.query.ui.grid.QueryGridSpec$Subject valueOf(java.lang.String)
   method public static org.ipro.query.ui.grid.QueryGridSpec$Subject[] values()
 
+interface public abstract interface org.ipro.query.ui.editor.QueryTableReportOpener
+  annotation java.lang.FunctionalInterface
+  method public abstract void open(org.ipro.query.model.QueryDefinition)
+
 interface public abstract interface org.ipro.query.ui.grid.QueryProjectionSource
   method public abstract org.ipro.query.ui.grid.QueryProjectionSource$Prepared prepare(org.ipro.query.ui.grid.QueryGridSpec, org.ipro.query.ReportContext, java.util.Map<java.lang.String, java.lang.Object>)
+  method public org.ipro.query.ui.grid.QueryProjectionSource withReadAccess(java.lang.Runnable)
   method public static org.ipro.query.ui.grid.QueryProjectionSource over(org.ipro.query.QueryProjectionCompiler, org.ipro.query.ReportProjectionReads)
 
 interface public abstract interface org.ipro.query.ui.grid.QueryReferenceLabels
@@ -567,6 +611,7 @@ record public final org.ipro.query.ui.grid.QueryGridSpec
 record public final org.ipro.query.ui.grid.QueryGridState
   extends java.lang.Record
   ctor public(java.util.List<org.ipro.query.ui.grid.QueryGridState$Column>, java.util.Set<java.lang.String>, java.util.List<org.ipro.query.ui.grid.QueryGridState$Sort>, org.ipro.filtergrid.filter.FilterNode, java.util.List<java.lang.String>, java.util.List<org.ipro.query.ui.grid.QueryGridState$Aggregate>, java.util.Map<java.lang.String, org.ipro.filtergrid.FooterAggregateKind>)
+  ctor public(java.util.List<org.ipro.query.ui.grid.QueryGridState$Column>, java.util.Set<java.lang.String>, java.util.List<org.ipro.query.ui.grid.QueryGridState$Sort>, org.ipro.filtergrid.filter.FilterNode, java.util.List<java.lang.String>, java.util.List<org.ipro.query.ui.grid.QueryGridState$Aggregate>, java.util.Map<java.lang.String, org.ipro.filtergrid.FooterAggregateKind>, java.util.Map<java.lang.String, java.lang.String>)
   field public static final int MAX_GROUP_LEVELS = 3
   field public static final java.lang.String OPTION_GROUP = query.group
   field public static final java.lang.String OPTION_GROUP_AGGREGATES = query.groupAgg
@@ -581,6 +626,7 @@ record public final org.ipro.query.ui.grid.QueryGridState
   method public java.util.List<org.ipro.query.ui.grid.QueryGridState$Aggregate> groupAggregates()
   method public java.util.List<org.ipro.query.ui.grid.QueryGridState$Column> columns()
   method public java.util.List<org.ipro.query.ui.grid.QueryGridState$Sort> sort()
+  method public java.util.Map<java.lang.String, java.lang.String> extraOptions()
   method public java.util.Map<java.lang.String, org.ipro.filtergrid.FooterAggregateKind> totals()
   method public java.util.Set<java.lang.String> hidden()
   method public org.ipro.filtergrid.filter.FilterNode filter()
@@ -708,6 +754,20 @@ record public static final org.ipro.query.ui.grid.QueryGridPanel$ColumnView
   method public java.lang.String queryHeader()
   method public java.lang.String title()
 
+record public static final org.ipro.query.ui.grid.QueryGridPanel$ExportSnapshot
+  extends java.lang.Record
+  ctor public(org.ipro.query.model.QueryDefinition, org.ipro.query.ReportContext, java.util.Map<java.lang.String, java.lang.Object>, org.ipro.query.ui.grid.QueryGridState, org.ipro.filtergrid.filter.FilterNode, java.util.List<org.ipro.filtergrid.projection.ColumnMeta>, java.util.List<jakarta.persistence.Tuple>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.util.List<jakarta.persistence.Tuple> loadedRows()
+  method public java.util.List<org.ipro.filtergrid.projection.ColumnMeta> columns()
+  method public java.util.Map<java.lang.String, java.lang.Object> values()
+  method public org.ipro.filtergrid.filter.FilterNode filter()
+  method public org.ipro.query.ReportContext context()
+  method public org.ipro.query.model.QueryDefinition query()
+  method public org.ipro.query.ui.grid.QueryGridState layout()
+
 record public static final org.ipro.query.ui.grid.QueryGridPanel$TotalOption
   extends java.lang.Record
   ctor public(java.lang.String, java.lang.String, boolean, org.ipro.filtergrid.FooterAggregateKind)
@@ -749,7 +809,9 @@ record public static final org.ipro.query.ui.grid.QueryGridState$Sort
 
 record public static final org.ipro.query.ui.grid.QueryProjectionSource$Prepared
   extends java.lang.Record
+  implements java.lang.AutoCloseable
   ctor public(org.ipro.filtergrid.projection.ProjectionDefinition, java.util.Map<java.lang.String, java.lang.Object>, org.ipro.filtergrid.projection.ExecutionStrategy, jakarta.persistence.EntityManager, int)
+  ctor public(org.ipro.filtergrid.projection.ProjectionDefinition, java.util.Map<java.lang.String, java.lang.Object>, org.ipro.filtergrid.projection.ExecutionStrategy, jakarta.persistence.EntityManager, int, org.ipro.query.QueryMaterializationQuota$Reservation)
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
   method public final java.lang.String toString()
@@ -758,6 +820,8 @@ record public static final org.ipro.query.ui.grid.QueryProjectionSource$Prepared
   method public java.util.Map<java.lang.String, java.lang.Object> bindings()
   method public org.ipro.filtergrid.projection.ExecutionStrategy strategy()
   method public org.ipro.filtergrid.projection.ProjectionDefinition definition()
+  method public org.ipro.query.QueryMaterializationQuota$Reservation reservation()
+  method public void close()
 
 record public static final org.ipro.query.ui.listform.QueryListCommands$Decision
   extends java.lang.Record

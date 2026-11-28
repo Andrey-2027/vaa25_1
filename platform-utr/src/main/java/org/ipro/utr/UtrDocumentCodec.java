@@ -24,8 +24,6 @@ final class UtrDocumentCodec {
     private static final Set<String> QUERY_FIELDS =
             Set.of("jpql", "source", "visualQueryJson", "visualFilterJson", "parameters", "limits");
     private static final Set<String> LAYOUT_FIELDS = Set.of("columns", "filters", "userFilter", "options");
-    private static final Set<String> OPTIONS =
-            Set.of("query.sort", "query.group", "query.groupAgg", "query.totals", "query.hidden");
 
     private final JsonMapper mapper = JsonMapper.builder(JsonFactory.builder()
                     .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -104,7 +102,7 @@ final class UtrDocumentCodec {
         }
         if (layout.has("options")) {
             var options = layout.path("options");
-            if (!options.isObject() || !OPTIONS.containsAll(fields(options))) throw invalid(null);
+            if (!options.isObject()) throw invalid(null);
             for (var value : options) {
                 if (!value.isTextual()) throw invalid(null);
             }

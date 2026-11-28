@@ -134,7 +134,8 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         showView(entry);
     }
 
-    /** App-side caption change: preserve entry, component, tab and its close button. */
+    /** Preserve entry, component, tab and its close button when its caption changes. */
+    @Override
     public void updateTitle(String entryId, String title) {
         Entry entry = entries.get(entryId);
         if (entry == null) return;

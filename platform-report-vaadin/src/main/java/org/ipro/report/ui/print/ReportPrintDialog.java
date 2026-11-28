@@ -14,10 +14,12 @@ import org.ipro.query.ReportContext;
 import org.ipro.report.catalog.ReportCatalogItem;
 import org.ipro.report.catalog.ReportCatalogItemFactory;
 import org.ipro.report.catalog.ReportEngineCapabilities;
+import org.ipro.report.catalog.ReportEngineType;
 import org.ipro.jr.dom.JrxmlTemplate;
 import org.ipro.jr.service.JrxmlTemplateService;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
 import org.ipro.unidr.store.UniDrFileStore;
 
 import java.util.ArrayList;
@@ -28,9 +30,8 @@ import java.util.function.Consumer;
 /**
  * Выбор печатной формы реестра и запуск отчёта — общий поток списка и карточки.
  *
- * <p>R3 снял UDR-ветку: печатные формы выбираются только среди UniDR (по привязке
- * {@code targetEntityClass}) и JR (по типу сущности реестра). Шаблоны UDR больше не
- * участвуют в печати, поэтому ни список, ни карточка не открывают удалённый редактор.</p>
+ * <p>UniDR и JR выбираются по типу сущности реестра. UTR берётся из доступных
+ * пользователю табличных отчётов и открывается без привязки к выбранной строке.</p>
  *
  * <p>Контекст приходит параметром: решение о доступности и построение контекста остаются
  * на вызывающей стороне, а диалог занимается только выбором шаблона. Параметры
@@ -50,6 +51,7 @@ public class ReportPrintDialog {
     private final UniDrCatalogGateway uniDrFiles;
     /** nullable: без порта UniDR-отчёт из диалога не запускается. */
     private final UniDrRunLauncher uniDrRuns;
+    private final UtrCatalogGateway utr;
 
     /** Как показать готовый диалог: точка расширения вызывающей стороны (UI-проверки, оболочки). */
     private final Consumer<Dialog> presenter;
@@ -60,10 +62,21 @@ public class ReportPrintDialog {
             UniDrCatalogGateway uniDrFiles,
             UniDrRunLauncher uniDrRuns,
             Consumer<Dialog> presenter) {
+        this(jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, null, presenter);
+    }
+
+    public ReportPrintDialog(
+            JrxmlTemplateService jrTemplateService,
+            JrxmlRunLauncher jrRuns,
+            UniDrCatalogGateway uniDrFiles,
+            UniDrRunLauncher uniDrRuns,
+            UtrCatalogGateway utr,
+            Consumer<Dialog> presenter) {
         this.jrTemplateService = jrTemplateService;
         this.jrRuns = jrRuns;
         this.uniDrFiles = uniDrFiles;
         this.uniDrRuns = uniDrRuns;
+        this.utr = utr;
         this.presenter = presenter;
     }
 
@@ -84,7 +97,7 @@ public class ReportPrintDialog {
         templates.addColumn(this::typeLabel)
                 .setHeader("Тип").setAutoWidth(true).setFlexGrow(0);
         templates.addColumn(ReportCatalogItem::name).setHeader("Наименование").setFlexGrow(1);
-        templates.addColumn(item -> item.enabled() ? "Опубликован" : "Черновик")
+        templates.addColumn(this::statusLabel)
                 .setHeader("Состояние").setAutoWidth(true).setFlexGrow(0);
         templates.setItems(items);
         templates.setSizeFull();
@@ -99,9 +112,7 @@ public class ReportPrintDialog {
         addCreateCommands(dialog, context);
         FormCommand edit = dialog.addCommand("edit", "Изменить", VaadinIcon.EDIT, () -> {
             ReportCatalogItem selected = templates.asSingleSelect().getValue();
-            if (selected == null) {
-                return;
-            }
+            if (!canEdit(selected)) return;
             dialog.close();
             editSelected(selected);
         });
@@ -111,7 +122,9 @@ public class ReportPrintDialog {
             ReportCatalogItem selected = valueChange.getValue();
             boolean hasSelection = selected != null;
             dialog.setOkEnabled(hasSelection);
-            edit.setEnabled(hasSelection);
+            dialog.getOkButton().setText(hasSelection && selected.type() == ReportEngineType.UTR
+                    ? "Выполнить" : "Сформировать…");
+            edit.setEnabled(canEdit(selected));
             dialog.setHint(hasSelection ? selected.description() : null);
         });
         templates.addItemDoubleClickListener(event -> {
@@ -122,10 +135,10 @@ public class ReportPrintDialog {
         presenter.accept(dialog);
     }
 
-    /** Команды «Создать UniDR» и «Создать JR»: каждая — только при наличии своего сервиса. */
+    /** Команды создания включённых типов. Для UTR дополнительно проверяется право создания. */
     private void addCreateCommands(DialogForm<ReportCatalogItem> dialog, ReportContext context) {
         boolean hasEntity = context.entityClass() != null;
-        if (uniDrFiles != null) {
+        if (uniDrFiles != null && uniDrFiles.canCreate()) {
             dialog.addCommand("create-unidr", "Создать UniDR", VaadinIcon.PLUS, () -> {
                 if (!hasEntity) {
                     showError("Текущий реестр не определяет тип сущности");
@@ -145,6 +158,16 @@ public class ReportPrintDialog {
                 dialog.close();
                 createJr(context);
             }).setTooltip("Макет .jrxml из Jaspersoft Studio");
+        }
+        if (utr != null && utr.canCreate()) {
+            dialog.addCommand("create-utr", "Создать UTR", VaadinIcon.PLUS, () -> {
+                try {
+                    utr.create();
+                    dialog.close();
+                } catch (RuntimeException failure) {
+                    showError("Не удалось создать отчёт UTR: " + failure.getMessage());
+                }
+            }).setTooltip("Новый табличный отчёт по запросу");
         }
     }
 
@@ -191,11 +214,23 @@ public class ReportPrintDialog {
                 showError("UniDR недоступен: " + unavailable.getMessage());
             }
         }
+        if (utr != null) {
+            try {
+                items.addAll(utr.list());
+            } catch (RuntimeException unavailable) {
+                showError("Не удалось загрузить список табличных отчётов");
+            }
+        }
         return items;
     }
 
     private String typeLabel(ReportCatalogItem item) {
         return ReportEngineCapabilities.of(item.type()).label();
+    }
+
+    private String statusLabel(ReportCatalogItem item) {
+        if (item.type() == ReportEngineType.UTR) return "Сохранён";
+        return item.enabled() ? "Опубликован" : "Черновик";
     }
 
     private void runSelected(ReportCatalogItem selected, ReportContext context) {
@@ -206,7 +241,7 @@ public class ReportPrintDialog {
                     return;
                 }
                 try {
-                    uniDrRuns.open(uniDrFiles.load(selected.id()).definition(), context);
+                    uniDrRuns.openSaved(uniDrFiles.load(selected.id()), context);
                 } catch (RuntimeException exception) {
                     showError("Не удалось открыть параметры UniDR: " + exception.getMessage());
                 }
@@ -226,7 +261,13 @@ public class ReportPrintDialog {
                     showError("Не удалось открыть параметры JR: " + exception.getMessage());
                 }
             }
-            default -> showError("Движок " + typeLabel(selected) + " больше не поддерживается");
+            case UTR -> {
+                try {
+                    if (utr != null) utr.open(selected.id());
+                } catch (RuntimeException failure) {
+                    showError("Не удалось открыть отчёт UTR");
+                }
+            }
         }
     }
 
@@ -234,8 +275,24 @@ public class ReportPrintDialog {
         switch (ReportEngineCapabilities.of(selected.type()).openTarget()) {
             case UNIDR_EDITOR -> UI.getCurrent().navigate("unidr",
                     QueryParameters.simple(Map.of("id", String.valueOf(selected.id()))));
+            case UTR_EDITOR -> {
+                try {
+                    if (utr != null) utr.edit(selected.id());
+                } catch (RuntimeException failure) {
+                    showError("Не удалось открыть редактор отчёта UTR");
+                }
+            }
             case INFO -> showError("Шаблон JR редактируется в Jaspersoft Studio (вне приложения)");
         }
+    }
+
+    private boolean canEdit(ReportCatalogItem item) {
+        if (item == null) return false;
+        return switch (item.type()) {
+            case UTR -> utr != null && utr.canEdit(item.id());
+            case UNIDR -> uniDrFiles != null && uniDrFiles.canEdit(item.id());
+            default -> true;
+        };
     }
 
     private static void showError(String message) {

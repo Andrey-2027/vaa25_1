@@ -8,7 +8,6 @@ import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridSortOrder;
 import com.vaadin.flow.component.html.Span;
-import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
@@ -29,8 +28,8 @@ import org.springframework.data.jpa.domain.Specification;
 /**
  * Вкладка «Трассировка»: master-detail браузер L2-трасс. Master — грид
  * событий TRACE (ленивый, с пресетами и фильтрами колонок через
- * FilterGrid), Detail — PayloadTreeView выбранной трассы (дерево фреймов
- * + SQL) без диалога. Вверху — включение/выключение окна трассировки и
+ * FilterGrid), справа — сведения и явная кнопка общего разбора операции.
+ * Дерево открывается в том же диалоге, что и из журнала. Вверху — включение/выключение окна трассировки и
  * состояние async-writer'а (self-observation).
  */
 final class TracePanel extends VerticalLayout {
@@ -74,11 +73,11 @@ final class TracePanel extends VerticalLayout {
 
         detailContainer.setPadding(false);
         detailContainer.setSizeFull();
-        detailContainer.add(new Span("Выберите трассу в списке сверху — здесь появится её дерево."));
+        clearDetail();
 
         SplitLayout split = new SplitLayout(masterLayout, detailContainer);
-        split.setOrientation(SplitLayout.Orientation.VERTICAL);
-        split.setSplitterPosition(45);
+        split.setOrientation(SplitLayout.Orientation.HORIZONTAL);
+        split.setSplitterPosition(65);
         split.setSizeFull();
 
         add(split);
@@ -86,13 +85,14 @@ final class TracePanel extends VerticalLayout {
     }
 
     private void configureMaster() {
-        master.addComponentColumn("time", "Время", row -> {
+        master.addComponentColumn("startedAt", "Время (МСК)", row -> {
             Span span = new Span(TelemetryUi.formatTime(row.getStartedAt()));
             span.setTitle(TelemetryUi.fullTrace(row.getTraceId()));
             return span;
         });
         master.addColumn("userId", "Пользователь", OperationLogEntity::getUserId);
-        master.addColumn("operation", "Операция", OperationLogEntity::getOperation).setAutoWidth(true);
+        master.addColumn("operation", "Операция", row -> DiagnosticsNames.operation(row.getOperation()))
+                .setAutoWidth(true).setTooltipGenerator(OperationLogEntity::getOperation);
         master.addColumn("durationMs", "Длит., мс", row -> row.getDurationMs() == null
                 ? "" : String.valueOf(Math.round(row.getDurationMs())));
         master.addColumn("sqlCount", "SQL", row -> row.getSqlCount() == null
@@ -105,7 +105,9 @@ final class TracePanel extends VerticalLayout {
         Grid.Column<OperationLogEntity> idColumn = master.addColumn("id", "ID", row -> String.valueOf(row.getId()));
         master.getGrid().sort(List.of(new GridSortOrder<>(idColumn, SortDirection.DESCENDING)));
 
-        master.getGrid().addSelectionListener(e -> e.getFirstSelectedItem().ifPresent(this::showDetail));
+        master.getGrid().addSelectionListener(e -> e.getFirstSelectedItem()
+                .ifPresentOrElse(this::showDetail, this::clearDetail));
+        master.getGrid().addItemDoubleClickListener(e -> PayloadDialog.open(journal, e.getItem().getId()));
     }
 
     private HorizontalLayout buildControls() {
@@ -136,13 +138,22 @@ final class TracePanel extends VerticalLayout {
         return controls;
     }
 
+    private void clearDetail() {
+        detailContainer.removeAll();
+        detailContainer.add(new Span("Выберите трассу слева. Справа появятся её сведения и кнопка разбора."));
+    }
+
     private void showDetail(OperationLogEntity row) {
         detailContainer.removeAll();
-        if (row.getPayload() == null || row.getPayload().isBlank()) {
-            detailContainer.add(new Span("payload отсутствует"));
-            return;
-        }
-        detailContainer.add(PayloadTreeView.build(row.getPayload()));
+        detailContainer.add(new Span(DiagnosticsNames.operation(row.getOperation())),
+                new Span(TelemetryUi.formatTime(row.getStartedAt()) + " · " + row.getUserId()),
+                new Span("Всего: " + PayloadTreeView.number(row.getDurationMs()) + " мс · SQL: "
+                        + PayloadTreeView.number(row.getSqlCount()) + " · " + PayloadTreeView.number(row.getSqlTotalMs()) + " мс"));
+        com.vaadin.flow.component.textfield.TextArea trace = new com.vaadin.flow.component.textfield.TextArea("Trace ID");
+        trace.setReadOnly(true); trace.setWidthFull(); trace.setValue(TelemetryUi.fullTrace(row.getTraceId()));
+        Button copy = new Button("Копировать Trace ID", e -> TelemetryUi.copyText(row.getTraceId()));
+        copy.setEnabled(row.getTraceId() != null && !row.getTraceId().isBlank());
+        detailContainer.add(trace, new Button("Открыть дерево", e -> PayloadDialog.open(journal, row.getId())), copy);
     }
 
     private void toggleTrace() {

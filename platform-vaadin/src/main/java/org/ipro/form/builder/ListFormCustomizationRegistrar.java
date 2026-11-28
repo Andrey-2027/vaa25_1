@@ -16,16 +16,27 @@ import java.util.List;
  * Регистрация бина — в {@code FormAutoConfiguration}, без условий: регистратор агрегирует вклады
  * приложения в реестр форм (D3.5.5).
  */
-public class ListFormCustomizationRegistrar implements InitializingBean {
+public class ListFormCustomizationRegistrar implements InitializingBean,
+        org.springframework.beans.factory.BeanFactoryAware, org.springframework.beans.factory.SmartInitializingSingleton {
 
     private final FormRegistry formRegistry;
     private final List<ListFormCustomization> customizations;
+    private final org.ipro.metadata.MetadataResolver metadata;
+    private org.springframework.beans.factory.BeanFactory beanFactory;
+    private final java.util.Map<Class<?>, java.util.Map<String, org.ipro.form.builder.layout.ListDetailLayout>> details = new java.util.LinkedHashMap<>();
 
     public ListFormCustomizationRegistrar(FormRegistry formRegistry,
                                           List<ListFormCustomization> customizations) {
+        this(formRegistry, customizations, new org.ipro.metadata.MetadataResolver());
+    }
+
+    public ListFormCustomizationRegistrar(FormRegistry formRegistry, List<ListFormCustomization> customizations,
+                                          org.ipro.metadata.MetadataResolver metadata) {
         this.formRegistry = formRegistry;
         this.customizations = customizations;
+        this.metadata = metadata;
     }
+    @Override public void setBeanFactory(org.springframework.beans.factory.BeanFactory factory) { beanFactory = factory; }
 
     @Override
     public void afterPropertiesSet() {
@@ -34,6 +45,17 @@ public class ListFormCustomizationRegistrar implements InitializingBean {
             String source = customization.getClass().getName();
             ListFormVariants variants = new ListFormVariants();
             customization.configure(variants);
+            if (!variants.getDetails().isEmpty()) {
+                var compiled = new java.util.LinkedHashMap<String, org.ipro.form.builder.layout.ListDetailLayout>();
+                variants.getDetails().forEach((variant, declaration) -> compiled.put(variant,
+                        org.ipro.form.builder.layout.ListDetailLayout.describe(metadata.resolve(entityClass), declaration)));
+                if (details.putIfAbsent(entityClass, compiled) != null)
+                    throw new IllegalArgumentException("Duplicate list detail configuration: " + entityClass.getName());
+                formRegistry.addListCustomizer(entityClass, null, (form, context) -> {
+                    var selected = compiled.getOrDefault(context.getParameter("variant"), compiled.get(null));
+                    if (selected != null) form.configureDetail(selected, context);
+                });
+            }
             variants.getColumns().forEach((variant, columns) -> {
                 columns.forEach(path -> org.ipro.metadata.ColumnPath.resolve(entityClass, path));
                 formRegistry.registerListColumns(entityClass, variant, columns, source);
@@ -86,6 +108,27 @@ public class ListFormCustomizationRegistrar implements InitializingBean {
             variants.getCustomizers().forEach((variant, customizerList) ->
                 customizerList.forEach(customizer ->
                     formRegistry.addListCustomizer(entityClass, variant, customizer)));
+        }
+    }
+
+    @Override public void afterSingletonsInstantiated() {
+        details.forEach((entity, variants) -> variants.values().forEach(detail -> validateDetail(detail.nodes(), entity)));
+    }
+    private void validateDetail(java.util.List<org.ipro.form.builder.layout.LayoutNode> nodes, Class<?> entity) {
+        for (var node : nodes) {
+            switch (node) {
+                case org.ipro.form.builder.layout.ElementNode element -> validateDetail(java.util.List.of(element.content()), entity);
+                case org.ipro.form.builder.layout.PanelNode panel -> validateDetail(panel.children(), entity);
+                case org.ipro.form.builder.layout.TabSheetNode tabs -> tabs.tabs().forEach(tab -> validateDetail(tab.children(), entity));
+                case org.ipro.form.builder.layout.EmbeddedListNode list -> list.filtersFor(entity);
+                case org.ipro.form.builder.layout.QueryListNode list -> {
+                    var factory = beanFactory == null ? null : beanFactory.getBeanProvider(
+                            org.ipro.form.registry.EmbeddedQueryListFactory.class).getIfAvailable();
+                    if (factory == null) throw new IllegalArgumentException("Query list factory is not installed: " + list.key());
+                    factory.validate(list, entity);
+                }
+                default -> throw new IllegalArgumentException("Unsupported list detail node: " + node);
+            }
         }
     }
 }

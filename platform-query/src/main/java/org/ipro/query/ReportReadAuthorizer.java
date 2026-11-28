@@ -132,8 +132,14 @@ public final class ReportReadAuthorizer {
                     errors.add("Нет доступа на чтение по измерению «" + dimension + "» для " + type.getName());
                 }
             }
-            if (!permissions.isEntityReadPermitted(username, type)) {
-                errors.add("Report C5: нет ENTITY-read для " + type.getName());
+            // INHERIT_ROOT rows have no independent C5 definition. Their root is already
+            // included in the read shape, and inspect still requires its identity INNER JOIN.
+            var section = type.getAnnotation(org.ipro.metadata.annotation.TableSectionMetadata.class);
+            Class<?> permissionType = section != null
+                    && section.rlsPolicy() == org.ipro.metadata.annotation.SectionRlsPolicy.INHERIT_ROOT
+                    ? section.parentEntity() : type;
+            if (!permissions.isEntityReadPermitted(username, permissionType)) {
+                errors.add("Report C5: нет ENTITY-read для " + permissionType.getName());
                 continue;
             }
             // Entity read covers its fields. Sources in CTE/WHERE/ON still require their own

@@ -10,6 +10,7 @@ import com.vaadin.flow.spring.annotation.EnableVaadin;
 import jakarta.servlet.ServletContext;
 import org.ip.Application;
 import org.ip.config.DataInitializer;
+import org.ip.views.MainLayout;
 import org.ipro.report.ui.catalog.ReportCatalogView;
 import org.ipro.unidr.ui.UniDrView;
 import org.junit.jupiter.api.Test;
@@ -46,7 +47,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * требует, чтобы каждый production-класс с {@code @Route} был в реестре. Иначе следующий
  * переезд (M2.2.3 и дальше) повторил бы ту же тихую поломку.</p>
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "app.unidr.enabled=true")
 class RouteRegistrationTest {
 
     /** Тот же известный дефект сидинга при свежей БД — вне скоупа (см. RlsAutoConfigurationSmokeTest). */
@@ -63,7 +64,13 @@ class RouteRegistrationTest {
         assertThat(scannedProductionRouteClasses())
             .as("@Route живёт в объявленном корне сканирования, иначе адрес отвечает как несуществующий")
             .isNotEmpty()
-            .allSatisfy(routeClass -> assertThat(registered).contains(routeClass));
+            .allSatisfy(routeClass -> {
+                if (routeClass == UniDrView.class) {
+                    assertThat(registry().getNavigationTarget("unidr")).contains(MainLayout.class);
+                } else {
+                    assertThat(registered).contains(routeClass);
+                }
+            });
         // Корень приложения обязан остаться: значение @EnableVaadin заменяет пакет
         // @SpringBootApplication, а не дополняет его.
         assertThat(registered).as("прикладные экраны остаются адресуемыми")
@@ -72,12 +79,11 @@ class RouteRegistrationTest {
 
     @Test
     void reportUiOfPlatformArtifactIsReachableByPublishedPaths() {
-        // Четыре адреса deep-link-baseline: владелец — platform-report-vaadin, то есть UI
-        // приезжает артефактом, а маршруты должны быть зарегистрированы в приложении.
+        // Каталог поставляется артефактом, редактор UniDR открывает рабочая область приложения.
         assertThat(registry().getNavigationTarget("report-catalog")).contains(ReportCatalogView.class);
         assertThat(registry().getNavigationTarget("report-catalog-compact")).contains(ReportCatalogView.class);
         assertThat(registry().getNavigationTarget("report-catalog-structured")).contains(ReportCatalogView.class);
-        assertThat(registry().getNavigationTarget("unidr")).contains(UniDrView.class);
+        assertThat(registry().getNavigationTarget("unidr")).contains(MainLayout.class);
     }
 
     /** Цели, реально лежащие в реестре: адрес выводится Vaadin, а не наоборот. */

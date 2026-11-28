@@ -4,7 +4,6 @@ import org.ipro.telemetry.core.JournalQueryService;
 
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
-import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.icon.VaadinIcon;
 
 /**
@@ -21,9 +20,9 @@ final class PayloadDialog {
     }
 
     static Button openButton(JournalQueryService journal, long eventId) {
-        Button button = new Button(VaadinIcon.EYE.create());
+        Button button = new Button("Подробности", VaadinIcon.EYE.create());
         button.addThemeVariants(ButtonVariant.LUMO_TERTIARY_INLINE);
-        button.setTooltipText("Дерево операции");
+        button.setTooltipText("Открыть дерево и подробности операции");
         button.addClickListener(e -> open(journal, eventId));
         return button;
     }

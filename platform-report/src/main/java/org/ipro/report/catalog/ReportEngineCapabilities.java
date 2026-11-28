@@ -31,7 +31,8 @@ public final class ReportEngineCapabilities {
         /** Только сведения: макет правится вне приложения (JR). */
         INFO,
         /** Simple recipe editor on the UniDR route. */
-        UNIDR_EDITOR
+        UNIDR_EDITOR,
+        UTR_EDITOR
     }
 
     /**
@@ -66,7 +67,9 @@ public final class ReportEngineCapabilities {
             ReportEngineType.JR, new Capabilities(
                     "JR", OpenTarget.INFO, true, false, false, true),
             ReportEngineType.UNIDR, new Capabilities(
-                    "UniDR", OpenTarget.UNIDR_EDITOR, true, true, true, true));
+                    "UniDR", OpenTarget.UNIDR_EDITOR, true, true, true, true),
+            ReportEngineType.UTR, new Capabilities(
+                    "Табличный отчёт", OpenTarget.UTR_EDITOR, true, true, true, false));
 
     /** Возможности движка. Движок без записи в таблице — ошибка, а не «нет данных». */
     public static Capabilities of(ReportEngineType type) {

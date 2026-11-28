@@ -58,6 +58,8 @@ class DialogWorkspaceResolutionIT {
 
     private String registeredVariant;
     private UI previousUi;
+    // CurrentInstance keeps only a weak reference; retain the test UI through the whole test.
+    private UI boundUi;
     private VaadinSession previousSession;
 
     @BeforeEach
@@ -73,7 +75,7 @@ class DialogWorkspaceResolutionIT {
         when(session.getAttribute(any(Class.class))).thenAnswer(call -> attributes.get(call.getArgument(0)));
         doAnswer(call -> { attributes.put(call.getArgument(0), call.getArgument(1)); return null; })
             .when(session).setAttribute(any(Class.class), any());
-        UI ui = new UI();
+        UI ui = boundUi = new UI();
         ui.getInternals().setSession(session);
         VaadinSession.setCurrent(session);
         UI.setCurrent(ui);
@@ -88,6 +90,7 @@ class DialogWorkspaceResolutionIT {
             }
         } finally {
             UI.setCurrent(previousUi);
+            boundUi = null;
             VaadinSession.setCurrent(previousSession);
         }
     }

@@ -5,6 +5,7 @@
 @import "query-constructor.css";
 @import "entity-explorer-pilot.css";
 @import "entity-draft-editor.css";
+@import "permission-workspace.css";
 
 .workspace {
   overflow: hidden;

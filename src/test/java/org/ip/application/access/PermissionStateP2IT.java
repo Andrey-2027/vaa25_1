@@ -27,6 +27,8 @@ import static org.assertj.core.api.Assertions.*;
 /** Real repository, method security, typed provenance and decision parity, isolated H2. */
 public class PermissionStateP2IT extends PermissionSubjectSupport {
 
+    // Historical duplicates predate the unique index. PostgreSQL rolls this DDL back with the test.
+    @org.springframework.test.context.jdbc.Sql(statements = "DROP INDEX IF EXISTS ux_access_grant_subject_address")
     @Test void c5SourcesArePerFlagTypedCompleteAndIgnoreWildcardAndValueRows() {
         String key = C5PermissionKeys.entity(User.class);
         grant(first, key, null, true, true, false);

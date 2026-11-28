@@ -16,7 +16,7 @@ import jakarta.persistence.EntityManagerFactory;
  * Self-test L2-трассировки (включается ipro.telemetry.trace-self-test=true):
  * выполняет один native-запрос через Hibernate внутри операции с MDC-флагом
  * трассы — проверяется end-to-end вся цепочка: Inspector → Listener → дерево
- * фреймов → TraceDumpHandler (trace-файл + событие TRACE).
+ * фреймов → TraceDumpHandler (событие TRACE для хранения в БД).
  */
 public class TraceSelfTest implements ApplicationRunner {
 
@@ -37,12 +37,17 @@ public class TraceSelfTest implements ApplicationRunner {
         MDC.put(MdcKeys.USER, "system");
         MDC.put(MdcKeys.TRACE, "1");
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        try (OperationScope scope = telemetry.beginOperation("selftest:trace")) {
-            tx.executeWithoutResult(status -> {
-                try (EntityManager em = entityManagerFactory.createEntityManager()) {
-                    em.createNativeQuery("SELECT count(*) FROM operation_log").getSingleResult();
-                }
-            });
+        try (OperationScope scope = telemetry.beginMeasure("selftest:trace", java.util.Map.of("measurementKind", "selfTest"))) {
+            try {
+                tx.executeWithoutResult(status -> {
+                    try (EntityManager em = entityManagerFactory.createEntityManager()) {
+                        em.createNativeQuery("SELECT count(*) FROM operation_log").getSingleResult();
+                    }
+                });
+            } catch (RuntimeException | Error failure) {
+                scope.fail(failure);
+                throw failure;
+            }
         } finally {
             MDC.clear();
         }

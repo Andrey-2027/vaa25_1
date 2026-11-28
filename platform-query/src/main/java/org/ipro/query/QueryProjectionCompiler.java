@@ -97,6 +97,7 @@ public final class QueryProjectionCompiler {
      * (для «Кому виден»), и алиасы колонок, составляющие ключ строки.
      */
     public Inspection inspect(QueryDefinition query) {
+        requireComputedParameterTypes(query);
         var prepared = assembly.describeProjection(query, this::lowerEntitySelection);
         String hql = prepared.jpql();
         var statement = select(hql);
@@ -145,6 +146,31 @@ public final class QueryProjectionCompiler {
                 .map(entity -> entity.getJavaType())
                 .anyMatch(type -> type.getName().equals(className)
                         && org.ipro.identity.IdentifiableEntity.class.isAssignableFrom(type));
+    }
+
+    private static void requireComputedParameterTypes(QueryDefinition query) {
+        for (var parameter : query.parameters()) {
+            if (parameter.valueSource() != org.ipro.query.model.QueryValueSource.COMPUTED) continue;
+            if (parameter.kind() == org.ipro.query.model.QueryParameterKind.ENTITY
+                    || parameter.kind() == org.ipro.query.model.QueryParameterKind.ENTITY_LIST
+                    || parameter.kind() == org.ipro.query.model.QueryParameterKind.RANGE
+                       && parameter.computed() != org.ipro.query.model.QueryComputedValue.NOW) {
+                throw new IllegalArgumentException("Параметр :" + parameter.name()
+                        + " — вычисляемое значение несовместимо с видом " + parameter.kind());
+            }
+            var type = parameter.scalarType();
+            if (type == org.ipro.query.model.QueryScalarType.UNRESOLVED) continue;
+            boolean compatible = switch (parameter.computed()) {
+                case NOW -> type == org.ipro.query.model.QueryScalarType.DATE
+                        || type == org.ipro.query.model.QueryScalarType.DATETIME;
+                case CURRENT_USER -> type == org.ipro.query.model.QueryScalarType.TEXT;
+                case RLS_ORG -> type == org.ipro.query.model.QueryScalarType.INTEGER
+                        || type == org.ipro.query.model.QueryScalarType.DECIMAL;
+                case NONE -> false;
+            };
+            if (!compatible) throw new IllegalArgumentException("Параметр :" + parameter.name()
+                    + " — вычисляемое значение несовместимо с типом " + type);
+        }
     }
 
     private ProjectionShape projectionShape(String hql, SqmSelectStatement<?> statement,

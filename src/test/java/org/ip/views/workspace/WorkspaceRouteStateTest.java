@@ -199,4 +199,22 @@ class WorkspaceRouteStateTest {
                 + " а в баре висел бы пункт без формы")
             .isNull();
     }
+
+    @Test
+    void savedCardTitleUpdatesCaptionWithoutReplacingTheTabOrChangingItsKey() {
+        var view = new Div();
+        workspace.addActiveEntryListener(activeChanges::add);
+        workspace.openComponent(view, "new-card", "Номенклатура (создание)");
+        var tabs = workspace.getChildren().filter(com.vaadin.flow.component.tabs.Tabs.class::isInstance)
+            .map(com.vaadin.flow.component.tabs.Tabs.class::cast).findFirst().orElseThrow();
+        var tab = tabs.getSelectedTab();
+
+        workspace.updateTitle("new-card", "Болт М8 (Номенклатура)");
+
+        assertThat(tabs.getSelectedTab()).isSameAs(tab);
+        assertThat(tab.getElement().getAttribute("aria-label")).isEqualTo("Болт М8 (Номенклатура)");
+        assertThat(workspace.activeEntryId()).isEqualTo("new-card");
+        assertThat(view.getParent()).isPresent();
+        assertThat(activeChanges).containsExactly("new-card");
+    }
 }

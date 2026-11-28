@@ -294,8 +294,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "bb1cfd8fab896972515f104335b0a352693afd6358047c811817a37ec4b816cb",
-        "fileCount": 71,
+        "sha256": "c9a3ca4902f995fd8c296d7b0939ebd72b41d3860d7eb0043a321f288df77e14",
+        "fileCount": 100,
         "inputs": [
           "pom.xml",
           "src"
@@ -415,8 +415,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "05c7f76fa8ead1dc151dc6d384bf52b2482a9b0db3eae5747488f755d1283549",
-        "fileCount": 24,
+        "sha256": "7429d65b2c2e69b4b82961391726b04fadaf824c5666d30dd17504f96636e262",
+        "fileCount": 25,
         "inputs": ["pom.xml", "src"]
       },
       "artifacts": ["org.ipro:platform-report:1.0-SNAPSHOT"],
@@ -479,7 +479,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "44d5cd3e6447952c29fcd205c8ab2ea7adbfa61198cdf457ef402e9c22e95688",
+        "sha256": "4805178504e0f9abe9dc2559b103d5f3c99c52cad57efbf82dec399052c32bcf",
         "fileCount": 72,
         "inputs": [
           "pom.xml",
@@ -516,8 +516,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "bc4dd07e8ba2cf6e4291c7fecd34c9e94e6c6be513a8eddfe9b788f35b375848",
-        "fileCount": 147,
+        "sha256": "16ce435226b1ae6b955b2bac3a320a46e89cdcc9157a0d6d8fca5eb0ce9a5583",
+        "fileCount": 152,
         "inputs": ["pom.xml", "src"]
       },
       "artifacts": ["org.ipro:platform-query:1.0-SNAPSHOT"],
@@ -534,8 +534,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "31831fcbfc9646843cb9e242a0432a99a1470de0b2dcf382979662c568e75435",
-        "fileCount": 97,
+        "sha256": "341963e81216763982a689f871d7478e3128804a2dc3158cde0ce2b332de93bf",
+        "fileCount": 103,
         "inputs": ["pom.xml", "src"]
       },
       "artifacts": ["org.ipro:platform-query-vaadin:1.0-SNAPSHOT"],
@@ -598,8 +598,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "9c7f2926570548df2746eadc36acd8c171d20cfa5bbd4ff75150fbca47895ee7",
-        "fileCount": 328,
+        "sha256": "a1c6898fda9d45f269ef8c250748bc56a8597b0249c32071680a26755d4b78d8",
+        "fileCount": 338,
         "inputs": [
           "pom.xml",
           "src"
@@ -672,7 +672,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "2895a05adc850c738bb4cf6c9ba2e13b1de4d0ea41fac44d526db28eaa0dd116",
+        "sha256": "ce85a7fa57eca228ec6074ae0dff5e9a87bfcb060890238d234e25a476b8ca1b",
         "fileCount": 37,
         "inputs": [
           "pom.xml",
@@ -700,7 +700,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "e440b169854e3855b1062ac52c0c246df363c0020545aca32d001fe93580d984",
+        "sha256": "f71c60979c2fe5f095218d42a6a7c8165062982649643a59f63a24475944ac9d",
         "fileCount": 1,
         "inputs": [
           "pom.xml"
@@ -824,7 +824,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "93d590a3f4b8b41e3609026c2dc32c67aa1d746fa9b39be8e6b4b3d2e25e24aa",
+        "sha256": "58badbc59a34410d085d2c96f72a4750c1e4298565fe33397757f1c287139741",
         "fileCount": 43,
         "inputs": ["pom.xml", "src"]
       },
@@ -834,7 +834,7 @@
     {
       "id": "platform-utr",
       "relativePath": "platform-utr",
-      "dependsOn": ["platform-query"],
+      "dependsOn": ["platform-query", "platform-report"],
       "source": {
         "kind": "in-repo-project",
         "gitCommit": null,
@@ -842,11 +842,29 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "13290e8f0d8c39f20b69276a2965b29be31bc423e2eb4a3dfb9048239c4dd034",
-        "fileCount": 10,
+        "sha256": "549062893d14309ec227596bc92cc17d22a0d02efa89423e8acfc2a5582714d8",
+        "fileCount": 16,
         "inputs": ["pom.xml", "src"]
       },
       "artifacts": ["org.ipro:platform-utr:1.0-SNAPSHOT"],
+      "buildSteps": [{"pom": "pom.xml", "arguments": ["clean", "install"]}]
+    },
+    {
+      "id": "platform-utr-vaadin",
+      "relativePath": "platform-utr-vaadin",
+      "dependsOn": ["platform-query-vaadin", "platform-utr"],
+      "source": {
+        "kind": "in-repo-project",
+        "gitCommit": null,
+        "state": "FQ-5: экран табличного отчёта на общем QueryGridPanel, редактор запроса, настройки и сохранение документа. Прикладные маршрут и порты регистрируются только при app.utr.enabled=true."
+      },
+      "fingerprint": {
+        "algorithm": "gitvaa-source-tree-sha256-v2",
+        "sha256": "eb33374c4ec0c67b39d7b26cc75e25c807001c06c91610c6d870c5b7bd1d4c83",
+        "fileCount": 5,
+        "inputs": ["pom.xml", "src"]
+      },
+      "artifacts": ["org.ipro:platform-utr-vaadin:1.0-SNAPSHOT"],
       "buildSteps": [{"pom": "pom.xml", "arguments": ["clean", "install"]}]
     },
     {
@@ -860,8 +878,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "67c60742d904c238608d39615fb7f8a63c6bdcc56858018ac9393ec9ef2c23e1",
-        "fileCount": 34,
+        "sha256": "ff876c8b660290cd656a09d9bae3af83828be56cac3afbf82a8b9d9fa5392c2d",
+        "fileCount": 35,
         "inputs": ["pom.xml", "src"]
       },
       "artifacts": ["org.ipro:platform-report-vaadin:1.0-SNAPSHOT"],

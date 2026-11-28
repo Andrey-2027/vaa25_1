@@ -7,7 +7,9 @@ import java.util.UUID;
 
 import org.ipro.telemetry.api.EventType;
 import org.ipro.telemetry.api.OperationScope;
+import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.ipro.telemetry.api.UserContext;
+import org.ipro.telemetry.core.PerfCounterStore.Scope;
 import org.slf4j.MDC;
 
 /**
@@ -40,15 +42,33 @@ public final class OperationContext {
     private final UserContext userContext;
     private final OperationCompletionHandler completionHandler;
     private final int frameLimit;
+    private final Origin origin;
+    private final org.ipro.telemetry.api.TraceLimits traceLimits;
 
     public OperationContext(PerfCounterStore counterStore,
                             UserContext userContext,
                             OperationCompletionHandler completionHandler,
                             int frameLimit) {
+        this(counterStore, userContext, completionHandler, frameLimit, Operation.defaultOrigin());
+    }
+
+    public OperationContext(PerfCounterStore counterStore,
+                            UserContext userContext,
+                            OperationCompletionHandler completionHandler,
+                            int frameLimit,
+                            Origin origin) {
+        this(counterStore, userContext, completionHandler, frameLimit, origin, org.ipro.telemetry.api.TraceLimits.DEFAULT);
+    }
+
+    public OperationContext(PerfCounterStore counterStore, UserContext userContext,
+                            OperationCompletionHandler completionHandler, int frameLimit, Origin origin,
+                            org.ipro.telemetry.api.TraceLimits traceLimits) {
         this.counterStore = counterStore;
         this.userContext = userContext;
         this.completionHandler = completionHandler;
         this.frameLimit = frameLimit;
+        this.origin = origin;
+        this.traceLimits = java.util.Objects.requireNonNull(traceLimits);
     }
 
     /**
@@ -66,34 +86,39 @@ public final class OperationContext {
         }
 
         if (frames.isEmpty()) {
+            SqlTimingBridge.clearThreadState();
+            lastCompletedTraceId.remove();
             String incomingTraceId = MDC.get(MdcKeys.TRACE_ID);
             String traceId = incomingTraceId != null ? incomingTraceId : newTraceId();
             Operation operation = new Operation(
                     name,
                     traceId,
                     userContext.currentUsername(),
-                    null);
+                    MDC.get(MdcKeys.SESSION), origin(), traceLimits);
             operation.setTraceActive("1".equals(MDC.get(MdcKeys.TRACE)));
-            MDC.put(MdcKeys.TRACE_ID, operation.getTraceId());
-            MDC.put(MdcKeys.USER, operation.getUser());
-            MDC.put(MdcKeys.OPERATION, name);
-            operation.addMdcKey(MdcKeys.TRACE_ID);
-            operation.addMdcKey(MdcKeys.USER);
-            operation.addMdcKey(MdcKeys.OPERATION);
             currentOperation.set(operation);
+            putContext(MdcKeys.TRACE_ID, operation.getTraceId());
+            putContext(MdcKeys.USER, operation.getUser());
+            putContext(MdcKeys.OPERATION, name);
+            putContext(MdcKeys.OPERATION_ID, operation.getOperationId());
+            putContext(MdcKeys.INSTANCE_ID, operation.getOrigin().instanceId());
+            putContext(MdcKeys.RUN_ID, operation.getOrigin().runId());
+            putContext(MdcKeys.BUILD, operation.getOrigin().build());
             frames.push(operation);
+            operation.openCorrelation();
             return operation;
         }
 
         Operation operation = currentOperation.get();
         if (operation.getNodeCount() >= frameLimit) {
             operation.incrementDroppedFrames();
+            frames.peek().addLimitation("FRAME_LIMIT");
             return null;
         }
 
         Frame frame = new Frame(name);
+        frames.peek().addChild(frame);
         frames.push(frame);
-        operation.addChild(frame);
         operation.incrementNodeCount();
         return frame;
     }
@@ -103,7 +128,7 @@ public final class OperationContext {
      * агрегаты L0, обработчик завершения, очистка MDC.
      */
     public void endFrame(Frame frame, long durationNanos, Throwable failure) {
-        if (frame == null) {
+        if (frame == null || frame.finished()) {
             return;
         }
         frame.setDurationNanos(durationNanos);
@@ -114,27 +139,60 @@ public final class OperationContext {
         Deque<Frame> frames = stack.get();
         if (frames != null && !frames.isEmpty() && frames.peek() == frame) {
             frames.pop();
+        } else {
+            frame.addLimitation("UNBALANCED_FRAMES");
         }
-
-        counterStore.record(methodKey(frame.getName()), durationNanos);
 
         if (frame instanceof Operation operation) {
-            if (failure != null) {
-                operation.setErrorMessage(failure.toString());
+            try {
+                try {
+                    if (failure != null) {
+                        operation.recordFailure(failure);
+                    }
+                    if (frames != null && !frames.isEmpty()) {
+                        operation.addLimitation("UNBALANCED_FRAMES");
+                    }
+                    Scope scope = operation.getName().startsWith("listPage:") ? Scope.LIST_PAGE
+                            : operation.getEventType() == EventType.ACTION ? Scope.ACTION : Scope.SERVICE;
+                    recordFrame(frame, durationNanos, scope);
+                } finally {
+                    stack.remove();
+                    currentOperation.remove();
+                    SqlTimingBridge.clearThreadState();
+                    clearMdc(operation);
+                }
+                lastCompletedTraceId.set(operation.getTraceId());
+                completionHandler.onOperationComplete(operation);
+            } finally {
+                operation.closeCorrelation();
             }
-            if (frames == null || frames.isEmpty()) {
-                stack.remove();
-            }
-            currentOperation.remove();
-            clearMdc(operation);
-            lastCompletedTraceId.set(operation.getTraceId());
-            completionHandler.onOperationComplete(operation);
+        } else {
+            recordFrame(frame, durationNanos, Scope.SERVICE);
         }
+    }
+
+    private void recordFrame(Frame frame, long durationNanos, Scope scope) {
+        counterStore.record(scope, frame.getName(), durationNanos,
+                scope == Scope.SERVICE ? frame.ownTimeForAggregate() : null, frame.isFailed());
+    }
+
+    void recordJdbc(Frame owner, long durationNanos) {
+        // The Hibernate callbacks provide timing, but do not report the execution outcome.
+        counterStore.record(Scope.SQL, owner.getName(), durationNanos, null, null);
+    }
+
+    public Origin origin() {
+        return origin == null ? Operation.defaultOrigin() : origin;
     }
 
     private void clearMdc(Operation operation) {
         for (String key : operation.getMdcKeysAdded()) {
-            MDC.remove(key);
+            String previous = operation.previousMdcValue(key);
+            if (previous == null) {
+                MDC.remove(key);
+            } else {
+                MDC.put(key, previous);
+            }
         }
     }
 
@@ -178,18 +236,23 @@ public final class OperationContext {
         return beginOperation(name, null);
     }
 
+    public OperationScope beginMeasure(String name, Map<String, String> context) {
+        Frame frame = beginFrame(name);
+        if (frame != null && context != null) {
+            frame.measurementContext(context);
+            if (frame instanceof Operation) {
+                context.forEach(this::putContext);
+            }
+        }
+        return new OperationScopeImpl(this, frame);
+    }
+
     public OperationScope beginOperation(String name, Map<String, String> context) {
         Frame frame = beginFrame(name);
         if (frame instanceof Operation operation) {
             operation.setEventType(EventType.ACTION);
             if (context != null) {
-                context.forEach((key, value) -> {
-                    if (value != null) {
-                        MDC.put(key, value);
-                        operation.addMdcKey(key);
-                        operation.recordContext(key, value);
-                    }
-                });
+                context.forEach(this::putContext);
             }
         }
         return new OperationScopeImpl(this, frame);
@@ -197,10 +260,6 @@ public final class OperationContext {
 
     static String newTraceId() {
         return UUID.randomUUID().toString();
-    }
-
-    static String methodKey(String name) {
-        return "method:" + name;
     }
 
     private static final class OperationScopeImpl implements OperationScope {
@@ -229,7 +288,7 @@ public final class OperationContext {
             if (frame != null) {
                 frame.setFailed(true);
                 if (frame instanceof Operation operation) {
-                    operation.setErrorMessage(t.toString());
+                    operation.recordFailure(t);
                 }
             }
         }

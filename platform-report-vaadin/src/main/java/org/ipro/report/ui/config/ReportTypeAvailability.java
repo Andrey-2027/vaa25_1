@@ -21,7 +21,10 @@ import java.util.List;
  * <p>Это не продолжение {@link ReportEngineCapabilities}: та таблица отвечает, <em>что
  * движок умеет</em> (одинаково для всех развёртываний), эта — что включено в конкретном.</p>
  */
-public record ReportTypeAvailability(boolean jrxmlEnabled, boolean unidrEnabled) {
+public record ReportTypeAvailability(boolean jrxmlEnabled, boolean unidrEnabled, boolean utrEnabled) {
+    public ReportTypeAvailability(boolean jrxmlEnabled, boolean unidrEnabled) {
+        this(jrxmlEnabled, unidrEnabled, false);
+    }
 
     /**
      * Включён ли тип. Таблица полная: новый {@link ReportEngineType} ломает компиляцию,
@@ -31,6 +34,7 @@ public record ReportTypeAvailability(boolean jrxmlEnabled, boolean unidrEnabled)
         return switch (type) {
             case JR -> jrxmlEnabled;
             case UNIDR -> unidrEnabled;
+            case UTR -> utrEnabled;
         };
     }
 

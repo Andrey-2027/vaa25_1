@@ -148,13 +148,17 @@ public final class QueryListRegistry {
         return current.stream().sorted(Comparator.comparing(Entry::key)).toList();
     }
 
-    /** Enabled registered lists with a valid definition, from the registry's current cache. */
+    /** One database snapshot per catalog build also discovers changes made by other instances. */
     public List<MenuList> registeredMenuLists() {
         ensureLoaded();
-        return stored.values().stream()
+        var rows = repository.findAll();
+        var keys = rows.stream().map(row -> row.key).collect(java.util.stream.Collectors.toSet());
+        var menu = rows.stream().map(this::freshEntry)
                 .filter(entry -> entry.enabled() && entry.diagnostic() == null)
                 .sorted(Comparator.comparing(Entry::key))
                 .map(entry -> new MenuList(entry.key(), entry.title())).toList();
+        stored.keySet().retainAll(keys);
+        return menu;
     }
 
     /**
@@ -297,10 +301,14 @@ public final class QueryListRegistry {
         }
     }
 
-    /** Кэш хранит более новую версию: запоздавший читатель не затирает свежую запись. */
+    /**
+     * The database snapshot is authoritative. Versions are comparable only within one row's
+     * lifetime: deleting and recreating a key resets @Version. A late reader may replace a cache
+     * entry, but every subsequent read compares its exact revision with a fresh database row.
+     */
     private Entry remember(Entry entry) {
-        return stored.merge(entry.key(), entry, (old, current) ->
-                old.version() != null && current.version() != null && old.version() > current.version() ? old : current);
+        stored.put(entry.key(), entry);
+        return entry;
     }
 
     private Entry freshEntry(QueryListEntity row) {

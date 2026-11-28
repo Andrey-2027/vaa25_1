@@ -8,6 +8,7 @@ import org.ipro.report.ui.print.ReportCardPrintCustomization;
 import org.ipro.report.ui.print.ReportPrintAction;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
 import org.ipro.rls.RlsCurrentUser;
 import org.ipro.unidr.query.UniDrQuerySourceService;
 import org.ipro.unidr.query.UniDrReferenceCatalog;
@@ -49,12 +50,17 @@ public class ReportUiAutoConfiguration {
      * <p>Умолчания повторяют умолчания условий: JR включён (его сервисы безусловны),
      * UniDR — нет ({@code app.unidr.enabled} включает пилот).</p>
      */
+    public ReportTypeAvailability reportTypeAvailability(boolean jrxmlEnabled, boolean unidrEnabled) {
+        return reportTypeAvailability(jrxmlEnabled, unidrEnabled, false);
+    }
+
     @Bean
     @ConditionalOnMissingBean
     public ReportTypeAvailability reportTypeAvailability(
             @Value("${app.jrxml.enabled:true}") boolean jrxmlEnabled,
-            @Value("${app.unidr.enabled:false}") boolean unidrEnabled) {
-        return new ReportTypeAvailability(jrxmlEnabled, unidrEnabled);
+            @Value("${app.unidr.enabled:false}") boolean unidrEnabled,
+            @Value("${app.utr.enabled:false}") boolean utrEnabled) {
+        return new ReportTypeAvailability(jrxmlEnabled, unidrEnabled, utrEnabled);
     }
 
     @Bean
@@ -63,9 +69,10 @@ public class ReportUiAutoConfiguration {
             JrxmlTemplateService jrTemplateService,
             ObjectProvider<JrxmlRunLauncher> jrRuns,
             ObjectProvider<UniDrCatalogGateway> uniDrFiles,
-            ObjectProvider<UniDrRunLauncher> uniDrRuns) {
+            ObjectProvider<UniDrRunLauncher> uniDrRuns,
+            ObjectProvider<UtrCatalogGateway> utr) {
         return new ItemFormReportActions.CardLauncher(jrTemplateService,
-                jrRuns.getIfAvailable(), uniDrFiles, uniDrRuns);
+                jrRuns.getIfAvailable(), uniDrFiles, uniDrRuns, utr);
     }
 
     @Bean
@@ -83,9 +90,10 @@ public class ReportUiAutoConfiguration {
             ObjectProvider<JrxmlRunLauncher> jrRuns,
             ReportContextFactory contextFactory,
             ObjectProvider<UniDrCatalogGateway> uniDrFiles,
-            ObjectProvider<UniDrRunLauncher> uniDrRuns) {
+            ObjectProvider<UniDrRunLauncher> uniDrRuns,
+            ObjectProvider<UtrCatalogGateway> utr) {
         return new ReportPrintAction(jrTemplateService, jrRuns.getIfAvailable(),
-                contextFactory, uniDrFiles, uniDrRuns);
+                contextFactory, uniDrFiles, uniDrRuns, utr);
     }
 
     /** UniDR editor wiring is present only when the application enabled the pilot. */

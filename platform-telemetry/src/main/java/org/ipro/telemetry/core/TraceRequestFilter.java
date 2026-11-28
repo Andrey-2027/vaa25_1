@@ -1,8 +1,10 @@
 package org.ipro.telemetry.core;
 
 import java.io.IOException;
+import java.util.Map;
 import java.util.UUID;
 
+import org.ipro.telemetry.api.ErrorOccurrences;
 import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.UserContext;
 import org.slf4j.MDC;
@@ -38,22 +40,30 @@ public class TraceRequestFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain filterChain)
             throws ServletException, IOException {
-        try {
-            MDC.put(MdcKeys.TRACE_ID, resolveTraceId(request));
-            if (request.getSession(false) != null) {
-                MDC.put(MdcKeys.SESSION, request.getSession(false).getId());
+        Map<String, String> previousMdc = MDC.getCopyOfContextMap();
+        String traceId = resolveTraceId(request);
+        try (var correlation = ErrorOccurrences.openRequest(traceId)) {
+            MDC.put(MdcKeys.TRACE_ID, traceId);
+            var session = request.getSession(false);
+            if (session == null) {
+                MDC.remove(MdcKeys.SESSION);
+            } else {
+                MDC.put(MdcKeys.SESSION, session.getId());
             }
             String user = currentUser();
             MDC.put(MdcKeys.USER, user);
             if (traceService != null && traceService.isTraceActive(user)) {
                 MDC.put(MdcKeys.TRACE, "1");
+            } else {
+                MDC.remove(MdcKeys.TRACE);
             }
             filterChain.doFilter(request, response);
         } finally {
-            MDC.remove(MdcKeys.TRACE_ID);
-            MDC.remove(MdcKeys.USER);
-            MDC.remove(MdcKeys.SESSION);
-            MDC.remove(MdcKeys.TRACE);
+            if (previousMdc == null) {
+                MDC.clear();
+            } else {
+                MDC.setContextMap(previousMdc);
+            }
         }
     }
 

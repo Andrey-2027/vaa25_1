@@ -55,6 +55,13 @@ class VaadinModuleCompositionTest {
      * останутся зелёными, а границы не будет.</p>
      */
     private static final Set<String> REVIEWED_TYPES = Set.of(
+        // FQ-10: component-free detail declaration and its internal lifecycle host.
+        "org.ipro.form.builder.layout.ListDetailLayout",
+        "org.ipro.form.builtin.ListDetailPanel",
+        // FQ-9: query-list description and the optional embedded-content port.
+        "org.ipro.form.builder.layout.QueryListNode",
+        "org.ipro.form.registry.EmbeddedListContent",
+        "org.ipro.form.registry.EmbeddedQueryListFactory",
         // R2: cohesive snapshot-only UI, states, dictionaries and optional host ports.
         "org.ipro.vaadin.explorer.ui.CompactCardPlace",
         "org.ipro.vaadin.explorer.ui.CompactEntityPanel",
@@ -378,8 +385,10 @@ class VaadinModuleCompositionTest {
                 + " (`NavigationCommandAvailability`) — итого 193; ДФ-1 добавила оболочку диалоговой"
                 + " формы (`DialogForm`) — итого 194 (с учётом FormOpenEvent/FormOpenObserver: события открытия форм — итого 196);"
                 + " ДФ-5 добавила `UnsavedChangesGuard` (общий вопрос о несохранённых изменениях) — итого 197;"
-                + " ДФ-6 и исправления ревью довели список до 200.")
-            .hasSize(200);
+                + " ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила узел queryList"
+                + " и два порта встроенного содержимого — итого 203; FQ-10 добавила ListDetailLayout"
+                + " и внутренний ListDetailPanel — итого 205.")
+            .hasSize(205);
     }
 
     @Test

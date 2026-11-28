@@ -81,6 +81,17 @@ class UtrFileStoreTest {
     }
 
     @Test
+    void unknownLayoutOptionsSurviveStorageReconciliationAndExportImport() {
+        var layout = new GridViewState(List.of(), List.of(), null, null,
+                Map.of("query.future", "opaque:payload,other", "extension", "{opaque}"));
+        var saved = store.create(report("Расширенный").withLayout(layout), "", UtrVisibility.AUTHOR);
+        describe("workshop", "quantity");
+        assertThat(store.open(saved.entry().id()).saved().document().layout().options()).isEqualTo(layout.options());
+        var imported = store.importJson(store.exportJson(saved.entry().id()), "Копия расширенного");
+        assertThat(imported.document().layout().options()).isEqualTo(layout.options());
+    }
+
+    @Test
     void privateReportHasTheSameNotFoundResponseOnEveryIdOperation() {
         var saved = store.create(report("Личный"), "", UtrVisibility.AUTHOR);
         long id = saved.entry().id();
@@ -89,8 +100,6 @@ class UtrFileStoreTest {
         assertThat(store.list(null)).isEmpty();
         assertCode(() -> store.find(id), UtrStoreException.Code.NOT_FOUND);
         assertCode(() -> store.open(id), UtrStoreException.Code.NOT_FOUND);
-        assertCode(() -> store.copy(id, "Копия"), UtrStoreException.Code.NOT_FOUND);
-        assertCode(() -> store.copy(id, report("Черновик"), ""), UtrStoreException.Code.NOT_FOUND);
         assertCode(() -> store.exportJson(id), UtrStoreException.Code.NOT_FOUND);
         assertCode(() -> store.update(id, saved.revision(), report("Подмена"), "", UtrVisibility.ALL),
                 UtrStoreException.Code.NOT_FOUND);
@@ -100,7 +109,7 @@ class UtrFileStoreTest {
     }
 
     @Test
-    void sharedReportCanBeOpenedCopiedAndExportedAndImportReplacesOwnership() {
+    void sharedReportCanBeOpenedButViewerCannotChangeOrExportTheDefinition() {
         var original = store.create(report("Общий"), "Склад", UtrVisibility.ALL);
         long id = original.entry().id();
         describe("workshop", "quantity");
@@ -111,15 +120,8 @@ class UtrFileStoreTest {
         assertThat(store.open(id).saved()).isEqualTo(original);
         assertCode(() -> store.update(id, original.revision(), report("Подмена"), "", UtrVisibility.ALL),
                 UtrStoreException.Code.FORBIDDEN);
-        var copy = store.copy(id, "Моя копия");
-        var imported = store.importJson(store.exportJson(id), null);
-        assertThat(copy.entry().id()).isNotEqualTo(id);
-        assertThat(imported.entry().id()).isNotIn(id, copy.entry().id());
-        assertThat(imported.document()).isEqualTo(original.document());
-        for (var saved : List.of(copy, imported)) {
-            assertThat(saved.entry().author()).isEqualTo("viewer");
-            assertThat(saved.entry().visibility()).isEqualTo(UtrVisibility.AUTHOR);
-        }
+        assertCode(() -> store.exportJson(id), UtrStoreException.Code.FORBIDDEN);
+        assertThat(store.list(null)).containsExactly(original.entry());
     }
 
     @Test
@@ -143,8 +145,7 @@ class UtrFileStoreTest {
         assertCode(() -> store.update(id, original.revision(), report("Устаревший"), "", UtrVisibility.AUTHOR),
                 UtrStoreException.Code.CONFLICT);
         assertThat(store.find(id).title()).isEqualTo("Сохранённый");
-        var copy = store.copy(id, report("Устаревший"), "");
-        assertThat(copy.entry().title()).isEqualTo("Устаревший");
+        assertThat(store.list(null)).containsExactly(changed.entry());
     }
 
     @Test

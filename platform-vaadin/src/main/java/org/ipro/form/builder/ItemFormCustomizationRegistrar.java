@@ -120,6 +120,11 @@ public class ItemFormCustomizationRegistrar implements InitializingBean, org.spr
                     }
                 }
                 case org.ipro.form.builder.layout.EmbeddedListNode list -> validateEmbeddedList(list, entity);
+                case org.ipro.form.builder.layout.QueryListNode list -> {
+                    var factory = beanFactory.getBeanProvider(org.ipro.form.registry.EmbeddedQueryListFactory.class).getIfAvailable();
+                    if (factory == null) throw new IllegalArgumentException("Query list factory is not installed: " + list.key());
+                    factory.validate(list, entity);
+                }
                 case org.ipro.form.builder.layout.SectionNode section -> {
                     if (metadataResolver.resolveTableSections(entity).stream().noneMatch(value -> value.getRowClass() == section.rowClass()))
                         throw new IllegalArgumentException("Unknown section " + section.rowClass().getName());

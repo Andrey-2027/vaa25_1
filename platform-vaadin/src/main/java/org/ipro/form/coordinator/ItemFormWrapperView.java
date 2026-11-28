@@ -71,6 +71,8 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
 
     /** Обновление команды «Скопировать ссылку» открытой карточки; вызывается после сохранения. */
     private Runnable copyLinkRefresh;
+    private Consumer<String> titleUpdater;
+    private String variant;
 
     public ItemFormWrapperView(
             @Autowired ApplicationContext applicationContext,
@@ -161,6 +163,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
             Map<String, Object> parameters) {
 
         removeAll();
+        this.variant = variant;
 
         // Fail-closed до сборки формы: недоступная или исчезнувшая запись прекращает открытие,
         // а не открывает пустую карточку, из которой можно сохранить новый объект.
@@ -201,6 +204,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
 
 
         form.setOnCancel(closeCallback);
+        form.withCloseCommand();
         // Сохранение: исход решает host. Команда «Записать и закрыть» закрывает вкладку при успехе;
         // ветка Workspace «Сохранить и закрыть» (doSave) закрытие не дублирует —
         // её закрывает сам Workspace по возвращённому результату.
@@ -209,6 +213,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
                 closeCallback.run();
             }
         });
+        form.setOnWrite(() -> saveNow(form));
 
         form.withDefaultCommands();
         // Ссылка на запись (E2.1): тот же код, что у диалога, — адрес не должен зависеть от
@@ -314,6 +319,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
             if (copyLinkRefresh != null) {
                 copyLinkRefresh.run();
             }
+            if (titleUpdater != null) titleUpdater.accept(formTitle());
             if (savedCallback != null) {
                 savedCallback.accept(success.saved());
             }
@@ -340,5 +346,36 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
 
     public ItemForm<?> getItemForm() {
         return itemForm;
+    }
+
+    void onTitleChanged(Consumer<String> updater) {
+        this.titleUpdater = updater;
+    }
+
+    String formTitle() {
+        return titleFor(applicationContext, itemForm, variant);
+    }
+
+    /** Один источник заголовка для окна, вкладки и обновления после записи. */
+    static String titleFor(ApplicationContext context, ItemForm<?> form, String variant) {
+        return titleFor(context, form.getMetadata(), form.getEntityClass(), form.peekEntity(),
+            form.isReadOnly(), variant);
+    }
+
+    static String titleFor(ApplicationContext context, org.ipro.metadata.EntityMetadataInfo metadata,
+            Class<?> entityClass, IdentifiableEntity<Long> entity, boolean readOnly, String variant) {
+        String card = metadata == null ? entityClass.getSimpleName() : metadata.getItemFormTitle();
+        if (card == null || card.isBlank()) card = entityClass.getSimpleName();
+        if (variant != null && !variant.isBlank()) card += " (" + variant + ")";
+        if (entity == null || entity.getId() == null) return card + " (создание)";
+        var provider = context.getBeanProvider(org.ipro.data.presentation.EntityPresentationService.class);
+        var presentations = provider == null ? null : provider.getIfAvailable();
+        String label = null;
+        if (presentations != null) {
+            var ref = new org.ipro.data.presentation.EntityPresentationService.Reference(entityClass, entity.getId());
+            label = presentations.resolve(java.util.List.of(ref)).get(ref);
+        }
+        if (label == null || label.isBlank()) label = "#" + entity.getId();
+        return label + " (" + card + ")" + (readOnly ? " (просмотр)" : "");
     }
 }

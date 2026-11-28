@@ -4,6 +4,7 @@ import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.Telemetry;
 import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.UserContext;
+import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.ipro.telemetry.core.AppLifecycleLogger;
 import org.ipro.telemetry.core.AsyncEventSink;
 import org.ipro.telemetry.core.CompositeOperationHandler;
@@ -43,6 +44,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Auto-Configuration подсистемы телеметрии. Пакеты org.ipro.telemetry.*
@@ -87,7 +89,8 @@ public class TelemetryAutoConfiguration {
 
     @Bean
     public PerfCounterStore perfCounterStore() {
-        return new PerfCounterStore(properties.getL0WindowSeconds());
+        return new PerfCounterStore(properties.getL0WindowSeconds(), properties.getMethodThresholdMs(),
+                properties.getActionThresholdMs(), properties.getSqlThresholdMs());
     }
 
     // Sink и владелец статического моста объявлены в SinkConfiguration ниже: у них отдельный
@@ -96,9 +99,8 @@ public class TelemetryAutoConfiguration {
     @Bean
     public OperationCompletionHandler operationCompletionHandler(EventSink eventSink) {
         SlowOperationHandler slow = new SlowOperationHandler(properties.getMethodThresholdMs(),
-                properties.getN1Threshold(), eventSink);
-        TraceDumpHandler dump = new TraceDumpHandler(eventSink, properties.getTraceDir(),
-                properties.getN1Threshold());
+                properties.getActionThresholdMs(), properties.getN1Threshold(), eventSink);
+        TraceDumpHandler dump = new TraceDumpHandler(eventSink, properties.getN1Threshold());
         FieldAuditOperationHandler fieldAudit = new FieldAuditOperationHandler(eventSink);
         return new CompositeOperationHandler(List.of(slow, dump, fieldAudit));
     }
@@ -110,8 +112,16 @@ public class TelemetryAutoConfiguration {
         TelemetryGuard.setEnabled(properties.isEnabled());
         FieldAuditBridge.configure(csvSet(properties.getFieldAudit().getEntities()),
                 csvSet(properties.getFieldAudit().getRedactFields()));
+        String instanceId = properties.getInstanceId();
+        if (instanceId == null || instanceId.isBlank()) {
+            instanceId = properties.getAppName();
+        }
+        String build = properties.getBuild();
+        Origin origin = new Origin(instanceId, UUID.randomUUID().toString(),
+                build == null || build.isBlank() ? null : build);
         OperationContext operationContext = new OperationContext(perfCounterStore, userContext,
-                completionHandler, properties.getFrameLimit());
+                completionHandler, properties.getFrameLimit(), origin, new org.ipro.telemetry.api.TraceLimits(
+                    properties.getTraceSqlLimit(), properties.getTraceSqlMaxLength(), properties.getTracePayloadMaxBytes()));
         SqlTimingBridge.setOperationContext(operationContext);
         return operationContext;
     }
@@ -183,8 +193,8 @@ public class TelemetryAutoConfiguration {
 
     @Bean(destroyMethod = "close")
     public WindowReporter windowReporter(PerfCounterStore perfCounterStore,
-                                         EventSink eventSink) {
-        return new WindowReporter(perfCounterStore, properties.getL0WindowSeconds(), eventSink);
+                                         EventSink eventSink, OperationContext operationContext) {
+        return new WindowReporter(perfCounterStore, properties.getL0WindowSeconds(), eventSink, operationContext.origin());
     }
 
     @Bean
@@ -192,9 +202,9 @@ public class TelemetryAutoConfiguration {
             havingValue = "true", matchIfMissing = true)
     public RetentionPurgeJob retentionPurgeJob(JdbcTemplate jdbcTemplate) {
         TelemetryProperties.Retention retention = properties.getRetention();
-        return new RetentionPurgeJob(jdbcTemplate, properties.getTraceDir(),
+        return new RetentionPurgeJob(jdbcTemplate,
                 retention.getEventsDays(), retention.getSecurityDays(),
-                retention.getStatsDays(), retention.getTraceHours(),
+                retention.getStatsDays(),
                 retention.getFieldAuditDays());
     }
 

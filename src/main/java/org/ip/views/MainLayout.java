@@ -43,7 +43,9 @@ import org.ipro.vaadin.explorer.ui.EntityExplorerCardPlace;
 import org.ip.views.admin.SubsystemStructureView;
 import org.ip.views.preferences.DensityToggle;
 import org.ip.views.query.QueryWorkbenchAccess;
-import org.ip.views.query.QueryWorkbenchView;
+import org.ip.views.utr.UtrAddress;
+import org.ip.views.utr.UtrWorkspace;
+import org.ip.views.unidr.UniDrWorkspace;
 import org.ip.views.preferences.UserPreferencesStore;
 import org.ip.views.workspace.SubsystemHomeView;
 import org.ip.views.workspace.Workspace;
@@ -127,6 +129,14 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
     private final EntityExplorerNavigation structureNavigation;
     private final EntityExplorerWorkspace explorerWorkspace;
     private final QueryWorkbenchAccess queryWorkbenchAccess;
+    private UtrWorkspace tableReports;
+    private UniDrWorkspace printReports;
+
+    @Autowired(required = false)
+    void tableReports(UtrWorkspace tableReports) { this.tableReports = tableReports; }
+
+    @Autowired(required = false)
+    void printReports(UniDrWorkspace printReports) { this.printReports = printReports; }
 
     @Autowired
     public MainLayout(Workspace workspace,
@@ -183,8 +193,14 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
     @Override
     public void beforeEnter(BeforeEnterEvent event) {
         String address = addressOf(event.getLocation());
+        routeUrlBridge.installPageEntryPoint(this::claimsReport, this::enterReport);
         routeUrlBridge.install(address, this::enterAddress);
         routeUrlBridge.installExplorerEntryPoint(this::enterExplorerAddress);
+        if (claimsReport(address)) {
+            if (UtrAddress.claims(address) && !queryWorkbenchAccess.allows()) { event.rerouteTo("login"); return; }
+            enterReport(address);
+            return;
+        }
         if (EntityExplorerAddress.claims(address)) {
             enterExplorerAddress(address);
             return;
@@ -193,6 +209,16 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
             return;
         }
         enterAddress(address);
+    }
+
+    private boolean claimsReport(String address) {
+        return (tableReports != null && UtrAddress.claims(address))
+                || (printReports != null && UniDrWorkspace.claims(address));
+    }
+
+    private void enterReport(String address) {
+        if (UtrAddress.claims(address)) tableReports.openAddress(address);
+        else printReports.openAddress(address);
     }
 
     /**
@@ -484,14 +510,7 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
 
         SideNav service = new SideNav();
         service.addClassName("drawer-service");
-        // D4: пункт меню и маршрут спрашивают одно правило входа.
-        if (queryWorkbenchAccess.allows()) {
-            SideNavItem queryItem = new SideNavItem("Конструктор запросов");
-            queryItem.setPrefixComponent(new Icon(VaadinIcon.SEARCH));
-            queryItem.getElement().addEventListener("click", e ->
-                    workspace.open(QueryWorkbenchView.class, "query-workbench", "Конструктор запросов", v -> {}));
-            service.addItem(queryItem);
-        }
+        // The query editor is available inside a table report; /queries remains a service URL.
 
         if (isAdmin()) {
             SideNavItem diagnosticsItem = new SideNavItem("Диагностика");

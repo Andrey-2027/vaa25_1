@@ -42,6 +42,7 @@ public class ReportParamResolver {
     private final jakarta.persistence.PersistenceUnitUtil persistenceUnitUtil;
     private final ObjectMapper objectMapper;
     private final String rlsOrgDimension;
+    private final java.time.ZoneId parameterZone;
 
     public ReportParamResolver(EntityParamRefresher refresher,
                                AccessService accessService,
@@ -49,13 +50,21 @@ public class ReportParamResolver {
                                SessionFactoryImplementor sessionFactory,
                                ObjectMapper objectMapper,
                                String rlsOrgDimension) {
+        this(refresher, accessService, currentUser, sessionFactory, objectMapper, rlsOrgDimension,
+                java.time.ZoneId.systemDefault());
+    }
+
+    public ReportParamResolver(EntityParamRefresher refresher, AccessService accessService,
+                               RlsCurrentUser currentUser, SessionFactoryImplementor sessionFactory,
+                               ObjectMapper objectMapper, String rlsOrgDimension, java.time.ZoneId parameterZone) {
         this.refresher = refresher;
         this.accessService = accessService;
         this.currentUser = currentUser;
         this.sessionFactory = sessionFactory;
         this.persistenceUnitUtil = sessionFactory.getPersistenceUnitUtil();
-        this.objectMapper = objectMapper;
+        this.objectMapper = objectMapper.copy().enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
         this.rlsOrgDimension = rlsOrgDimension;
+        this.parameterZone = java.util.Objects.requireNonNull(parameterZone, "parameterZone");
     }
 
     /**
@@ -97,7 +106,7 @@ public class ReportParamResolver {
                     requireFilled(param, out);
                     return;
                 }
-                out.bind(param.name(), value);
+                bindScalar(param, param.name(), value, out);
             }
             case FIXED -> {
                 Object value = decodeJson(param.name(), param.defaultValue(), out);
@@ -105,7 +114,7 @@ public class ReportParamResolver {
                     requireFilled(param, out);
                     return;
                 }
-                out.bind(param.name(), value);
+                bindScalar(param, param.name(), value, out);
             }
             case COMPUTED -> {
                 Object value = computedValue(param, context, out);
@@ -113,7 +122,7 @@ public class ReportParamResolver {
                     requireFilled(param, out);
                     return;
                 }
-                out.bind(param.name(), value);
+                bindScalar(param, param.name(), value, out);
             }
             case CONTEXT -> out.error("Параметр :" + param.name()
                 + ": источник CONTEXT применим только к сущностным параметрам (kind=ENTITY/ENTITY_LIST)");
@@ -162,14 +171,9 @@ public class ReportParamResolver {
             if (param.required()) {
                 out.error("Параметр :" + param.name() + " — обязательный (период не задан)");
             }
-            return;
         }
-        if (from != null) {
-            out.bind(fromName, from);
-        }
-        if (to != null) {
-            out.bind(toName, to);
-        }
+        bindScalar(param, fromName, from, out);
+        bindScalar(param, toName, to, out);
     }
 
     // === ENTITY / ENTITY_LIST: перезапрос по id с RLS ===
@@ -195,6 +199,7 @@ public class ReportParamResolver {
                         out.error("Параметр :" + param.name() + " — контекст запуска не предоставляет "
                             + entityClass.getSimpleName() + " (ожидался контекст совместимого класса)");
                     }
+                    if (!param.required()) bindEmptyEntity(param, out);
                     return;
                 }
                 ids = contextIds(param, context, out);
@@ -219,6 +224,7 @@ public class ReportParamResolver {
             if (param.required()) {
                 requireFilled(param, out);
             }
+            if (!param.required()) bindEmptyEntity(param, out);
             return;
         }
 
@@ -250,6 +256,20 @@ public class ReportParamResolver {
     private void requireFilled(QueryParameter param, ResolvedParams.Builder out) {
         if (param.required()) {
             out.error("Параметр :" + param.name() + " — обязательный параметр не заполнен");
+        } else {
+            out.bind(param.name(), null);
+        }
+    }
+
+    private static void bindEmptyEntity(QueryParameter param, ResolvedParams.Builder out) {
+        out.bind(param.name(), param.kind() == QueryParameterKind.ENTITY_LIST ? List.of() : null);
+    }
+
+    private void bindScalar(QueryParameter param, String name, Object value, ResolvedParams.Builder out) {
+        try {
+            out.bind(name, QueryScalarValues.convert(param.scalarType(), value, parameterZone));
+        } catch (RuntimeException invalid) {
+            out.error("Параметр :" + name + " — значение не соответствует типу " + param.scalarType());
         }
     }
 
@@ -396,7 +416,7 @@ public class ReportParamResolver {
     }
 
     /**
-     * Декодирование JSON-константы defaultValue: число → Long/Double, булево →
+     * Декодирование JSON-константы defaultValue: число → Long/BigInteger/BigDecimal, булево →
      * Boolean, строка в кавычках → String, массив — список значений, null —
      * null. Не-JSON строка без кавычек трактуется как String.
      */
@@ -449,10 +469,10 @@ public class ReportParamResolver {
             return null;
         }
         if (node.isIntegralNumber()) {
-            return node.asLong();
+            return node.canConvertToLong() ? node.longValue() : node.bigIntegerValue();
         }
         if (node.isFloatingPointNumber()) {
-            return node.asDouble();
+            return node.decimalValue();
         }
         if (node.isBoolean()) {
             return node.asBoolean();

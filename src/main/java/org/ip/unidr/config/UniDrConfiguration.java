@@ -1,5 +1,8 @@
 package org.ip.unidr.config;
 
+import org.ip.reports.ReportPermissions;
+import org.springframework.beans.factory.ObjectProvider;
+
 import org.ipro.unidr.render.UniDrReportCompiler;
 import org.ipro.report.render.JasperExporter;
 import org.ipro.unidr.source.UniDrSourceCatalog;
@@ -53,9 +56,11 @@ public class UniDrConfiguration {
     }
     @Bean UniDrDefinitionValidator uniDrValidator(UniDrSourceCatalog sources) { return new UniDrDefinitionValidator(sources); }
     @Bean UniDrDefinitionJsonCodec uniDrCodec(UniDrDefinitionValidator validator) { return new UniDrDefinitionJsonCodec(validator); }
-    @Bean UniDrFileStore uniDrFiles(UniDrDefinitionJsonCodec codec, UniDrAccess access,
+    @Bean UniDrFileStore uniDrFiles(UniDrDefinitionJsonCodec codec, UniDrAccess access, ObjectProvider<ReportPermissions> permissions,
         @Value("${app.unidr.file-store-dir:reports/unidr}") String directory) {
-        return new UniDrFileStore(java.nio.file.Path.of(directory), codec, access);
+        var reportPermissions = permissions.getIfAvailable();
+        return new UniDrFileStore(java.nio.file.Path.of(directory), codec, access,
+                reportPermissions == null ? null : reportPermissions.uniDr());
     }
     @Bean UniDrCatalogContributor uniDrCatalog(UniDrFileStore store) {
         return new UniDrCatalogContributor(store);

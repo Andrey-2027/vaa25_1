@@ -90,7 +90,7 @@ class ReportPrintDialogUniDrTest {
         grid.asSingleSelect().setValue(grid.getListDataView().getItems().findFirst().orElseThrow());
         ((DialogForm<?>) presented.get()).getOkButton().click();
 
-        verify(launcher).open(any(UniDrDefinition.class), same(context));
+        verify(launcher).openSaved(org.mockito.ArgumentMatchers.eq(bound), same(context));
         assertThat(store.load(bound.id()).definition().targetEntityClass())
             .isEqualTo(Printable.class.getName());
     }
@@ -105,6 +105,55 @@ class ReportPrintDialogUniDrTest {
         dialog.open(ReportContext.of(Printable.class, 1L, List.of(1L), "list", "alice", Instant.now()));
 
         assertThat(grid(presented.get()).getListDataView().getItems().toList()).isEmpty();
+    }
+
+    @Test
+    void theSamePrintDialogDispatchesUtrCreateEditAndRunSeparately() {
+        var utr = mock(org.ipro.report.ui.utr.UtrCatalogGateway.class);
+        var item = new ReportCatalogItem(27L, ReportEngineType.UTR, "Остатки UTR", "", true, false);
+        when(utr.list()).thenReturn(List.of(item));
+        when(utr.canCreate()).thenReturn(true);
+        when(utr.canEdit(27)).thenReturn(true);
+        AtomicReference<Dialog> presented = new AtomicReference<>();
+        var dialog = new ReportPrintDialog(null, null, null, null, utr, presented::set);
+        var context = ReportContext.of(Printable.class, 7L, List.of(7L), "list", "alice", Instant.now());
+
+        dialog.open(context);
+        button(presented.get(), "Создать UTR").click();
+        verify(utr).create();
+
+        dialog.open(context);
+        assertThat(grid(presented.get()).getListDataView().getItems().toList()).containsExactly(item);
+        grid(presented.get()).select(item);
+        button(presented.get(), "Изменить").click();
+        verify(utr).edit(27);
+
+        dialog.open(context);
+        grid(presented.get()).select(item);
+        var run = ((DialogForm<?>) presented.get()).getOkButton();
+        assertThat(run.getText()).isEqualTo("Выполнить");
+        run.click();
+        verify(utr).open(27);
+    }
+
+    @Test
+    void launchOnlyAccessDoesNotOfferUtrCreateOrEdit() {
+        var utr = mock(org.ipro.report.ui.utr.UtrCatalogGateway.class);
+        var item = new ReportCatalogItem(27L, ReportEngineType.UTR, "Остатки UTR", "", true, false);
+        when(utr.list()).thenReturn(List.of(item));
+        AtomicReference<Dialog> presented = new AtomicReference<>();
+        var dialog = new ReportPrintDialog(null, null, null, null, utr, presented::set);
+        dialog.open(ReportContext.empty("alice"));
+        grid(presented.get()).select(item);
+        assertThat(descendants(presented.get(), com.vaadin.flow.component.button.Button.class))
+                .extracting(com.vaadin.flow.component.button.Button::getText).doesNotContain("Создать UTR");
+        assertThat(button(presented.get(), "Изменить").isEnabled()).isFalse();
+        assertThat(((DialogForm<?>) presented.get()).getOkButton().isEnabled()).isTrue();
+    }
+
+    private static com.vaadin.flow.component.button.Button button(Dialog dialog, String caption) {
+        return descendants(dialog, com.vaadin.flow.component.button.Button.class).stream()
+                .filter(button -> caption.equals(button.getText())).findFirst().orElseThrow();
     }
 
     private ReportPrintDialog dialog(UniDrFileStore store, UniDrRunLauncher launcher,

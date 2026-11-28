@@ -1,13 +1,11 @@
 package org.ip.views.admin;
 
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 
 import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.checkbox.Checkbox;
-import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridSortOrder;
 import com.vaadin.flow.component.html.Span;
@@ -24,6 +22,7 @@ import org.ipro.filtergrid.ComboBoxFilter;
 import org.ipro.filtergrid.DateRangeFilter;
 import org.ipro.filtergrid.TextFilter;
 import org.ipro.filtergrid.jpa.JpaFilterGrid;
+import org.ipro.telemetry.api.EventType;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.JournalSearchService;
 import org.ipro.telemetry.model.OperationLogEntity;
@@ -37,21 +36,20 @@ import org.springframework.data.jpa.domain.Specification;
  */
 final class JournalPanel extends VerticalLayout {
 
-    private static final List<String> EVENT_TYPES =
-            List.of("PERF_METHOD", "PERF_SQL", "ACTION", "SECURITY", "ERROR", "APP", "TRACE");
-
     private final JournalQueryService journal;
     private final JournalSearchService search;
 
     private final JpaFilterGrid<OperationLogEntity> grid;
     private final DateRangeFilter<OperationLogEntity> dateRange = new DateRangeFilter<>();
     private final TextFilter<OperationLogEntity> traceIdFilter = new TextFilter<>("traceId");
-    private final ComboBoxFilter<OperationLogEntity, String> typeFilter = new ComboBoxFilter<>();
+    private final ComboBoxFilter<OperationLogEntity, EventType> typeFilter = new ComboBoxFilter<>();
     private final ComboBoxFilter<OperationLogEntity, String> levelFilter = new ComboBoxFilter<>();
     private final IntegerField minDuration = new IntegerField("Мин. длительность, мс");
     private final Checkbox n1Only = new Checkbox("Только N+1");
     private final Button traceReset = new Button("Сбросить трассу", new Icon(VaadinIcon.CLOSE_SMALL));
     private final Span info = new Span();
+    private final Button detailsButton = new Button("Подробности");
+    private final Button copyTraceButton = new Button("Копировать Trace ID");
     private TelemetryPresets presets;
 
     JournalPanel(JournalQueryService journal, JournalSearchService search) {
@@ -66,14 +64,28 @@ final class JournalPanel extends VerticalLayout {
         grid.setCompact(true);
         configureColumns();
         grid.build();
+        grid.getGrid().setSelectionMode(Grid.SelectionMode.SINGLE);
+        detailsButton.setEnabled(false);
+        copyTraceButton.setEnabled(false);
+        detailsButton.addClickListener(e -> grid.getGrid().asSingleSelect().getOptionalValue()
+                .ifPresent(row -> PayloadDialog.open(journal, row.getId())));
+        copyTraceButton.addClickListener(e -> grid.getGrid().asSingleSelect().getOptionalValue()
+                .ifPresent(row -> TelemetryUi.copyText(row.getTraceId())));
+        grid.getGrid().asSingleSelect().addValueChangeListener(e -> {
+            OperationLogEntity row = e.getValue();
+            detailsButton.setEnabled(row != null);
+            copyTraceButton.setEnabled(row != null && row.getTraceId() != null && !row.getTraceId().isBlank());
+        });
         // Фон строк целиком: ERROR/WARN (см. telemetry-grid.css, ::part).
         grid.getGrid().setPartNameGenerator(row -> switch (row.getLevel() == null ? "" : row.getLevel().toUpperCase()) {
             case "ERROR" -> "tl-row-error";
             case "WARN" -> "tl-row-warn";
             default -> null;
         });
-        grid.getGrid().addItemDoubleClickListener(e ->
-                PayloadDialog.open(journal, e.getItem().getId()));
+        grid.getGrid().addItemDoubleClickListener(e -> {
+            grid.getGrid().select(e.getItem());
+            PayloadDialog.open(journal, e.getItem().getId());
+        });
 
         presets = new TelemetryPresets(dateRange, p -> refresh());
 
@@ -86,27 +98,28 @@ final class JournalPanel extends VerticalLayout {
     // ------------------------------------------------------- конфигурация
 
     private void configureColumns() {
-        grid.addComponentColumn("time", "Время",
+        grid.addComponentColumn("startedAt", "Время (МСК)",
                 (ValueProvider<OperationLogEntity, Span>) row -> {
                     Span span = new Span(TelemetryUi.formatTime(row.getStartedAt()));
-                    span.setTitle(TelemetryUi.fullTrace(row.getTraceId()));
+                    span.setTitle(row.getStartedAt() == null ? "" : row.getStartedAt().toString());
                     return span;
-                });
+                }).setWidth("200px").setFlexGrow(0).setResizable(true);
 
-        grid.addColumn("eventType", "Тип", OperationLogEntity::getEventType);
-        grid.addFilter("eventType", "Тип", typeFilter);
+        grid.addColumn("eventType", "Тип", row -> DiagnosticsNames.category(row.getEventType() == null ? null : row.getEventType().name()));
+        grid.addFilter("eventType", "eventType", typeFilter);
 
         grid.addComponentColumn("level", "Уровень", row -> {
-            Span span = new Span(row.getLevel() == null ? "" : row.getLevel());
+            Span span = new Span(DiagnosticsNames.level(row.getLevel()));
             span.addClassName(TelemetryUi.levelClass(row.getLevel()));
             return span;
         });
-        grid.addFilter("level", "Уровень", levelFilter);
+        grid.addFilter("level", "level", levelFilter);
 
         grid.addColumn("userId", "Пользователь", OperationLogEntity::getUserId);
-        grid.addColumn("operation", "Операция", OperationLogEntity::getOperation).setAutoWidth(true);
+        grid.addColumn("operation", "Операция", row -> DiagnosticsNames.operation(row.getOperation()))
+                .setAutoWidth(true).setTooltipGenerator(OperationLogEntity::getOperation);
         grid.addColumn("entity", "Сущность", row -> row.getEntity() == null
-                ? "" : row.getEntity() + (row.getEntityId() != null ? " #" + row.getEntityId() : ""))
+                ? "" : DiagnosticsNames.entity(row.getEntity()) + (row.getEntityId() != null ? " #" + row.getEntityId() : ""))
                 .setAutoWidth(true);
         grid.addColumn("durationMs", "Длит., мс", row -> row.getDurationMs() == null
                 ? "" : String.valueOf(Math.round(row.getDurationMs())));
@@ -128,7 +141,7 @@ final class JournalPanel extends VerticalLayout {
             return link;
         });
         // Тот же фильтр доступен и вручную — в шапке колонки Trace ID.
-        grid.addFilter("traceId", "Trace ID", traceIdFilter);
+        grid.addFilter("traceId", "traceId", traceIdFilter);
 
         grid.addColumn("errorMessage", "Ошибка", row -> row.getErrorMessage() == null
                 ? "" : firstLine(row.getErrorMessage()))
@@ -140,10 +153,12 @@ final class JournalPanel extends VerticalLayout {
         grid.getGrid().sort(List.of(new GridSortOrder<>(idColumn, SortDirection.DESCENDING)));
 
         // Фильтры-компоненты: списки значений и плейсхолдеры.
-        typeFilter.setItems(EVENT_TYPES);
-        ((ComboBox<String>) typeFilter.getComponent()).setPlaceholder("Любой");
+        typeFilter.setItems(EventType.values());
+        typeFilter.getComponent().setPlaceholder("Любой");
+        typeFilter.setItemLabelGenerator(type -> DiagnosticsNames.category(type.name()));
         levelFilter.setItems("INFO", "WARN", "ERROR");
-        ((ComboBox<String>) levelFilter.getComponent()).setPlaceholder("Любой");
+        levelFilter.getComponent().setPlaceholder("Любой");
+        levelFilter.setItemLabelGenerator(DiagnosticsNames::level);
         traceIdFilter.getTextField().setPlaceholder("traceId…");
         dateRange.getDateFrom().setPlaceholder("с…");
         dateRange.getDateTo().setPlaceholder("по…");
@@ -155,6 +170,9 @@ final class JournalPanel extends VerticalLayout {
     }
 
     private HorizontalLayout buildToolbar() {
+        dateRange.getComponent().setWidth("300px");
+        dateRange.getDateFrom().setMinWidth("130px");
+        dateRange.getDateTo().setMinWidth("130px");
         minDuration.setWidth("150px");
         minDuration.setMin(0);
         minDuration.setValueChangeMode(com.vaadin.flow.data.value.ValueChangeMode.LAZY);
@@ -173,10 +191,12 @@ final class JournalPanel extends VerticalLayout {
         Button refresh = new Button("Обновить", new Icon(VaadinIcon.REFRESH), e -> refresh());
 
         HorizontalLayout bar = new HorizontalLayout(
-                presets, dateRange.getComponent(), minDuration, n1Only, traceReset, refresh);
+                presets, dateRange.getComponent(), minDuration, n1Only, traceReset, refresh, detailsButton, copyTraceButton);
         bar.setAlignItems(FlexComponent.Alignment.END);
         bar.setSpacing(true);
         bar.setWrap(true);
+        bar.setWidthFull();
+        bar.getStyle().set("flex-shrink", "0");
         return bar;
     }
 
@@ -185,13 +205,13 @@ final class JournalPanel extends VerticalLayout {
     /** Нижняя граница периода из тулбара (дата «с», включительно). */
     private java.time.Instant from() {
         LocalDate date = dateRange.getDateFrom().getValue();
-        return date == null ? null : date.atStartOfDay(ZoneId.systemDefault()).toInstant();
+        return date == null ? null : date.atStartOfDay(TelemetryUi.ZONE).toInstant();
     }
 
     /** Верхняя граница периода из тулбара (дата «по», не включительно). */
     private java.time.Instant to() {
         LocalDate date = dateRange.getDateTo().getValue();
-        return date == null ? null : date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant();
+        return date == null ? null : date.plusDays(1).atStartOfDay(TelemetryUi.ZONE).toInstant();
     }
 
     /**

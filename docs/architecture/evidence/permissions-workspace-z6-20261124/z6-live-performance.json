@@ -1,0 +1,50 @@
+{
+  "4200" : {
+    "elapsedMs" : 40.082401,
+    "total" : 4200,
+    "rows" : 50,
+    "cells" : 150,
+    "sql" : 5,
+    "queries" : [ {
+      "query" : "[CRITERIA] select count(b1_0.id) from branch b1_0 where lower(b1_0.code) like ? escape '\\'",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "select g from AccessGrant g where g.dimension in :keys and ((g.subjectType = org.ipro.rls.AccessGrant.SubjectType.USER and g.subjectKey = :username) or (g.subjectType = org.ipro.rls.AccessGrant.SubjectType.ROLE and g.subjectKey in :roles)) and (g.dimensionValueId is null or g.dimensionValueId in :values or g.dimension in :allValueKeys) order by g.id",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "select g.dimension as dimension, count(g) as grantCount from AccessGrant g where g.dimension in :keys group by g.dimension",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "[CRITERIA] select b1_0.id,b1_0.code,b1_0.name from branch b1_0 where lower(b1_0.code) like ? escape '\\' order by lower(b1_0.code),1 offset ? rows fetch first ? rows only",
+      "executions" : 1,
+      "milliseconds" : 0
+    } ]
+  },
+  "50000" : {
+    "elapsedMs" : 146.2265,
+    "total" : 50000,
+    "rows" : 50,
+    "cells" : 150,
+    "sql" : 5,
+    "queries" : [ {
+      "query" : "[CRITERIA] select count(b1_0.id) from branch b1_0 where lower(b1_0.code) like ? escape '\\'",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "select g from AccessGrant g where g.dimension in :keys and ((g.subjectType = org.ipro.rls.AccessGrant.SubjectType.USER and g.subjectKey = :username) or (g.subjectType = org.ipro.rls.AccessGrant.SubjectType.ROLE and g.subjectKey in :roles)) and (g.dimensionValueId is null or g.dimensionValueId in :values or g.dimension in :allValueKeys) order by g.id",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "select g.dimension as dimension, count(g) as grantCount from AccessGrant g where g.dimension in :keys group by g.dimension",
+      "executions" : 1,
+      "milliseconds" : 0
+    }, {
+      "query" : "[CRITERIA] select b1_0.id,b1_0.code,b1_0.name from branch b1_0 where lower(b1_0.code) like ? escape '\\' order by lower(b1_0.code),1 offset ? rows fetch first ? rows only",
+      "executions" : 1,
+      "milliseconds" : 0
+    } ]
+  }
+}

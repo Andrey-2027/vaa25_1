@@ -52,6 +52,22 @@ public class ListFormVariants {
     private final Map<String, List<ContextFilterField>> contextFilterRows = new LinkedHashMap<>();
     private final Map<String, List<ListFormCustomizer>> customizers = new LinkedHashMap<>();
     private final Map<String, ListCommandLayout> commandLayouts = new LinkedHashMap<>();
+    private final Map<String, java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout.Builder,
+            org.ipro.form.builder.layout.ItemFormLayout>> details = new LinkedHashMap<>();
+
+    public ListFormVariants detail(java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout.Builder,
+            org.ipro.form.builder.layout.ItemFormLayout> declaration) { return detail(null, declaration); }
+
+    /** A named variant overrides the default detail; undeclared variants inherit it. */
+    public ListFormVariants detail(String variant, java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout.Builder,
+            org.ipro.form.builder.layout.ItemFormLayout> declaration) {
+        if (variant != null && variant.isBlank()) throw new IllegalArgumentException("Blank detail variant");
+        if (details.putIfAbsent(variant, Objects.requireNonNull(declaration)) != null)
+            throw new IllegalStateException("Duplicate list detail for variant '" + variant + "'");
+        return this;
+    }
+    Map<String, java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout.Builder,
+            org.ipro.form.builder.layout.ItemFormLayout>> getDetails() { return details; }
     private List<ContextFilterField> filterPanel = List.of();
 
     public ContextFilterField filter(String path) { return ContextFilterField.filter(path); }

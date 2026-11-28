@@ -1,0 +1,30 @@
+[
+  {
+    "size": 4200,
+    "operation": "count",
+    "planningMs": 0.152,
+    "executionMs": 3.45,
+    "rows": 1
+  },
+  {
+    "size": 4200,
+    "operation": "fetch",
+    "planningMs": 0.221,
+    "executionMs": 16.724,
+    "rows": 50
+  },
+  {
+    "size": 50000,
+    "operation": "count",
+    "planningMs": 3.642,
+    "executionMs": 61.361,
+    "rows": 1
+  },
+  {
+    "size": 50000,
+    "operation": "fetch",
+    "planningMs": 4.112,
+    "executionMs": 133.0,
+    "rows": 50
+  }
+]

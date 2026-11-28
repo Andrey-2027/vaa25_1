@@ -149,6 +149,7 @@ class public final org.ipro.form.builder.layout.FormAdjust
   method public org.ipro.form.builder.layout.Layout$Element addDisplay(java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addField(java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addList(java.lang.String, java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
+  method public org.ipro.form.builder.layout.Layout$Element addQueryList(java.lang.String, java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addTab(java.lang.String, java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element element(java.lang.String)
 
@@ -160,6 +161,7 @@ class public final org.ipro.form.builder.layout.Layout
   method public org.ipro.form.builder.layout.Layout$Element addDisplay(java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addField(java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addList(java.lang.String, java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
+  method public org.ipro.form.builder.layout.Layout$Element addQueryList(java.lang.String, java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element addTab(java.lang.String, java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element custom(java.lang.String, java.util.function.Supplier<? extends com.vaadin.flow.component.Component>)
   method public org.ipro.form.builder.layout.Layout$Element display(java.lang.String)
@@ -169,6 +171,7 @@ class public final org.ipro.form.builder.layout.Layout
   method public org.ipro.form.builder.layout.Layout$Element list(java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
   method public org.ipro.form.builder.layout.Layout$Element list(java.lang.String, java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
   method public org.ipro.form.builder.layout.Layout$Element panel(java.lang.String)
+  method public org.ipro.form.builder.layout.Layout$Element queryList(java.lang.String, java.lang.String)
   method public org.ipro.form.builder.layout.Layout$Element remainingFields()
   method public org.ipro.form.builder.layout.Layout$Element section(java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
   method public org.ipro.form.builder.layout.Layout$Element tab(java.lang.String)
@@ -192,6 +195,7 @@ class public final org.ipro.form.builder.layout.Layout$Element
   method public org.ipro.form.builder.layout.Layout$Element setFillOnlyIfEmpty(boolean)
   method public org.ipro.form.builder.layout.Layout$Element setFilter(java.lang.String, java.lang.Object)
   method public org.ipro.form.builder.layout.Layout$Element setLabel(java.lang.String)
+  method public org.ipro.form.builder.layout.Layout$Element setParameter(java.lang.String, java.lang.Object)
   method public org.ipro.form.builder.layout.Layout$Element setReadOnly(boolean)
   method public org.ipro.form.builder.layout.Layout$Element setSelectionFilter(java.lang.String, java.lang.Object)
   method public org.ipro.form.builder.layout.Layout$Element setSelectionVariant(java.lang.String)
@@ -491,6 +495,8 @@ class public org.ipro.form.builder.ListFormVariants
   method public org.ipro.form.builder.ListFormVariants contextFilters(java.lang.String, java.util.List<org.ipro.form.builder.ContextFilterField>)
   method public org.ipro.form.builder.ListFormVariants customize(java.lang.String, org.ipro.form.builder.ListFormCustomizer)
   method public org.ipro.form.builder.ListFormVariants customizeDefault(org.ipro.form.builder.ListFormCustomizer)
+  method public org.ipro.form.builder.ListFormVariants detail(java.lang.String, java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout$Builder, org.ipro.form.builder.layout.ItemFormLayout>)
+  method public org.ipro.form.builder.ListFormVariants detail(java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout$Builder, org.ipro.form.builder.layout.ItemFormLayout>)
   method public transient org.ipro.form.builder.FilterPanelGroup horizontal(java.lang.String, boolean, org.ipro.form.builder.ContextFilterField[])
   method public transient org.ipro.form.builder.FilterPanelGroup horizontal(java.lang.String, org.ipro.form.builder.ContextFilterField[])
   method public transient org.ipro.form.builder.ListFormVariants addColumns(java.lang.String, java.lang.String[])
@@ -542,6 +548,7 @@ class public org.ipro.form.builtin.ItemForm
   method public final void applySavedState(java.lang.Runnable)
   method public final void buildDescription(org.ipro.metadata.EntityMetadataInfo, org.ipro.form.FieldFactory)
   method public final void setEmbeddedListFactory(org.ipro.form.registry.EmbeddedListFactory)
+  method public final void setEmbeddedQueryListFactory(org.ipro.form.registry.EmbeddedQueryListFactory)
   method public final void setOpeningParameters(java.util.Map<java.lang.String, java.lang.Object>)
   method public final void validateDescriptionBehavior(org.ipro.form.builder.layout.ItemFormLayout)
   method public java.lang.Class<T> getEntityClass()
@@ -558,6 +565,7 @@ class public org.ipro.form.builtin.ItemForm
   method public org.ipro.form.FormCommand addMenuCommand(java.lang.String, java.lang.String, java.lang.Runnable)
   method public org.ipro.form.FormSaveResult<T> save()
   method public org.ipro.form.action.ReadOnlyReason readOnlyReason()
+  method public org.ipro.form.builtin.ItemForm<T> withCloseCommand()
   method public org.ipro.form.builtin.ItemForm<T> withDefaultButtons()
   method public org.ipro.form.builtin.ItemForm<T> withDefaultCommands()
   method public org.ipro.metadata.EntityMetadataInfo getMetadata()
@@ -570,6 +578,7 @@ class public org.ipro.form.builtin.ItemForm
   method public void setEntityFactory(java.util.function.Supplier<T>)
   method public void setOnCancel(java.lang.Runnable)
   method public void setOnSave(java.lang.Runnable)
+  method public void setOnWrite(java.lang.Runnable)
   method public void setReadOnly(boolean)
   method public void setReadOnly(org.ipro.form.action.ReadOnlyReason)
   method public void setReadOnlySections(java.util.Collection<java.lang.Class<?>>)
@@ -642,6 +651,7 @@ class public org.ipro.form.builtin.ListForm
   method public void clearVisualFilter()
   method public void configureCommandLayout(org.ipro.form.builder.ListCommandLayout)
   method public void configureCommands(java.util.function.Consumer<org.ipro.form.builder.ListCommandLayout$Builder>)
+  method public void configureDetail(org.ipro.form.builder.layout.ListDetailLayout, org.ipro.form.registry.FormContext)
   method public void installMoreMenu()
   method public void refresh()
   method public void resetActiveColumns()
@@ -683,8 +693,10 @@ class public org.ipro.form.host.FormRouteUrlBridge
   method public static java.lang.String addressOf(com.vaadin.flow.router.Location)
   method public void install(java.lang.String, java.util.function.Function<java.lang.String, org.ipro.form.link.OpenResult>)
   method public void installExplorerEntryPoint(java.util.function.Consumer<java.lang.String>)
+  method public void installPageEntryPoint(java.util.function.Predicate<java.lang.String>, java.util.function.Consumer<java.lang.String>)
   method public void routedTabOpened(java.lang.String, org.ipro.form.link.FormRoute)
   method public void tabAddressChanged(java.lang.String, java.lang.String)
+  method public void tabAddressChanged(java.lang.String, java.lang.String, boolean)
   method public void tabAddressed(java.lang.String, java.lang.String)
 
 class public org.ipro.form.host.RouteStatePage
@@ -711,6 +723,7 @@ class public org.ipro.form.registry.FormContext
   ctor public(java.lang.Class<?>, java.lang.Object, org.ipro.metadata.MetadataResolver, org.ipro.form.FieldFactory, org.ipro.crud.EntityLookup, java.util.Map<java.lang.String, java.lang.Object>)
   ctor public(java.lang.Class<?>, java.lang.Object, org.ipro.metadata.MetadataResolver, org.ipro.form.FieldFactory, org.ipro.crud.EntityLookup, org.ipro.crud.BaseService<?, ?>, org.ipro.form.coordinator.FormNavigator, java.util.Map<java.lang.String, java.lang.Object>)
   ctor public(java.lang.Class<?>, java.lang.Object, org.ipro.metadata.MetadataResolver, org.ipro.form.FieldFactory, org.ipro.crud.EntityLookup, org.ipro.crud.BaseService<?, ?>, org.ipro.form.coordinator.FormNavigator, org.ipro.form.registry.EmbeddedListFactory, java.util.Map<java.lang.String, java.lang.Object>)
+  ctor public(java.lang.Class<?>, java.lang.Object, org.ipro.metadata.MetadataResolver, org.ipro.form.FieldFactory, org.ipro.crud.EntityLookup, org.ipro.crud.BaseService<?, ?>, org.ipro.form.coordinator.FormNavigator, org.ipro.form.registry.EmbeddedListFactory, org.ipro.form.registry.EmbeddedQueryListFactory, java.util.Map<java.lang.String, java.lang.Object>)
   method public <T> T getParameter(java.lang.String)
   method public <T> T getParameter(java.lang.String, T)
   method public boolean hasParameter(java.lang.String)
@@ -722,6 +735,7 @@ class public org.ipro.form.registry.FormContext
   method public org.ipro.form.FieldFactory fieldFactory()
   method public org.ipro.form.coordinator.FormNavigator formNavigator()
   method public org.ipro.form.registry.EmbeddedListFactory embeddedListFactory()
+  method public org.ipro.form.registry.EmbeddedQueryListFactory embeddedQueryListFactory()
   method public org.ipro.metadata.MetadataResolver metadataResolver()
   method public static org.ipro.form.registry.FormContext$Builder builder(java.lang.Class<?>)
 
@@ -856,9 +870,20 @@ class public static final org.ipro.form.builder.ListCommandLayout$CommandOverrid
   method public org.ipro.form.builder.ListCommandLayout$CommandOverrideBuilder order(int)
   method public org.ipro.form.builder.ListCommandLayout$CommandOverrideBuilder title(java.lang.String)
 
+class public static final org.ipro.form.builder.layout.ListDetailLayout$Builder
+  method public org.ipro.form.builder.layout.Layout$Element list(java.lang.String, java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>)
+  method public org.ipro.form.builder.layout.Layout$Element panel(java.lang.String)
+  method public org.ipro.form.builder.layout.Layout$Element queryList(java.lang.String, java.lang.String)
+  method public org.ipro.form.builder.layout.Layout$Element tab(java.lang.String)
+  method public org.ipro.form.builder.layout.Layout$Element tabs(java.lang.String)
+  method public org.ipro.form.builder.layout.ListDetailLayout$Builder placement(org.ipro.form.builder.layout.ListDetailLayout$Placement)
+  method public org.ipro.form.builder.layout.SelectionValue current()
+  method public transient org.ipro.form.builder.layout.ItemFormLayout of(org.ipro.form.builder.layout.Layout$Element[])
+
 class public static org.ipro.form.registry.FormContext$Builder
   method public org.ipro.form.registry.FormContext build()
   method public org.ipro.form.registry.FormContext$Builder embeddedListFactory(org.ipro.form.registry.EmbeddedListFactory)
+  method public org.ipro.form.registry.FormContext$Builder embeddedQueryListFactory(org.ipro.form.registry.EmbeddedQueryListFactory)
   method public org.ipro.form.registry.FormContext$Builder entityLookup(org.ipro.crud.EntityLookup)
   method public org.ipro.form.registry.FormContext$Builder fieldFactory(org.ipro.form.FieldFactory)
   method public org.ipro.form.registry.FormContext$Builder formNavigator(org.ipro.form.coordinator.FormNavigator)
@@ -1056,6 +1081,14 @@ enum public static final org.ipro.form.builder.ListCommandLayout$RefKind
   field public static final org.ipro.form.builder.ListCommandLayout$RefKind REQUIRED = enum-constant
   method public static org.ipro.form.builder.ListCommandLayout$RefKind valueOf(java.lang.String)
   method public static org.ipro.form.builder.ListCommandLayout$RefKind[] values()
+
+enum public static final org.ipro.form.builder.layout.ListDetailLayout$Placement
+  extends java.lang.Enum<org.ipro.form.builder.layout.ListDetailLayout$Placement>
+  enum-constants [BOTTOM, RIGHT]
+  field public static final org.ipro.form.builder.layout.ListDetailLayout$Placement BOTTOM = enum-constant
+  field public static final org.ipro.form.builder.layout.ListDetailLayout$Placement RIGHT = enum-constant
+  method public static org.ipro.form.builder.layout.ListDetailLayout$Placement valueOf(java.lang.String)
+  method public static org.ipro.form.builder.layout.ListDetailLayout$Placement[] values()
 
 enum public static final org.ipro.form.coordinator.FormOpenEvent$Kind
   extends java.lang.Enum<org.ipro.form.coordinator.FormOpenEvent$Kind>
@@ -1284,11 +1317,22 @@ interface public abstract interface org.ipro.form.link.OpenResult
   method public static org.ipro.form.link.OpenResult opened(org.ipro.form.link.FormRoute)
   method public static org.ipro.form.link.OpenResult unavailable(org.ipro.form.link.FormRoute, java.lang.String)
 
+interface public abstract interface org.ipro.form.registry.EmbeddedListContent
+  method public abstract com.vaadin.flow.component.Component component()
+  method public abstract void setBindings(java.util.Map<java.lang.String, java.lang.Object>)
+  method public abstract void setReadOnly(boolean)
+
 interface public abstract interface org.ipro.form.registry.EmbeddedListFactory
   annotation java.lang.FunctionalInterface
   method public abstract org.ipro.form.builtin.ListForm<?, ?> create(java.lang.Class<? extends org.ipro.identity.IdentifiableEntity<java.lang.Long>>, java.lang.String, java.util.Map<java.lang.String, java.lang.Object>)
   method public boolean canRead(java.lang.Class<?>)
   method public org.ipro.form.builtin.ListForm<?, ?> create(org.ipro.form.builder.layout.EmbeddedListNode, java.util.Map<java.lang.String, java.lang.Object>)
+
+interface public abstract interface org.ipro.form.registry.EmbeddedQueryListFactory
+  method public abstract boolean canRead(java.lang.String)
+  method public abstract java.util.Set<java.lang.String> requiredParameters(java.lang.String)
+  method public abstract org.ipro.form.registry.EmbeddedListContent create(org.ipro.form.builder.layout.QueryListNode, java.util.Map<java.lang.String, java.lang.Object>)
+  method public abstract void validate(org.ipro.form.builder.layout.QueryListNode, java.lang.Class<?>)
 
 interface public abstract interface org.ipro.form.registry.FormFactory
   annotation java.lang.FunctionalInterface
@@ -1315,6 +1359,7 @@ interface public abstract interface org.ipro.form.spi.WorkspaceGateway
   method public abstract void close(java.lang.String)
   method public abstract void openComponent(com.vaadin.flow.component.Component, java.lang.String, java.lang.String)
   method public abstract void showTransientContent(com.vaadin.flow.component.Component)
+  method public abstract void updateTitle(java.lang.String, java.lang.String)
 
 interface public abstract interface org.ipro.vaadin.explorer.ui.ExplorerFormPreviewPort
   method public abstract org.ipro.vaadin.explorer.ui.ExplorerActionAvailability availability(org.ipro.vaadin.explorer.EntitySummary, org.ipro.vaadin.explorer.EntitySummary$FormRow)
@@ -1631,6 +1676,28 @@ record public final org.ipro.form.builder.layout.ItemFormLayout
   method public final int hashCode()
   method public final java.lang.String toString()
   method public java.util.List<org.ipro.form.builder.layout.LayoutNode> nodes()
+
+record public final org.ipro.form.builder.layout.ListDetailLayout
+  extends java.lang.Record
+  ctor public(org.ipro.form.builder.layout.ListDetailLayout$Placement, java.util.List<org.ipro.form.builder.layout.LayoutNode>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.util.List<org.ipro.form.builder.layout.LayoutNode> nodes()
+  method public org.ipro.form.builder.layout.ListDetailLayout$Placement placement()
+  method public static org.ipro.form.builder.layout.ListDetailLayout describe(org.ipro.metadata.EntityMetadataInfo, java.util.function.Function<org.ipro.form.builder.layout.ListDetailLayout$Builder, org.ipro.form.builder.layout.ItemFormLayout>)
+
+record public final org.ipro.form.builder.layout.QueryListNode
+  extends java.lang.Record
+  implements org.ipro.form.builder.layout.LayoutNode
+  ctor public(java.lang.String, java.lang.String, java.util.Map<java.lang.String, org.ipro.form.builder.layout.SelectionValue>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String key()
+  method public java.lang.String variant()
+  method public java.util.Map<java.lang.String, java.lang.Class<?>> sourceTypes(java.lang.Class<?>)
+  method public java.util.Map<java.lang.String, org.ipro.form.builder.layout.SelectionValue> parameters()
 
 record public final org.ipro.form.builder.layout.RemainingFieldsNode
   extends java.lang.Record

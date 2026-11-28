@@ -17,6 +17,7 @@ import org.ip.application.catalog.NamedOperationSource;
 import org.ip.model.Role;
 import org.ip.model.User;
 import org.ip.persistence.access.StoredGrantKeyReader;
+import org.ip.reports.ReportRights;
 import org.ip.application.access.PermissionBinding.Authority;
 import org.ip.application.access.PermissionBinding.Flag;
 import org.ip.application.access.PermissionCatalog.Diagnostic;
@@ -95,6 +96,7 @@ public class PermissionCatalogService {
         PermissionCatalog catalog = catalog();
         Set<String> covered = new HashSet<>(catalog.representedKeys());
         covered.addAll(catalog.diagnosticKeys());
+        dimensions.dimensions().stream().filter(ReportRights::isDocument).forEach(covered::add);
         List<Diagnostic> result = new ArrayList<>(catalog.diagnostics());
         for (String key : new TreeSet<>(keys)) {
             if (key.startsWith("ATTR:")) {
@@ -125,7 +127,7 @@ public class PermissionCatalogService {
             settingsOwners();
             legacyOwners();
             for (String key : new TreeSet<>(dimensions.dimensions())) {
-                if (!handled.contains(key) && dimensions.kindOf(key) == RlsDimensionKind.CHECK_ONLY) {
+                if (!handled.contains(key) && !ReportRights.isDocument(key) && dimensions.kindOf(key) == RlsDimensionKind.CHECK_ONLY) {
                     diagnose("CHECK_WITHOUT_OWNER", key, null,
                         "Нет подтверждённого владельца проверки; доступен технический диагностический путь");
                 }
@@ -246,9 +248,11 @@ public class PermissionCatalogService {
 
         private void remainingC5Definitions() {
             Map<String, String> titles = new HashMap<>();
+            Map<String, Class<?>> owners = new HashMap<>();
             for (var owner : actionOwners) {
                 String key = C5PermissionKeys.action(owner.permissionId());
                 String previous = titles.putIfAbsent(key, owner.title());
+                if (owner.objectType() != null) owners.put(key, owner.objectType());
                 if (previous != null && !previous.equals(owner.title())) throw new IllegalStateException("Conflicting action titles for " + key);
             }
             for (var definition : operations.definitions()) {
@@ -268,7 +272,7 @@ public class PermissionCatalogService {
                 definitionColumns.addAll(columns(key, Authority.C5, operative));
                 if (!definitionColumns.isEmpty()) {
                     add(new PermissionObjectRow("definition:" + key, titled ? Kind.ACTION : Kind.TECHNICAL,
-                        titled ? titles.get(key) : key, null, groupId, 0, definitionColumns, List.of()));
+                        titled ? titles.get(key) : key, owners.get(key), groupId, 0, definitionColumns, List.of()));
                     handled.add(key);
                     if (named && !titled) diagnose("MISSING_ACTION_TITLE", key, "definition:" + key, "Нет пользовательского названия владельца действия");
                 }
@@ -337,8 +341,11 @@ public class PermissionCatalogService {
             groups.values().stream().filter(group -> java.util.Objects.equals(group.parent, parent))
                 .sorted(Comparator.comparingInt((GroupBuilder group) -> group.order).thenComparing(group -> group.id))
                 .forEach(group -> {
-                    group.rows.sort(Comparator.comparingInt(PermissionObjectRow::order).thenComparing(PermissionObjectRow::title).thenComparing(PermissionObjectRow::id));
-                    output.add(new PermissionCatalog.Group(group.id, group.title, group.parent, group.marker, group.order, group.rows));
+                    group.rows.sort(Comparator.comparingInt(PermissionObjectRow::order)
+                        .thenComparing(row -> row.kind() == Kind.ACTION && row.entityType() != null ? title(row.entityType()) : row.title())
+                        .thenComparing(PermissionObjectRow::title).thenComparing(PermissionObjectRow::id));
+                    output.add(new PermissionCatalog.Group(group.id, group.title, group.parent, group.marker, group.order, group.rows,
+                        PermissionCatalogConfiguration.COMMON_GROUPS.contains(group.id)));
                     appendGroups(group.id, output);
                 });
         }

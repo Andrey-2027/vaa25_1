@@ -33,11 +33,11 @@ public class RegisterOperationTitles implements NamedOperationSource {
     public List<NamedOperationOwner> namedOperations() {
         List<NamedOperationOwner> owners = new ArrayList<>();
         for (RegisterNamedOperations.Operation operation : operations.operations()) {
-            owners.add(new Title(operation.permissionId(), operation.title()));
+            owners.add(new Title(operation.permissionId(), operation.title(), operations.ownerType(operation.permissionId()).orElse(null)));
         }
         return List.copyOf(owners);
     }
 
-    private record Title(String permissionId, String title) implements NamedOperationOwner {
+    private record Title(String permissionId, String title, Class<?> objectType) implements NamedOperationOwner {
     }
 }

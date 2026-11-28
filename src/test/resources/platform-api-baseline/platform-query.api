@@ -37,6 +37,11 @@ class public final org.ipro.query.QueryFieldReconciler
 class public final org.ipro.query.QueryLayoutReconciler
   method public static org.ipro.query.QueryLayoutReconciler$Result reconcile(org.ipro.metadata.GridViewState, java.util.Set<java.lang.String>)
 
+class public final org.ipro.query.QueryMaterializationQuota
+  ctor public(int)
+  method public synchronized int retainedResults()
+  method public synchronized org.ipro.query.QueryMaterializationQuota$Reservation acquire(java.lang.String)
+
 class public final org.ipro.query.QueryProjectionCompiler
   ctor public(jakarta.persistence.EntityManagerFactory, org.ipro.query.ReportQueryAssemblyService, org.ipro.query.ReportQueryGuard)
   method public boolean isCommandEntity(java.lang.String)
@@ -58,6 +63,7 @@ class public final org.ipro.query.QueryResultLabelPresenter
 
 class public final org.ipro.query.ReportProjectionReads
   ctor public(jakarta.persistence.EntityManager, org.springframework.transaction.PlatformTransactionManager, org.ipro.query.ReportQueryGuard, org.ipro.rls.RlsCurrentUser, org.ipro.rls.RlsFilterActivator, org.ipro.query.ReportRunQuota, int)
+  ctor public(jakarta.persistence.EntityManager, org.springframework.transaction.PlatformTransactionManager, org.ipro.query.ReportQueryGuard, org.ipro.rls.RlsCurrentUser, org.ipro.rls.RlsFilterActivator, org.ipro.query.ReportRunQuota, int, org.ipro.query.QueryMaterializationQuota)
   method public int inMemoryLimit()
   method public jakarta.persistence.EntityManager entityManager()
   method public org.ipro.query.ReportProjectionReads$ReadPath create(org.ipro.filtergrid.projection.ProjectionDefinition, org.ipro.query.model.QueryLimits)
@@ -241,11 +247,12 @@ class public org.ipro.query.config.QueryAutoConfiguration
   annotation org.springframework.boot.autoconfigure.AutoConfiguration
   ctor public()
   method public org.ipro.query.QueryBuilderMetadataCatalog queryBuilderMetadataCatalog(org.ipro.metadata.ManagedEntityTypes, org.ipro.metadata.MetadataResolver, org.ipro.rls.RlsReadGate, org.ipro.rls.RlsCurrentUser, org.ipro.data.EntityDescriptorCatalog)
+  method public org.ipro.query.QueryMaterializationQuota queryMaterializationQuota(int)
   method public org.ipro.query.QueryProjectionCompiler queryProjectionCompiler(jakarta.persistence.EntityManagerFactory, org.ipro.query.ReportQueryAssemblyService, org.ipro.query.ReportQueryGuard)
   method public org.ipro.query.QuerySemanticAnalyzer reportQuerySemanticAnalyzer(jakarta.persistence.EntityManagerFactory)
   method public org.ipro.query.QuerySnapshotService querySnapshotService(org.ipro.query.ReportPreviewService)
   method public org.ipro.query.ReportPreviewService reportPreviewService(org.ipro.query.ReportQueryExecutor)
-  method public org.ipro.query.ReportProjectionReads reportProjectionReads(jakarta.persistence.EntityManager, org.springframework.transaction.PlatformTransactionManager, org.ipro.query.ReportQueryGuard, org.ipro.rls.RlsCurrentUser, org.ipro.rls.RlsFilterActivator, org.ipro.query.ReportRunQuota, int)
+  method public org.ipro.query.ReportProjectionReads reportProjectionReads(jakarta.persistence.EntityManager, org.springframework.transaction.PlatformTransactionManager, org.ipro.query.ReportQueryGuard, org.ipro.rls.RlsCurrentUser, org.ipro.rls.RlsFilterActivator, org.ipro.query.ReportRunQuota, int, org.ipro.query.QueryMaterializationQuota)
   method public org.ipro.query.ReportQueryAssemblyService reportQueryAssemblyService(org.ipro.query.ReportQueryGuard, org.ipro.query.param.ReportParamResolver, org.ipro.query.param.EntityParamRefresher, org.ipro.query.QueryBuilderMetadataCatalog, org.ipro.query.ReportQueryLanguage)
   method public org.ipro.query.ReportQueryExecutor reportQueryExecutor(jakarta.persistence.EntityManager, org.ipro.rls.RlsFilterActivator, org.ipro.rls.RlsCurrentUser, org.ipro.query.ReportQueryGuard, org.ipro.query.ReportReadAuthorizer, org.ipro.data.presentation.EntityPresentationService, org.ipro.register.RecorderTypeRegistry)
   method public org.ipro.query.ReportQueryGuard reportQueryGuard(org.ipro.query.QuerySemanticAnalyzer, org.ipro.rls.AccessService, org.ipro.rls.RlsDimensionRegistry, org.ipro.rls.RlsCurrentUser, jakarta.persistence.EntityManagerFactory, org.ipro.query.ReportReadAuthorizer)
@@ -254,7 +261,7 @@ class public org.ipro.query.config.QueryAutoConfiguration
   method public org.ipro.query.ReportReadAuthorizer reportReadAuthorizer(jakarta.persistence.EntityManagerFactory, org.ipro.rls.c5.C5PermissionEvaluator, org.ipro.rls.RlsCurrentUser, java.util.List<org.ipro.query.ReportReadPolicy>, org.ipro.rls.AccessService, org.ipro.rls.RlsDimensionRegistry)
   method public org.ipro.query.ReportRunQuota reportRunQuota(int)
   method public org.ipro.query.param.EntityParamRefresher entityParamRefresher(jakarta.persistence.EntityManager, org.ipro.rls.RlsFilterActivator, org.ipro.rls.RlsReadGate, org.ipro.rls.RlsCurrentUser, jakarta.persistence.EntityManagerFactory)
-  method public org.ipro.query.param.ReportParamResolver reportParamResolver(org.ipro.query.param.EntityParamRefresher, org.ipro.rls.AccessService, org.ipro.rls.RlsCurrentUser, jakarta.persistence.EntityManagerFactory, com.fasterxml.jackson.databind.ObjectMapper, java.lang.String)
+  method public org.ipro.query.param.ReportParamResolver reportParamResolver(org.ipro.query.param.EntityParamRefresher, org.ipro.rls.AccessService, org.ipro.rls.RlsCurrentUser, jakarta.persistence.EntityManagerFactory, com.fasterxml.jackson.databind.ObjectMapper, java.lang.String, java.lang.String)
   method public org.ipro.query.register.RegisterReportReadPolicy registerReportReadPolicy(jakarta.persistence.EntityManagerFactory, org.ipro.rls.RlsDimensionRegistry, org.ipro.register.RegisterRegistry)
   method public org.ipro.query.register.RegisterSliceCteGenerator registerSliceCteGenerator()
   method public org.ipro.query.register.RegisterSliceReportTemplates registerSliceReportTemplates(jakarta.persistence.EntityManagerFactory, org.ipro.register.RegisterRegistry, org.ipro.query.QueryBuilderMetadataCatalog, org.ipro.query.register.RegisterSliceCteGenerator, org.ipro.rls.c5.C5PermissionEvaluator, org.ipro.rls.RlsCurrentUser)
@@ -272,6 +279,7 @@ class public org.ipro.query.param.EntityParamRefresher
 
 class public org.ipro.query.param.ReportParamResolver
   ctor public(org.ipro.query.param.EntityParamRefresher, org.ipro.rls.AccessService, org.ipro.rls.RlsCurrentUser, org.hibernate.engine.spi.SessionFactoryImplementor, com.fasterxml.jackson.databind.ObjectMapper, java.lang.String)
+  ctor public(org.ipro.query.param.EntityParamRefresher, org.ipro.rls.AccessService, org.ipro.rls.RlsCurrentUser, org.hibernate.engine.spi.SessionFactoryImplementor, com.fasterxml.jackson.databind.ObjectMapper, java.lang.String, java.time.ZoneId)
   method public org.ipro.query.param.ResolvedParams resolve(java.util.List<org.ipro.query.model.QueryParameter>, org.ipro.query.ReportContext, java.util.Map<java.lang.String, java.lang.Object>)
 
 class public org.ipro.query.sqm.SqmQuerySemanticAnalyzer
@@ -438,9 +446,10 @@ enum public static final org.ipro.query.QueryDiagnostic$Severity
 
 enum public static final org.ipro.query.QueryReadRefusedException$Reason
   extends java.lang.Enum<org.ipro.query.QueryReadRefusedException$Reason>
-  enum-constants [ROW_LIMIT, QUOTA_BUSY, ACCESS_CHANGED, ACCESS_DENIED]
+  enum-constants [ROW_LIMIT, QUOTA_BUSY, ACCESS_CHANGED, ACCESS_DENIED, MATERIALIZATION_LIMIT]
   field public static final org.ipro.query.QueryReadRefusedException$Reason ACCESS_CHANGED = enum-constant
   field public static final org.ipro.query.QueryReadRefusedException$Reason ACCESS_DENIED = enum-constant
+  field public static final org.ipro.query.QueryReadRefusedException$Reason MATERIALIZATION_LIMIT = enum-constant
   field public static final org.ipro.query.QueryReadRefusedException$Reason QUOTA_BUSY = enum-constant
   field public static final org.ipro.query.QueryReadRefusedException$Reason ROW_LIMIT = enum-constant
   method public static org.ipro.query.QueryReadRefusedException$Reason valueOf(java.lang.String)
@@ -532,9 +541,15 @@ interface public abstract interface org.ipro.query.list.QueryListAdminAccess
 interface public abstract interface org.ipro.query.list.QueryListDeclaration
   annotation java.lang.FunctionalInterface
   method public abstract org.ipro.query.list.QueryListDefinition definition()
+  method public java.util.Map<java.lang.String, org.ipro.metadata.GridViewState> variants()
 
 interface public abstract interface org.ipro.query.list.QueryListRepository
   implements org.springframework.data.jpa.repository.JpaRepository<org.ipro.query.list.QueryListEntity, java.lang.String>
+
+interface public abstract static interface org.ipro.query.QueryMaterializationQuota$Reservation
+  implements java.lang.AutoCloseable
+  annotation java.lang.FunctionalInterface
+  method public abstract void close()
 
 interface public abstract static interface org.ipro.query.ReportRunQuota$Slot
   annotation java.lang.FunctionalInterface
@@ -1021,12 +1036,16 @@ record public static final org.ipro.query.ReconcileResult$TypeChange
 
 record public static final org.ipro.query.ReportProjectionReads$ReadPath
   extends java.lang.Record
+  implements java.lang.AutoCloseable
   ctor public(org.ipro.filtergrid.projection.ExecutionStrategy, org.ipro.filtergrid.projection.ProjectionQueryPolicy)
+  ctor public(org.ipro.filtergrid.projection.ExecutionStrategy, org.ipro.filtergrid.projection.ProjectionQueryPolicy, org.ipro.query.QueryMaterializationQuota$Reservation)
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
   method public final java.lang.String toString()
   method public org.ipro.filtergrid.projection.ExecutionStrategy strategy()
   method public org.ipro.filtergrid.projection.ProjectionQueryPolicy policy()
+  method public org.ipro.query.QueryMaterializationQuota$Reservation reservation()
+  method public void close()
 
 record public static final org.ipro.query.ReportQueryLanguage$Parsed
   extends java.lang.Record

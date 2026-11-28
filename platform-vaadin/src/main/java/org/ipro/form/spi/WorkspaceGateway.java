@@ -30,6 +30,9 @@ public interface WorkspaceGateway {
     /** Закрыть вкладку (с подтверждением при несохранённых изменениях — на стороне impl). */
     void close(String entryId);
 
+    /** Обновить подпись существующей вкладки, сохранив её ключ и компонент. */
+    void updateTitle(String entryId, String title);
+
     /**
      * Активировать уже открытую вкладку по ключу.
      *

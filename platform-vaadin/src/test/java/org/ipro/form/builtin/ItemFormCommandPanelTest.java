@@ -35,7 +35,8 @@ class ItemFormCommandPanelTest {
 
     private static List<String> panelLabels(CommandBar bar) {
         var row = bar.getChildren().findFirst().orElseThrow();
-        return row.getChildren().map(c -> ((Button) c).getElement().getAttribute("aria-label")).toList();
+        return row.getChildren().filter(Component::isVisible)
+            .map(c -> ((Button) c).getElement().getAttribute("aria-label")).toList();
     }
 
     @Test
@@ -167,5 +168,61 @@ class ItemFormCommandPanelTest {
 
         assertThat(CommandBar.forForm(form).commands().stream()
             .filter(c -> c.id().equals(CrudAction.SAVE.id()))).hasSize(1);
+    }
+
+    @Test
+    void writeReportsAndCloseHaveStableOrderEvenWhenHostsAreWiredFirst() {
+        var form = form();
+        AtomicInteger writes = new AtomicInteger();
+        AtomicInteger closes = new AtomicInteger();
+        form.setOnCancel(closes::incrementAndGet);
+        form.withCloseCommand();
+        form.setOnWrite(writes::incrementAndGet);
+        form.withDefaultCommands();
+        form.addCommand("reports", "Отчёты", VaadinIcon.PRINT, () -> { }).iconOnly();
+        var bar = CommandBar.forForm(form);
+
+        assertThat(panelLabels(bar)).containsExactly("Записать и закрыть", "Записать", "Отчёты", "Закрыть");
+        var close = bar.command(ActionId.of("item.close"));
+        assertThat(close.button().getText()).isEmpty();
+        assertThat(close.button().getTooltip().getText()).isEqualTo("Закрыть");
+        assertThat(close.menuItem().getText()).isEqualTo("Закрыть");
+        var reports = bar.command(ActionId.of("item.reports"));
+        assertThat(reports.button().getText()).isEmpty();
+        assertThat(reports.button().getTooltip().getText()).isEqualTo("Отчёты");
+        assertThat(reports.menuItem().getText()).isEqualTo("Отчёты");
+        bar.command(ActionId.of("item.write")).button().click();
+        assertThat(writes).hasValue(1);
+        assertThat(closes).hasValue(0);
+        form.setReadOnly(true);
+        assertThat(bar.command(ActionId.of("item.write")).isVisible()).isFalse();
+        bar.command(ActionId.of("item.write")).button().click();
+        assertThat(writes).hasValue(1);
+        close.button().click();
+        assertThat(closes).hasValue(1);
+    }
+
+    @Test
+    void closeWorksWithoutReportsAndDefaultCommandsAndUsesCurrentCallback() {
+        var form = form();
+        form.setReadOnly(true);
+        AtomicInteger closes = new AtomicInteger();
+        form.setOnCancel(() -> { throw new AssertionError("obsolete callback"); });
+        form.withCloseCommand();
+        form.setOnCancel(closes::incrementAndGet);
+        var bar = CommandBar.forForm(form);
+        assertThat(panelLabels(bar)).containsExactly("Закрыть");
+        bar.command(ActionId.of("item.close")).button().click();
+        assertThat(closes).hasValue(1);
+        form.setOnCancel(null);
+        assertThat(bar.isVisible()).isFalse();
+    }
+
+    @Test
+    void rowCancelCallbackDoesNotAddCardCommands() {
+        var form = form();
+        form.setOnCancel(() -> { });
+        assertThat(CommandBar.forForm(form).hasCommand(ActionId.of("item.close"))).isFalse();
+        assertThat(CommandBar.forForm(form).isVisible()).isFalse();
     }
 }

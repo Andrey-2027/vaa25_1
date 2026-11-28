@@ -34,9 +34,7 @@ public final class SqlStatementInspector implements StatementInspector {
         Operation operation = SqlTimingBridge.currentOperation();
         if (operation != null) {
             operation.countSql(SqlNormalizer.normalize(sql));
-            if (operation.isTraceActive()) {
-                SqlTimingBridge.setLastStatement(sql);
-            }
+            // SQL text is associated by the execution event, never by "last prepared SQL".
         }
         return sql;
     }

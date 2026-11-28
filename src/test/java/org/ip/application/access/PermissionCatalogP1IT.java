@@ -70,6 +70,14 @@ public class PermissionCatalogP1IT extends PermissionIntegrationSupport {
         assertThat(catalog.rows().filter(row -> row.kind() == PermissionObjectRow.Kind.ENTITY).count()).isEqualTo(roots);
         Set<String> covered = new HashSet<>(catalog.representedKeys());
         covered.addAll(catalog.diagnosticKeys());
+        // File-report permissions have their own per-document matrix in AccessGrantAdminService.
+        // They deliberately have no rows in the entity/action permission catalogue.
+        var reportDimensions = Set.of(org.ip.reports.ReportRights.UTR_DOCUMENT,
+                org.ip.reports.ReportRights.UNIDR_DOCUMENT);
+        assertThat(dimensionRegistry.dimensions()).containsAll(reportDimensions);
+        reportDimensions.forEach(key -> assertThat(dimensionRegistry.kindOf(key))
+                .isEqualTo(org.ipro.rls.RlsDimensionKind.CHECK_ONLY));
+        covered.addAll(reportDimensions);
         assertThat(covered).containsAll(readRegistry.registeredKeys());
         assertThat(covered).containsAll(operationRegistry.definitions().stream().map(definition -> definition.key()).toList());
         assertThat(covered).containsAll(dimensionRegistry.dimensions());
@@ -104,6 +112,15 @@ public class PermissionCatalogP1IT extends PermissionIntegrationSupport {
         var preview = catalog.rows().filter(row -> row.id().equals("legacy:REPORTS:JPQL_PREVIEW")).findFirst().orElseThrow();
         assertThat(preview.columns().getFirst().binding().authority()).isEqualTo(PermissionBinding.Authority.RLS);
         assertThat(preview.columns().getFirst().binding().flag()).isEqualTo(PermissionBinding.Flag.READ);
+        for (var key : List.of(org.ip.reports.ReportRights.UTR, org.ip.reports.ReportRights.UNIDR)) {
+            var creation = catalog.row("legacy:" + key).orElseThrow();
+            assertThat(creation.columns()).singleElement().satisfies(column -> {
+                assertThat(column.title()).isEqualTo("Создание");
+                assertThat(column.binding().key()).isEqualTo(key);
+                assertThat(column.binding().flag()).isEqualTo(PermissionBinding.Flag.UPDATE);
+                assertThat(column.binding().operations()).containsExactly(C5Operation.UPDATE);
+            });
+        }
     }
 
     @Test
@@ -129,5 +146,15 @@ public class PermissionCatalogP1IT extends PermissionIntegrationSupport {
         assertThatThrownBy(catalogService::catalog).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         assertThatThrownBy(catalogService::storedKeyDiagnostics).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
         assertThat(statistics.getPrepareStatementCount()).isZero();
+    }
+
+    @Test void actionsOfTheSameDeclaredObjectStayAdjacent() {
+        var actions = catalogService.catalog().rows().filter(row -> row.kind() == PermissionObjectRow.Kind.ACTION).toList();
+        assertThat(actions.stream().map(PermissionObjectRow::entityType).filter(java.util.Objects::nonNull))
+            .contains(org.ip.model.User.class, org.ip.model.NomenclaturePrice.class, org.ip.model.AttributeValue.class);
+        actions.stream().map(PermissionObjectRow::entityType).filter(java.util.Objects::nonNull).distinct().forEach(type -> {
+            var positions = java.util.stream.IntStream.range(0, actions.size()).filter(index -> actions.get(index).entityType() == type).boxed().toList();
+            assertThat(positions.getLast() - positions.getFirst() + 1).as(type.getName()).isEqualTo(positions.size());
+        });
     }
 }

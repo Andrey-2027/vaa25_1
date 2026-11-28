@@ -85,7 +85,24 @@ public final class JournalQueryService {
             double avgMs,
             double minMs,
             double maxMs,
-            double p95Ms) {
+            double p95Ms,
+            Integer metricsVersion,
+            String scope,
+            Long thresholdMs,
+            Long slowCount,
+            Long errorCount,
+            Double ownTotalMs,
+            Instant windowEnd,
+            Boolean partialWindow,
+            String instanceId,
+            String runId,
+            String build) {
+
+        public AggRow(String statKey, Instant windowStart, long count, double totalMs, double avgMs,
+                      double minMs, double maxMs, double p95Ms) {
+            this(statKey, windowStart, count, totalMs, avgMs, minMs, maxMs, p95Ms,
+                    null, null, null, null, null, null, null, null, null, null, null);
+        }
     }
 
     /** Состояние async-sink (самонаблюдение). */
@@ -162,16 +179,20 @@ public final class JournalQueryService {
         return payloads.isEmpty() ? null : payloads.get(0);
     }
 
-    /** Агрегаты perf_stats: scope "method" | "sql" | null (все), по total_ms DESC. */
+    /** Агрегаты perf_stats по области, по total_ms DESC. `method` выбирает старые строки. */
     public List<AggRow> aggregates(String scope, Instant from, int limit) {
         requireAdmin();
-        StringBuilder sql = new StringBuilder(
-                "SELECT stat_key, window_start, count, total_ms, avg_ms, min_ms, max_ms, p95_ms"
-                        + " FROM perf_stats WHERE 1=1");
+        StringBuilder sql = new StringBuilder("""
+                SELECT stat_key, window_start, count, total_ms, avg_ms, min_ms, max_ms, p95_ms,
+                       metrics_version, metric_scope, threshold_ms, slow_count, error_count, own_total_ms,
+                       window_end, partial_window, instance_id, run_id, build
+                FROM perf_stats WHERE 1=1
+                """);
         List<Object> params = new ArrayList<>();
         if (scope != null && !scope.isBlank()) {
-            sql.append(" AND stat_key LIKE ?");
-            params.add(scope + "%");
+            sql.append(" AND (metric_scope = ? OR (metric_scope IS NULL AND stat_key LIKE ?))");
+            params.add(scope);
+            params.add(scope + ":%");
         }
         if (from != null) {
             sql.append(" AND window_start >= ?");
@@ -187,7 +208,18 @@ public final class JournalQueryService {
                 rs.getDouble("avg_ms"),
                 rs.getDouble("min_ms"),
                 rs.getDouble("max_ms"),
-                rs.getDouble("p95_ms")), params.toArray());
+                rs.getDouble("p95_ms"),
+                rs.getObject("metrics_version", Integer.class),
+                rs.getString("metric_scope"),
+                rs.getObject("threshold_ms", Long.class),
+                rs.getObject("slow_count", Long.class),
+                rs.getObject("error_count", Long.class),
+                rs.getObject("own_total_ms", Double.class),
+                rs.getTimestamp("window_end") == null ? null : rs.getTimestamp("window_end").toInstant(),
+                rs.getObject("partial_window", Boolean.class),
+                rs.getString("instance_id"),
+                rs.getString("run_id"),
+                rs.getString("build")), params.toArray());
     }
 
     /** Состояние async-writer'а (жив ли, дропы, ошибки) — через TelemetryBridge. */

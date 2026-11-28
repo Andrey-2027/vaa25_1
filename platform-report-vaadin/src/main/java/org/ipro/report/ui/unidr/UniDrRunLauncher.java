@@ -2,6 +2,7 @@ package org.ipro.report.ui.unidr;
 
 import org.ipro.query.ReportContext;
 import org.ipro.unidr.model.UniDrDefinition;
+import org.ipro.unidr.store.UniDrFileStore;
 
 /**
  * Optional launch seam for saved UniDR definitions.
@@ -15,4 +16,9 @@ public interface UniDrRunLauncher {
     void open(UniDrDefinition definition);
 
     void open(UniDrDefinition definition, ReportContext context);
+
+    default void openSaved(UniDrFileStore.Saved report, ReportContext context) {
+        if (context == null) open(report.definition());
+        else open(report.definition(), context);
+    }
 }

@@ -89,6 +89,15 @@ class QueryGridStateTest {
     }
 
     @Test
+    void unknownOptionsSurviveReadingEditingAndWriting() {
+        var view = new GridViewState(List.of(), List.of(), null, null,
+                Map.of("query.future", "opaque:payload,other", "extension", "{opaque}", "query.sort", "name:ASC"));
+        var state = QueryGridState.fromViewState(view).withFilter(null).withTotals(Map.of("name", FooterAggregateKind.COUNT));
+        assertThat(state.toViewState().options()).containsEntry("query.future", "opaque:payload,other")
+                .containsEntry("extension", "{opaque}").containsEntry("query.sort", "name:ASC");
+    }
+
+    @Test
     void blankTitleAndWidthMeanDefault() {
         var column = new QueryGridState.Column("x", " ", "");
 

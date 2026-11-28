@@ -180,6 +180,52 @@ class QueryListRegistryTest {
     }
 
     @Test
+    void aRecreatedKeyUsesTheNewDefinitionEvenWhenItsVersionStartsOver() {
+        var compiler = compiler();
+        var original = definition("parts", QueryProvenance.REGISTERED);
+        database("jdbc:h2:mem:fq_review_" + UUID.randomUUID(), "create-drop", new AtomicBoolean(true), compiler)
+                .run(context -> {
+                    var first = context.getBean(QueryListRegistry.class);
+                    var second = new QueryListRegistry(context.getBean(QueryListRepository.class), () -> true,
+                            () -> "admin", compiler, List.of(), context.getBean(PlatformTransactionManager.class));
+                    var saved = first.create(original, true);
+                    var updated = first.update(original, saved.version(), true);
+                    assertThat(second.findOpenable(original.key())).contains(updated);
+                    first.delete(original.key(), updated.version());
+                    var replacement = new QueryListDefinition(original.key(), "Другой список", original.query(),
+                            original.standardView(), original.mode(), null, Set.of(), QueryProvenance.REGISTERED);
+                    var recreated = first.create(replacement, true);
+                    assertThat(recreated.version()).isLessThan(updated.version());
+                    assertThat(second.findOpenable(original.key()).orElseThrow().definition()).isEqualTo(replacement);
+                });
+    }
+
+    @Test
+    void menuCatalogDiscoversOtherInstancesCreatesRenamesDisablesAndDeletes() {
+        var compiler = compiler();
+        var original = definition("parts", QueryProvenance.REGISTERED);
+        database("jdbc:h2:mem:fq_review_" + UUID.randomUUID(), "create-drop", new AtomicBoolean(true), compiler)
+                .run(context -> {
+                    var first = context.getBean(QueryListRegistry.class);
+                    var second = new QueryListRegistry(context.getBean(QueryListRepository.class), () -> true,
+                            () -> "admin", compiler, List.of(), context.getBean(PlatformTransactionManager.class));
+                    assertThat(second.registeredMenuLists()).isEmpty();
+                    var saved = first.create(original, true);
+                    assertThat(second.registeredMenuLists()).containsExactly(new QueryListRegistry.MenuList("parts", original.title()));
+                    var renamed = new QueryListDefinition(original.key(), "Новое название", original.query(),
+                            original.standardView(), original.mode(), null, Set.of(), QueryProvenance.REGISTERED);
+                    var updated = first.update(renamed, saved.version(), true);
+                    assertThat(second.registeredMenuLists()).containsExactly(new QueryListRegistry.MenuList("parts", renamed.title()));
+                    var disabled = first.setEnabled(original.key(), updated.version(), false);
+                    assertThat(second.registeredMenuLists()).isEmpty();
+                    var enabled = first.setEnabled(original.key(), disabled.version(), true);
+                    assertThat(second.registeredMenuLists()).hasSize(1);
+                    first.delete(original.key(), enabled.version());
+                    assertThat(second.registeredMenuLists()).isEmpty();
+                });
+    }
+
+    @Test
     @EnabledIfEnvironmentVariable(named = "FQ0_TEST_JDBC_URL",
             matches = "jdbc:postgresql://(localhost|127\\.0\\.0\\.1):[0-9]+/fq0_[a-f0-9]{32}")
     void postgresMigrationSupportsJpaAndSavedDefinitionSurvivesRestart() throws Exception {

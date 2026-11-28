@@ -1,6 +1,7 @@
 package org.ipro.telemetry.core;
 
-import java.util.List;
+import java.util.Locale;
+import org.ipro.telemetry.api.OperationDetails.Node;
 
 /** Человекочитаемое текстовое представление дерева фреймов для лога/UI. */
 public final class TreeRenderer {
@@ -10,34 +11,34 @@ public final class TreeRenderer {
 
     public static String render(Operation operation) {
         StringBuilder sb = new StringBuilder();
-        renderNode(sb, operation, 0);
+        renderNode(sb, OperationDetailsCalculator.calculate(operation).root(), 0);
         return sb.toString();
     }
 
-    private static void renderNode(StringBuilder sb, Frame frame, int depth) {
+    private static void renderNode(StringBuilder sb, Node node, int depth) {
         for (int i = 0; i < depth; i++) {
             sb.append("  ");
         }
-        sb.append(frameName(frame))
+        sb.append(depth == 0 ? "OP " : "").append(node.name())
           .append(": ")
-          .append(String.format("%.2f", frame.getDurationNanos() / 1_000_000.0))
+          .append(String.format(Locale.ROOT, "%.2f", node.durationMs()))
           .append(" ms");
-        if (frame.getSqlCount() > 0) {
-            sb.append(" [").append(frame.getSqlCount()).append(" sql, ")
-              .append(String.format("%.2f", frame.getSqlTotalNanos() / 1_000_000.0))
+        if (node.sql().count() != null && node.sql().count() > 0) {
+            sb.append(" [").append(node.sql().count()).append(" sql, ")
+              .append(String.format(Locale.ROOT, "%.2f", node.sql().totalMs()))
               .append(" ms]");
         }
-        if (frame.isFailed()) {
+        if (node.failed()) {
             sb.append(" [FAILED]");
         }
+        sb.append("; self=").append(node.selfMs() == null ? "unknown"
+                : String.format(Locale.ROOT, "%.2f", node.selfMs()));
+        if (!node.complete()) {
+            sb.append(" [INCOMPLETE ").append(node.limitations()).append(']');
+        }
         sb.append('\n');
-        List<Frame> children = frame.getChildren();
-        for (Frame child : children) {
+        for (Node child : node.children()) {
             renderNode(sb, child, depth + 1);
         }
-    }
-
-    private static String frameName(Frame frame) {
-        return frame instanceof Operation ? "OP " + frame.getName() : frame.getName();
     }
 }

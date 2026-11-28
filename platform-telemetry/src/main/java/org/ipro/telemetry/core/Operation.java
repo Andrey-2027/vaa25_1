@@ -5,8 +5,13 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
+import org.ipro.telemetry.api.ErrorDetails;
+import org.ipro.telemetry.api.ErrorOccurrences;
 import org.ipro.telemetry.api.EventType;
+import org.ipro.telemetry.api.OperationDetails.Origin;
+import org.slf4j.MDC;
 
 /**
  * Корневой фрейм операции: хранит traceId, пользователя, контекстные
@@ -19,27 +24,64 @@ import org.ipro.telemetry.api.EventType;
  */
 public final class Operation extends Frame {
 
+    private static final Origin DEFAULT_ORIGIN = new Origin("app", UUID.randomUUID().toString(), null);
+
+    private final String operationId = UUID.randomUUID().toString();
+    private final Origin origin;
     private final String traceId;
     private final String user;
     private final String sessionId;
     private final Instant startedAt;
     private final List<String> mdcKeysAdded = new ArrayList<>();
+    private final Map<String, String> previousMdc;
     private final Map<String, Integer> sqlCounts = new HashMap<>();
     private final Map<String, String> context = new HashMap<>();
     private EventType eventType = EventType.PERF_METHOD;
     private boolean traceActive;
     private String errorMessage;
+    private ErrorDetails errorDetails;
+    private ErrorOccurrences.Reference occurrence;
+    private ErrorOccurrences.Scope correlation;
     private int droppedFrames;
     private int nodeCount = 1;
     /** Field-level аудит: накопители изменений по ключу entity#id (см. FieldAuditListener). */
     private final Map<String, FieldAuditAccumulator> fieldAuditChanges = new HashMap<>();
 
     public Operation(String name, String traceId, String user, String sessionId) {
+        this(name, traceId, user, sessionId, DEFAULT_ORIGIN);
+    }
+
+    public Operation(String name, String traceId, String user, String sessionId, Origin origin) {
+        this(name, traceId, user, sessionId, origin, org.ipro.telemetry.api.TraceLimits.DEFAULT);
+    }
+
+    public Operation(String name, String traceId, String user, String sessionId, Origin origin,
+                     org.ipro.telemetry.api.TraceLimits limits) {
         super(name);
+        adoptSqlBudget(new SqlCaptureBudget(limits));
+        this.origin = origin == null ? DEFAULT_ORIGIN : origin;
         this.traceId = traceId;
         this.user = user;
         this.sessionId = sessionId;
         this.startedAt = Instant.now();
+        Map<String, String> mdc = MDC.getCopyOfContextMap();
+        this.previousMdc = mdc == null ? Map.of() : Map.copyOf(mdc);
+    }
+
+    static Origin defaultOrigin() {
+        return DEFAULT_ORIGIN;
+    }
+
+    public String getOperationId() {
+        return operationId;
+    }
+
+    public Origin getOrigin() {
+        return origin;
+    }
+
+    String previousMdcValue(String key) {
+        return previousMdc.get(key);
     }
 
     public int getNodeCount() {
@@ -67,7 +109,9 @@ public final class Operation extends Frame {
     }
 
     public void addMdcKey(String key) {
-        mdcKeysAdded.add(key);
+        if (!mdcKeysAdded.contains(key)) {
+            mdcKeysAdded.add(key);
+        }
     }
 
     public List<String> getMdcKeysAdded() {
@@ -80,6 +124,39 @@ public final class Operation extends Frame {
 
     public void setErrorMessage(String errorMessage) {
         this.errorMessage = errorMessage;
+        this.errorDetails = null;
+        this.occurrence = null;
+    }
+
+    void recordFailure(Throwable failure) {
+        occurrence = ErrorOccurrences.identify(failure, traceId);
+        try {
+            errorDetails = ErrorDetails.capture(failure);
+            errorMessage = errorDetails.summary();
+        } catch (RuntimeException ignored) {
+            // A custom Throwable must not replace the application's original failure.
+            errorMessage = failure.getClass().getName();
+            errorDetails = null;
+        }
+    }
+
+    ErrorOccurrences.Reference occurrence() {
+        return occurrence;
+    }
+
+    void openCorrelation() {
+        correlation = ErrorOccurrences.openOperation(operationId, traceId);
+    }
+
+    void closeCorrelation() {
+        if (correlation != null) {
+            correlation.close();
+            correlation = null;
+        }
+    }
+
+    ErrorDetails errorDetails() {
+        return errorDetails;
     }
 
     public int getDroppedFrames() {

@@ -776,10 +776,8 @@ public class FormCoordinator implements FormNavigator {
             form.setReadOnly(ReadOnlyReason.requested());
         }
 
-        String variantSuffix = variant != null ? " (" + variant + ")" : "";
-        DialogForm<T> dialog = new DialogForm<T>((isReadOnlyRequested(parameters) ? "Просмотр: "
-            : id == null ? "Создание: " : "Редактирование: ")
-            + meta.getItemFormTitle() + variantSuffix).withoutFooter();
+        DialogForm<T> dialog = new DialogForm<T>(
+            ItemFormWrapperView.titleFor(applicationContext, form, variant)).withoutFooter();
         dialog.setWidth("800px");
         dialog.setHeight(form.isDescriptionForm() ? null : "600px");
         // Поля формы отделены от рамки окна отступом самого окна, а не второго слоя padding.
@@ -789,6 +787,7 @@ public class FormCoordinator implements FormNavigator {
         // щелчок мимо окна не закрывает вовсе — правки не теряются молча.
         dialog.closeGuard(UnsavedChangesGuard.forForm(form));
         form.setOnCancel(dialog::cancel);
+        form.withCloseCommand();
         dialog.onResult(saved -> {
             if (onSaved != null) {
                 onSaved.accept(saved);
@@ -796,11 +795,21 @@ public class FormCoordinator implements FormNavigator {
             showSuccess("Сохранено");
         });
 
-        form.setOnSave(() -> {
+        Runnable refreshLink = ItemFormLinkAffordance.attach(form, formLinkService,
+            itemActionResolver(entityClass, variant), entityClass, variant);
+        Consumer<Boolean> save = close -> {
             FormSaveResult<T> result = form.save();
             if (result.success()) {
-                // Окно закрывается до onSaved/«Сохранено» (контракт DialogForm.closeWith).
-                dialog.closeWith(((FormSaveResult.Success<T>) result).saved());
+                T saved = ((FormSaveResult.Success<T>) result).saved();
+                if (close) {
+                    // Окно закрывается до onSaved/«Сохранено» (контракт DialogForm.closeWith).
+                    dialog.closeWith(saved);
+                } else {
+                    refreshLink.run();
+                    dialog.setHeaderTitle(ItemFormWrapperView.titleFor(applicationContext, form, variant));
+                    if (onSaved != null) onSaved.accept(saved);
+                    showSuccess("Сохранено");
+                }
             } else if (result instanceof FormSaveResult.Conflict<T> conflict) {
                 // Конфликт @Version: диалог остается открыт, изменения не потеряны —
                 // пользователь перечитывает данные и повторяет сохранение.
@@ -814,14 +823,12 @@ public class FormCoordinator implements FormNavigator {
                 }
                 // форма остаётся открыта; in-memory rows сохраняются
             }
-        });
+        };
+        form.setOnSave(() -> save.accept(true));
+        form.setOnWrite(() -> save.accept(false));
 
 
         form.withDefaultCommands();
-        // Ссылка на запись (E2.1). Перерисовывать после сохранения нечего: успешное сохранение
-        // закрывает диалог, а неуспешное адреса не создаёт.
-        ItemFormLinkAffordance.attach(form, formLinkService,
-            itemActionResolver(entityClass, variant), entityClass, variant);
 
         FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, true);
 
@@ -873,9 +880,8 @@ public class FormCoordinator implements FormNavigator {
 
         String entryId = itemEntryId(entityClass, variant, id);
 
-        String variantSuffix = variant != null ? " (" + variant + ")" : "";
-        String title = (id == null ? "Создание: " : "Редактирование: ")
-            + meta.getItemFormTitle() + variantSuffix;
+        String title = ItemFormWrapperView.titleFor(applicationContext, meta, entityClass, existing,
+            isReadOnlyRequested(parameters), variant);
 
         // Генерируем callback для refresh списка
         // onSaved уже содержит логику (form.refresh()), просто пробрасываем
@@ -888,10 +894,15 @@ public class FormCoordinator implements FormNavigator {
         // если запись всё же исчезнет; тогда WorkspaceManager не кеширует компонент, вкладка не
         // добавляется, а пользователь видит сообщение вместо пустой карточки.
         T loaded = existing;
+        var opened = new java.util.concurrent.atomic.AtomicReference<ItemFormWrapperView>();
         try {
-            workspace.open(ItemFormWrapperView.class, entryId, title, view ->
+            workspace.open(ItemFormWrapperView.class, entryId, title, view -> {
                 view.init(entityClass, variant, id, loaded, tabOnSaved, () -> workspace.close(entryId),
-                    parameters));
+                    parameters);
+                view.onTitleChanged(updated -> workspace.updateTitle(entryId, updated));
+                opened.set(view);
+            });
+            if (opened.get() != null) workspace.updateTitle(entryId, opened.get().formTitle());
             if (id != null) {
                 notifyOpened(FormOpenEvent.Kind.ITEM, entityClass, variant, id, parameters);
             }
@@ -978,13 +989,18 @@ public class FormCoordinator implements FormNavigator {
 
         String entryId = itemEntryId(entityClass, route.variant(), id);
         registerRoutedTab(entryId, route);
-        String title = "Редактирование: " + meta.getItemFormTitle()
-            + (route.variant() != null ? " (" + route.variant() + ")" : "");
+        String title = ItemFormWrapperView.titleFor(applicationContext, meta, entityClass,
+            (IdentifiableEntity<Long>) existing, false, route.variant());
         Object loaded = existing;
+        var opened = new java.util.concurrent.atomic.AtomicReference<ItemFormWrapperView>();
         try {
-            workspace.open(ItemFormWrapperView.class, entryId, title, view ->
+            workspace.open(ItemFormWrapperView.class, entryId, title, view -> {
                 initRouted(view, entityClass, route.variant(), id, loaded,
-                    () -> workspace.close(entryId)));
+                    () -> workspace.close(entryId));
+                view.onTitleChanged(updated -> workspace.updateTitle(entryId, updated));
+                opened.set(view);
+            });
+            if (opened.get() != null) workspace.updateTitle(entryId, opened.get().formTitle());
         } catch (ItemFormWrapperView.RecordUnavailableException race) {
             // Запись исчезла между preflight и сборкой: тот же 404, что и у отсутствующей строки
             // (вкладка не добавлена и компонент не закеширован — см. E2.0a).

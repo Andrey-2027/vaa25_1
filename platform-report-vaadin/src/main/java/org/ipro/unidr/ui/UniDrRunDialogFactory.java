@@ -28,10 +28,17 @@ public final class UniDrRunDialogFactory {
         return open(snapshot,ZoneId.systemDefault(),new UniDrRunDialog.Values());
     }
     public UniDrRunDialog open(UniDrDefinition snapshot,ReportContext context) {
-        var dialog=new UniDrRunDialog(snapshot,runs,references,queries,catalog,clock,ZoneId.systemDefault(),new UniDrRunDialog.Values(),context);
-        dialog.open();dialog.startIfNoInputs();return dialog;
+        return open(snapshot, context, () -> {});
+    }
+    public UniDrRunDialog open(UniDrDefinition snapshot, ReportContext context, Runnable requireAccess) {
+        return open(snapshot, ZoneId.systemDefault(), new UniDrRunDialog.Values(), context, requireAccess);
     }
     UniDrRunDialog open(UniDrDefinition snapshot,ZoneId zone,UniDrRunDialog.Values values) {
-        var dialog=new UniDrRunDialog(snapshot,runs,references,queries,catalog,clock,zone,values);dialog.open();dialog.startIfNoInputs();return dialog;
+        return open(snapshot, zone, values, null, () -> {});
+    }
+    UniDrRunDialog open(UniDrDefinition snapshot, ZoneId zone, UniDrRunDialog.Values values,
+                        ReportContext context, Runnable requireAccess) {
+        var dialog=new UniDrRunDialog(snapshot,runs,references,queries,catalog,clock,zone,values,context,requireAccess);
+        dialog.open();dialog.startIfNoInputs();return dialog;
     }
 }

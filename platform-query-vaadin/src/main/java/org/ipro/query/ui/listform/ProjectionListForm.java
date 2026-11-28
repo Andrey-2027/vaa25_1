@@ -48,6 +48,13 @@ public class ProjectionListForm extends VerticalLayout {
     private CompositeRowKey selected;
     private final EnumMap<Command, Button> commandButtons = new EnumMap<>(Command.class);
     private QueryListCommands actions;
+    private boolean readOnly;
+
+    /** A read-only parent allows opening linked records, but not write commands. */
+    public void setReadOnly(boolean value) {
+        readOnly = value;
+        updateCommands();
+    }
 
     /**
      * @param listKey ключ списка (не ревизия запуска): по нему и варианту строится ключ «Видов»
@@ -99,7 +106,7 @@ public class ProjectionListForm extends VerticalLayout {
         return panel;
     }
 
-    /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[.<вариант>]}. */
+    /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[:<вариант>]}. */
     public String formKey() {
         return formKey;
     }
@@ -139,6 +146,7 @@ public class ProjectionListForm extends VerticalLayout {
         boolean groupedQuery = isGroupedQuery();
         Long objectId = selectedObjectId();
         commandButtons.forEach((command, button) -> {
+            if (readOnly && command != Command.OPEN) { button.setVisible(false); return; }
             if (groupedQuery && command != Command.CREATE) {
                 button.setVisible(false);
                 return;
@@ -166,6 +174,7 @@ public class ProjectionListForm extends VerticalLayout {
     }
 
     private void runCommand(Command command) {
+        if (readOnly && command != Command.OPEN) return;
         if (command != Command.CREATE && isGroupedQuery()) return;
         Long objectId = command == Command.CREATE ? null : selectedObjectId();
         if (command != Command.DELETE) {
@@ -189,6 +198,7 @@ public class ProjectionListForm extends VerticalLayout {
     }
 
     private void execute(Command command, Long objectId) {
+        if (readOnly && command != Command.OPEN) return;
         showRefusal(actions.execute(command, objectId, () -> {
             if (command == Command.DELETE) panel.grid().ifPresent(grid -> grid.getGrid().deselectAll());
             panel.refresh();

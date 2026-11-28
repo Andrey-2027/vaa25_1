@@ -335,6 +335,30 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     private ContextFilterPanel contextFilterPanel;
     private final Map<String, ContextFilterField> contextFilterFields = new LinkedHashMap<>();
     private VerticalLayout filterPanel;
+    private ListDetailPanel detailPanel;
+    private com.vaadin.flow.component.splitlayout.SplitLayout detailSplit;
+
+    /** Install the per-opening detail after the master list has been assembled. */
+    public void configureDetail(org.ipro.form.builder.layout.ListDetailLayout definition,
+                                org.ipro.form.registry.FormContext context) {
+        if (detailPanel != null) throw new IllegalStateException("List detail is already configured");
+        detailPanel = new ListDetailPanel(definition, context);
+        detailPanel.setReadOnly(readOnly);
+        int index = indexOf(filterGrid);
+        remove(filterGrid);
+        detailSplit = new com.vaadin.flow.component.splitlayout.SplitLayout();
+        detailSplit.setSizeFull();
+        detailSplit.setOrientation(definition.placement() == org.ipro.form.builder.layout.ListDetailLayout.Placement.RIGHT
+                ? com.vaadin.flow.component.splitlayout.SplitLayout.Orientation.HORIZONTAL
+                : com.vaadin.flow.component.splitlayout.SplitLayout.Orientation.VERTICAL);
+        detailSplit.setSplitterPosition(60);
+        detailSplit.addToPrimary(filterGrid); detailSplit.addToSecondary(detailPanel);
+        addComponentAtIndex(index, detailSplit); setFlexGrow(1, detailSplit);
+        detailPanel.select(getSelectedItem());
+        filterGrid.getGrid().getDataProvider().addDataProviderListener(event -> {
+            if (getSelectedItem() != null) filterGrid.getGrid().deselectAll();
+        });
+    }
 
     // === Конструктор 1: внешний FilterGrid ===
 
@@ -369,20 +393,40 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     private Page<T> readPage(BaseService<T, ID> service, Specification<T> spec, Pageable pageable) {
-        try {
-            if (pageReader != null) {
-                return pageReader.read(combineWithContext(spec), currentFilterTree(),
-                    getContextSnapshot().effectiveFilters(), explicitContextFilter != null || contextFilterFields.values().stream()
-                        .anyMatch(field -> field.options().condition() != null && !ContextFilterConditions.empty(getContextFilterValue(field.path()))),
-                    pageable, collectFetchPaths());
+        try (OperationScope scope = TelemetryBridge.beginMeasure("listPage:" + entityName(), pageMeasurementContext(pageable))) {
+            try {
+                if (pageReader != null) {
+                    return pageReader.read(combineWithContext(spec), currentFilterTree(),
+                        getContextSnapshot().effectiveFilters(), explicitContextFilter != null || contextFilterFields.values().stream()
+                            .anyMatch(field -> field.options().condition() != null && !ContextFilterConditions.empty(getContextFilterValue(field.path()))),
+                        pageable, collectFetchPaths());
+                }
+                return service.findAll(combineWithContext(spec), pageable, collectFetchPaths());
+            } catch (RuntimeException | Error failure) {
+                scope.fail(failure);
+                if (failure instanceof AccessDeniedException denied) {
+                    org.ipro.form.FormMessages.showAccessDenied(denied,
+                        "Не удалось прочитать список «" + metadata.getListFormTitle() + "»", metadataResolver);
+                }
+                throw failure;
             }
-            return service.findAll(combineWithContext(spec), pageable, collectFetchPaths());
-        } catch (AccessDeniedException denied) {
-            // Lazy Grid reads happen after route opening, outside the coordinator's catch.
-            org.ipro.form.FormMessages.showAccessDenied(denied,
-                "Не удалось прочитать список «" + metadata.getListFormTitle() + "»", metadataResolver);
-            throw denied;
         }
+    }
+
+    private Map<String, String> pageMeasurementContext(Pageable pageable) {
+        Map<String, String> context = new LinkedHashMap<>();
+        context.put("entity", entityName());
+        if (pageable.isPaged()) {
+            context.put("pageSize", String.valueOf(pageable.getPageSize()));
+            context.put("offset", String.valueOf(pageable.getOffset()));
+            context.put("page", String.valueOf(pageable.getPageNumber()));
+        }
+        context.put("sort", pageable.getSort().stream()
+                .map(order -> order.getProperty() + ":" + order.getDirection().name())
+                .collect(java.util.stream.Collectors.joining(",")));
+        if (formVariant != null) context.put("formVariant", formVariant);
+        if (formKey != null) context.put("form", formKey);
+        return context;
     }
 
     private Specification<T> combineWithContext(Specification<T> gridSpec) {
@@ -978,7 +1022,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         if (filterPanel == null) {
             filterPanel = new VerticalLayout(); filterPanel.setPadding(false); filterPanel.setSpacing(false);
             filterPanel.setWidthFull(); filterPanel.getStyle().set("flex-shrink", "0");
-            int gridIndex = indexOf(filterGrid);
+            int gridIndex = indexOf(detailSplit == null ? filterGrid : detailSplit);
             if (gridIndex < 0) add(filterPanel); else addComponentAtIndex(gridIndex, filterPanel);
         }
         return filterPanel;
@@ -1472,7 +1516,10 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     private void configureGridSelection() {
         Grid<T> grid = filterGrid.getGrid();
         grid.setSelectionMode(Grid.SelectionMode.SINGLE);
-        grid.asSingleSelect().addValueChangeListener(e -> updateActionStates());
+        grid.asSingleSelect().addValueChangeListener(e -> {
+            updateActionStates();
+            if (detailPanel != null) detailPanel.select(e.getValue());
+        });
         grid.addItemDoubleClickListener(e -> handleRowDoubleClick(e.getItem()));
         updateActionStates();
     }
@@ -1527,21 +1574,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     // === Данные ===
 
     public void refresh() {
-        String entityName = entityName();
-        OperationScope scope = null;
-        try {
-            scope = TelemetryBridge.beginOperation("refresh:" + entityName);
-            filterGrid.refreshAll();
-        } catch (RuntimeException ex) {
-            if (scope != null) {
-                scope.fail(ex);
-            }
-            throw ex;
-        } finally {
-            if (scope != null) {
-                scope.close();
-            }
-        }
+        filterGrid.refreshAll();
     }
 
     private String entityName() {
@@ -1873,6 +1906,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      */
     public void setReadOnly(boolean readOnly) {
         this.readOnly = readOnly;
+        if (detailPanel != null) detailPanel.setReadOnly(readOnly);
         updateActionStates();
     }
 

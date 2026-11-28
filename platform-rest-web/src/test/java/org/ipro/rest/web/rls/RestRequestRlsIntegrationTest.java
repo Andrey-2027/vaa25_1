@@ -109,6 +109,20 @@ class RestRequestRlsIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void backgroundReadsUseFreshGrantsWithoutDereferencingHttpScopes() {
+        ObjectProvider<RestReadableIdsCache> requests = mock(ObjectProvider.class);
+        ObjectProvider<RlsReadableIdsCache> sessions = mock(ObjectProvider.class);
+        AccessService access = mock(AccessService.class);
+        when(access.getReadableIds("JOURNAL", "alice")).thenReturn(List.of(7L), List.of());
+        var resolver = new RestAwareRlsReadableIdsResolver(requests, sessions, access);
+        assertThat(resolver.getReadableIds("JOURNAL", "alice")).containsExactly(7L);
+        assertThat(resolver.getReadableIds("JOURNAL", "alice")).isEmpty();
+        verify(requests, never()).getObject();
+        verify(sessions, never()).getIfAvailable();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void uiPathWithoutASessionCacheFailsClosed() {
         ObjectProvider<RestReadableIdsCache> requestProvider = mock(ObjectProvider.class);
         ObjectProvider<RlsReadableIdsCache> sessionProvider = mock(ObjectProvider.class);

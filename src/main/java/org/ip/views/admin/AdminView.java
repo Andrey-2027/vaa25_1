@@ -87,6 +87,8 @@ public class AdminView extends VerticalLayout implements Dirtyable, Savable {
     private final Grid<UngrantedDefinition> ungrantedGrid = new Grid<>();
     private final VerticalLayout ungrantedSection = new VerticalLayout();
     private boolean accessSaveInProgress;
+    private Grid.Column<DimensionValueAccessRow> accessReadColumn;
+    private Grid.Column<DimensionValueAccessRow> accessDeleteColumn;
     /** Названия именованных операций, объявленные их владельцами, по permission id. */
     private final Map<String, String> operationTitles = new HashMap<>();
     /** Что текущее измерение вообще может выражать: из этого живёт включённость чекбоксов. */
@@ -326,9 +328,9 @@ public class AdminView extends VerticalLayout implements Dirtyable, Savable {
 
         accessGrid.addColumn(r -> r.value.code()).setHeader("Код").setAutoWidth(true);
         accessGrid.addColumn(r -> r.value.name()).setHeader("Наименование").setFlexGrow(1);
-        accessGrid.addComponentColumn(this::buildReadCheckbox).setHeader("Чтение").setWidth("100px").setFlexGrow(0);
+        accessReadColumn = accessGrid.addComponentColumn(this::buildReadCheckbox).setHeader("Чтение").setWidth("120px").setFlexGrow(0);
         accessGrid.addComponentColumn(this::buildUpdateCheckbox).setHeader("Изменение").setWidth("110px").setFlexGrow(0);
-        accessGrid.addComponentColumn(this::buildDeleteCheckbox).setHeader("Удаление").setWidth("100px").setFlexGrow(0);
+        accessDeleteColumn = accessGrid.addComponentColumn(this::buildDeleteCheckbox).setHeader("Удаление").setWidth("100px").setFlexGrow(0);
 
         // Отчёт «определение зарегистрировано, грантов нет» (C5.8): зарегистрированный ключ
         // без единой решающей строки закрыт для всех, включая администратора. Без отчёта это
@@ -425,6 +427,13 @@ public class AdminView extends VerticalLayout implements Dirtyable, Savable {
     }
 
     private String accessDimensionLabel(String key) {
+        switch (key) {
+            case org.ip.reports.ReportRights.UTR_DOCUMENT: return "Табличные отчёты UTR";
+            case org.ip.reports.ReportRights.UNIDR_DOCUMENT: return "Печатные отчёты UniDR";
+            case org.ip.reports.ReportRights.UTR: return "Создание отчётов UTR";
+            case org.ip.reports.ReportRights.UNIDR: return "Создание отчётов UniDR";
+            default: break;
+        }
         if (key.startsWith("ENTITY:")) {
             String entityKey = key.substring("ENTITY:".length());
             return entityLabels.getOrDefault(entityKey, entityKey) + " — права на объект";
@@ -491,6 +500,9 @@ public class AdminView extends VerticalLayout implements Dirtyable, Savable {
                 && accessGrantAdminService.kindOf(dimension) == RlsDimensionKind.CHECK_ONLY;
         accessGrid.setVisible(!checkOnly);
         singleGrantRowLayout.setVisible(checkOnly);
+        boolean report = org.ip.reports.ReportRights.isDocument(dimension);
+        accessReadColumn.setHeader(report ? "Выполнение" : "Чтение");
+        accessDeleteColumn.setVisible(!report);
 
         if (dimension == null || subjectKey == null) {
             accessRows.clear();
@@ -505,7 +517,8 @@ public class AdminView extends VerticalLayout implements Dirtyable, Savable {
             GrantFlags expressible = accessGrantAdminService.expressibleFlags(dimension);
             this.expressibleFlagsOfDimension = expressible;
             boolean namedOperation = accessGrantAdminService.isNamedOperationDimension(dimension);
-            singleGrantUpdateLabel.setText(namedOperation ? "Выполнение:" : "Изменение:");
+            singleGrantUpdateLabel.setText(org.ip.reports.ReportRights.isCreation(dimension) ? "Создание"
+                    : namedOperation ? "Выполнение:" : "Изменение:");
             singleGrantRead.setVisible(expressible.read());
             singleGrantUpdateLabel.setVisible(expressible.update());
             singleGrantUpdate.setVisible(expressible.update());

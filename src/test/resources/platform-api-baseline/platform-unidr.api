@@ -161,6 +161,9 @@ class public final org.ipro.unidr.store.UniDrCatalogContributor
 
 class public final org.ipro.unidr.store.UniDrFileStore
   ctor public(java.nio.file.Path, org.ipro.unidr.model.UniDrDefinitionJsonCodec, org.ipro.unidr.run.UniDrAccess)
+  ctor public(java.nio.file.Path, org.ipro.unidr.model.UniDrDefinitionJsonCodec, org.ipro.unidr.run.UniDrAccess, org.ipro.report.catalog.ReportDocumentAccess)
+  method public boolean canCreate()
+  method public boolean canEdit(long)
   method public java.lang.String currentUser()
   method public java.lang.String exportJson(long)
   method public java.util.List<org.ipro.unidr.store.UniDrFileStore$Entry> findPrintable(java.lang.String)
@@ -170,8 +173,12 @@ class public final org.ipro.unidr.store.UniDrFileStore
   method public org.ipro.unidr.store.UniDrFileStore$Saved create(org.ipro.unidr.model.UniDrDefinition, java.lang.String)
   method public org.ipro.unidr.store.UniDrFileStore$Saved importJson(java.lang.String, java.lang.String)
   method public org.ipro.unidr.store.UniDrFileStore$Saved load(long)
+  method public org.ipro.unidr.store.UniDrFileStore$Saved loadForEdit(long)
   method public org.ipro.unidr.store.UniDrFileStore$Saved update(long, java.lang.String, org.ipro.unidr.model.UniDrDefinition, java.lang.String)
   method public void delete(long, java.lang.String)
+  method public void requireCreate()
+  method public void requireEdit(long)
+  method public void requireRun(long)
 
 class public static final org.ipro.unidr.model.UniDrDefinition$Builder
   field public boolean grandTotal

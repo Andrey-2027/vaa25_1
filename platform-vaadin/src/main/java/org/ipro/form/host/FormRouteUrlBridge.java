@@ -21,6 +21,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.Predicate;
 
 /**
  * Мост между адресом в окне браузера и активной вкладкой рабочей области (E2.3, ADR-0009 §7).
@@ -72,11 +73,11 @@ public class FormRouteUrlBridge {
     private final Map<String, FormRoute> routeOfEntry = new LinkedHashMap<>();
 
     /**
-     * Адрес вкладки, не связанной с формой (E3.0): карточка типа в Entity Explorer. Отдельно от
+     * Адрес вкладки, не связанной с формой: Explorer и страницы приложения. Отдельно от
      * {@link #routeOfEntry}, потому что адрес Explorer — не {@code FormRoute}: у карточки типа нет
      * ни id записи, ни вида формы, и изображать её формой значило бы завести фиктивный маршрут.
      */
-    private final Map<String, String> explorerAddressOfEntry = new LinkedHashMap<>();
+    private final Map<String, String> pageAddressOfEntry = new LinkedHashMap<>();
 
     /** Живые безадресные вкладки в порядке последней активации. */
     private final java.util.SequencedSet<String> addresslessEntries = new java.util.LinkedHashSet<>();
@@ -100,6 +101,19 @@ public class FormRouteUrlBridge {
      */
     private Consumer<String> explorerEntryPoint = address -> {
     };
+
+    private Predicate<String> pageAddress = address -> false;
+    private Consumer<String> pageEntryPoint = address -> { };
+
+    /** Optional application pages share tab history without becoming entity forms. */
+    public void installPageEntryPoint(Predicate<String> claims, Consumer<String> entryPoint) {
+        pageAddress = Objects.requireNonNull(claims);
+        pageEntryPoint = Objects.requireNonNull(entryPoint);
+    }
+
+    private boolean knownPageAddress(String address) {
+        return EntityExplorerAddress.keyOf(address).isPresent() || pageAddress.test(address);
+    }
 
     private boolean listening;
     private boolean applyingHistory;
@@ -188,7 +202,7 @@ public class FormRouteUrlBridge {
     }
 
     /**
-     * Координатор сообщает: вкладка {@code entryId} имеет адрес Explorer {@code address} (E3.0).
+     * Координатор сообщает: вкладка {@code entryId} имеет адрес страницы {@code address}.
      *
      * <p>Вызывается <b>до</b> активации вкладки и, в отличие от {@link #routedTabOpened}, не
      * трогает историю: на входе по адресу адрес уже стоит в окне, и повторная запись добавила бы
@@ -196,10 +210,10 @@ public class FormRouteUrlBridge {
      * в окно обязан попадать только тот адрес, который открывается снова.</p>
      */
     public void tabAddressed(String entryId, String address) {
-        if (entryId == null || address == null || EntityExplorerAddress.keyOf(address).isEmpty()) {
+        if (entryId == null || address == null || !knownPageAddress(address)) {
             return;
         }
-        explorerAddressOfEntry.put(entryId, address);
+        pageAddressOfEntry.put(entryId, address);
         addresslessEntries.remove(entryId);
     }
 
@@ -215,24 +229,29 @@ public class FormRouteUrlBridge {
      * {@link #write(String, boolean)}.</p>
      */
     public void tabAddressChanged(String entryId, String address) {
+        tabAddressChanged(entryId, address, false);
+    }
+
+    /** Replace when a draft is saved in place; browser history must not resurrect the draft. */
+    public void tabAddressChanged(String entryId, String address, boolean replace) {
         if (entryId == null) {
             return;
         }
         if (address == null) {
-            explorerAddressOfEntry.remove(entryId);
+            pageAddressOfEntry.remove(entryId);
             if (entryId.equals(currentEntryId)) {
                 addresslessEntries.addLast(entryId);
                 write(ADDRESSLESS, true);
             }
             return;
         }
-        if (EntityExplorerAddress.keyOf(address).isEmpty()) {
+        if (!knownPageAddress(address)) {
             return;
         }
-        explorerAddressOfEntry.put(entryId, address);
+        pageAddressOfEntry.put(entryId, address);
         addresslessEntries.remove(entryId);
         if (entryId.equals(currentEntryId)) {
-            write(address, false);
+            write(address, replace);
         }
     }
 
@@ -270,7 +289,7 @@ public class FormRouteUrlBridge {
             return null;
         }
         FormRoute route = routeOfEntry.get(entryId);
-        return route != null ? codec.format(route) : explorerAddressOfEntry.get(entryId);
+        return route != null ? codec.format(route) : pageAddressOfEntry.get(entryId);
     }
 
     /**
@@ -283,7 +302,7 @@ public class FormRouteUrlBridge {
         }
         // Адрес карточки типа принадлежит открытой вкладке. После закрытия меню может открыть
         // вкладку с тем же entryId без выбранного типа — старый адрес не должен ожить снова.
-        explorerAddressOfEntry.remove(entryId);
+        pageAddressOfEntry.remove(entryId);
         routeOfEntry.remove(entryId);
         addresslessEntries.remove(entryId);
     }
@@ -318,6 +337,10 @@ public class FormRouteUrlBridge {
                 explorerEntryPoint.accept(target);
                 return;
             }
+            if (pageAddress.test(target)) {
+                pageEntryPoint.accept(target);
+                return;
+            }
             if (!claimsAFormSection(target)) {
                 WorkspaceGateway workspace = workspace();
                 if (workspace != null && !addresslessEntries.isEmpty()) {
@@ -332,6 +355,7 @@ public class FormRouteUrlBridge {
     }
 
     private void write(String address, boolean replace) {
+        if (applyingHistory) return;
         if (address.equals(currentAddress)) {
             return;
         }

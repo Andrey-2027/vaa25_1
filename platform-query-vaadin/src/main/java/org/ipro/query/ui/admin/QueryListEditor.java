@@ -428,6 +428,7 @@ final class QueryListEditor extends VerticalLayout {
     }
 
     private void refreshParameters() {
+        parameters.setEntityTypes(queryEditor.parameterEntityTypes());
         var declared = queryEditor.draft().parameters();
         var used = queryEditor.usedParameterNames();
         boolean generated = queryEditor.draft().source() == QuerySource.VISUAL;

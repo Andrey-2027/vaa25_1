@@ -9,6 +9,7 @@ import org.ipro.query.ReportContext;
 import org.ipro.jr.service.JrxmlTemplateService;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
 import org.ipro.report.ui.unidr.UniDrRunLauncher;
+import org.ipro.report.ui.utr.UtrCatalogGateway;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.function.Supplier;
@@ -36,7 +37,13 @@ public final class ItemFormReportActions {
             JrxmlRunLauncher jrRuns,
             UniDrCatalogGateway uniDrFiles,
             UniDrRunLauncher uniDrRuns) {
-        var launcher = new ContextualReportLauncher(contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns);
+        return addContextualLauncher(form, contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, null);
+    }
+
+    private static ContextualReportLauncher addContextualLauncher(
+            ItemForm<?> form, Supplier<ReportContext> contextSupplier, JrxmlTemplateService jrTemplateService,
+            JrxmlRunLauncher jrRuns, UniDrCatalogGateway uniDrFiles, UniDrRunLauncher uniDrRuns, UtrCatalogGateway utr) {
+        var launcher = new ContextualReportLauncher("Отчёты", contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, utr);
         form.getFooter().add(launcher);
         return launcher;
     }
@@ -49,10 +56,16 @@ public final class ItemFormReportActions {
             JrxmlRunLauncher jrRuns,
             UniDrCatalogGateway uniDrFiles,
             UniDrRunLauncher uniDrRuns) {
+        return addContextualCommand(form, contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, null);
+    }
+
+    private static FormCommand addContextualCommand(
+            ItemForm<?> form, Supplier<ReportContext> contextSupplier, JrxmlTemplateService jrTemplateService,
+            JrxmlRunLauncher jrRuns, UniDrCatalogGateway uniDrFiles, UniDrRunLauncher uniDrRuns, UtrCatalogGateway utr) {
         ReportPrintDialog print = new ReportPrintDialog(jrTemplateService, jrRuns,
-                uniDrFiles, uniDrRuns, Dialog::open);
+                uniDrFiles, uniDrRuns, utr, Dialog::open);
         FormCommand command = form.addCommand("reports", "Отчёты", VaadinIcon.PRINT,
-                () -> print.open(contextSupplier.get()));
+                () -> print.open(contextSupplier.get())).iconOnly();
         ComponentUtil.setData(form, INSTALLED_MARK, Boolean.TRUE);
         return command;
     }
@@ -74,26 +87,34 @@ public final class ItemFormReportActions {
         private final JrxmlRunLauncher jrRuns;
         private final UniDrCatalogGateway uniDrFiles;
         private final UniDrRunLauncher uniDrRuns;
+        private final UtrCatalogGateway utr;
 
         public CardLauncher(
                 JrxmlTemplateService jrTemplateService,
                 JrxmlRunLauncher jrRuns,
                 ObjectProvider<UniDrCatalogGateway> uniDrFiles,
                 ObjectProvider<UniDrRunLauncher> uniDrRuns) {
+            this(jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, null);
+        }
+
+        public CardLauncher(JrxmlTemplateService jrTemplateService, JrxmlRunLauncher jrRuns,
+                            ObjectProvider<UniDrCatalogGateway> uniDrFiles, ObjectProvider<UniDrRunLauncher> uniDrRuns,
+                            ObjectProvider<UtrCatalogGateway> utr) {
             this.jrTemplateService = jrTemplateService;
             this.jrRuns = jrRuns;
             this.uniDrFiles = uniDrFiles == null ? null : uniDrFiles.getIfAvailable();
             this.uniDrRuns = uniDrRuns == null ? null : uniDrRuns.getIfAvailable();
+            this.utr = utr == null ? null : utr.getIfAvailable();
         }
 
         public ContextualReportLauncher addTo(ItemForm<?> form,
                                               Supplier<ReportContext> contextSupplier) {
             return addContextualLauncher(form, contextSupplier,
-                jrTemplateService, jrRuns, uniDrFiles, uniDrRuns);
+                jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, utr);
         }
 
         public FormCommand addCommandTo(ItemForm<?> form, Supplier<ReportContext> contextSupplier) {
-            return addContextualCommand(form, contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns);
+            return addContextualCommand(form, contextSupplier, jrTemplateService, jrRuns, uniDrFiles, uniDrRuns, utr);
         }
     }
 }

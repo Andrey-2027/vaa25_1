@@ -12,7 +12,7 @@ import org.ipro.rls.RlsCurrentUser;
 import org.ipro.rls.RlsFilterActivator;
 import org.springframework.transaction.PlatformTransactionManager;
 
-/** Creates the strategy and policy for a checked report projection. Use both for a grouped grid. */
+/** Creates a checked read path. Materialized paths own a retention reservation and must be closed. */
 public final class ReportProjectionReads {
     private final EntityManager entityManager;
     private final PlatformTransactionManager transactions;
@@ -21,10 +21,19 @@ public final class ReportProjectionReads {
     private final RlsFilterActivator rls;
     private final ReportRunQuota quota;
     private final int inMemoryLimit;
+    private final QueryMaterializationQuota retainedResults;
 
     public ReportProjectionReads(EntityManager entityManager, PlatformTransactionManager transactions,
                                  ReportQueryGuard guard, RlsCurrentUser currentUser,
                                  RlsFilterActivator rls, ReportRunQuota quota, int inMemoryLimit) {
+        this(entityManager, transactions, guard, currentUser, rls, quota, inMemoryLimit,
+                new QueryMaterializationQuota(4));
+    }
+
+    public ReportProjectionReads(EntityManager entityManager, PlatformTransactionManager transactions,
+                                 ReportQueryGuard guard, RlsCurrentUser currentUser,
+                                 RlsFilterActivator rls, ReportRunQuota quota, int inMemoryLimit,
+                                 QueryMaterializationQuota retainedResults) {
         if (inMemoryLimit < 1 || inMemoryLimit == Integer.MAX_VALUE) {
             throw new IllegalArgumentException("Некорректный предел строк IN_MEMORY");
         }
@@ -35,6 +44,7 @@ public final class ReportProjectionReads {
         this.rls = rls;
         this.quota = quota;
         this.inMemoryLimit = inMemoryLimit;
+        this.retainedResults = java.util.Objects.requireNonNull(retainedResults, "retainedResults");
     }
 
     /** Сессия, в которой выполняется политика чтения: её же получает сервис группировки. */
@@ -51,8 +61,9 @@ public final class ReportProjectionReads {
         int rowLimit = definition.executionMode() == ProjectionExecutionMode.IN_MEMORY
                 ? inMemoryLimit + 1 : limits.maxRows();
         if (definition.executionMode() == ProjectionExecutionMode.HYBRID
-                && (definition.maxRows() < 1 || definition.maxRows() > limits.maxRows())) {
-            throw new IllegalArgumentException("HYBRID требует maxRows в пределах лимита запроса");
+                && (definition.maxRows() < 1 || definition.maxRows() > limits.maxRows()
+                    || definition.maxRows() > inMemoryLimit)) {
+            throw new IllegalArgumentException("HYBRID требует maxRows в пределах лимита запроса и материализации");
         }
         var policy = new ReportProjectionQueryPolicy(entityManager, transactions, guard, currentUser, rls,
                 limits, definition.executionMode() == ProjectionExecutionMode.HYBRID
@@ -61,9 +72,21 @@ public final class ReportProjectionReads {
         ExecutionStrategy strategy = definition.executionMode() == ProjectionExecutionMode.LAZY
                 ? new TupleStrategy(definition, entityManager, policy)
                 : new MaterializedStrategy(definition, entityManager, policy);
-        return new ReadPath(strategy, policy);
+        var reservation = definition.executionMode() == ProjectionExecutionMode.LAZY
+                ? (QueryMaterializationQuota.Reservation) () -> { }
+                : retainedResults.acquire(currentUser.requireAuthenticatedUsername());
+        return new ReadPath(strategy, policy, reservation);
     }
 
-    public record ReadPath(ExecutionStrategy strategy, ProjectionQueryPolicy policy) { }
+    public record ReadPath(ExecutionStrategy strategy, ProjectionQueryPolicy policy,
+                           QueryMaterializationQuota.Reservation reservation) implements AutoCloseable {
+        public ReadPath(ExecutionStrategy strategy, ProjectionQueryPolicy policy) {
+            this(strategy, policy, () -> { });
+        }
+
+        @Override public void close() {
+            reservation.close();
+        }
+    }
 }
 

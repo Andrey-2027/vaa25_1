@@ -74,6 +74,36 @@ class MetadataDrivenItemFormSaveAdapterTest {
         org.mockito.Mockito.verifyNoInteractions(service);
     }
 
+    @Test
+    void consecutiveWritesUsePersistedIdentityAndLatestVersion() {
+        var form = form();
+        form.initializeNewEntity(java.util.Map.of());
+        var service = mock(MetadataDrivenAggregateSaveService.class);
+        var versions = new java.util.concurrent.atomic.AtomicLong();
+        when(service.save(any(Document.class), any(), eq(EventSource.UI))).thenAnswer(call -> {
+            Document input = call.getArgument(0);
+            long version = versions.getAndIncrement();
+            if (version == 0) {
+                assertThat(input.getId()).isNull();
+            } else {
+                assertThat(input.getId()).isEqualTo(42L);
+                assertThat(input.getVersion()).isEqualTo(version - 1);
+            }
+            var saved = new Document();
+            saved.setId(42L);
+            saved.setVersion(version);
+            return new MetadataDrivenAggregateSaveService.AggregateSaveResult<>(saved, List.of());
+        });
+        form.setSaveHandler(adapter(service)::save);
+
+        assertThat(form.save().success()).isTrue();
+        assertThat(form.isDirty()).isFalse();
+        assertThat(form.save().success()).isTrue();
+        assertThat(form.peekEntity().getId()).isEqualTo(42L);
+        assertThat(form.peekEntity().getVersion()).isEqualTo(1L);
+        assertThat(versions).hasValue(2);
+    }
+
     private static ItemForm<Document> form() {
         return new ItemForm<>(Document.class, List.of(), mock(FieldFactory.class));
     }

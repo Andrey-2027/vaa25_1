@@ -15,6 +15,18 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class QueryParameterFieldsTest {
+    @Test
+    void reportFieldsUseFormItemsWithLabelsAsideIncludingTheRequiredMarker() {
+        var fields = new QueryParameterFields(List.of(QueryParameter.required("workshop").withCaption("Цех поставщик")),
+                new EmptyEntitySelection(), true);
+        var form = (com.vaadin.flow.component.formlayout.FormLayout) fields.component().getChildren().findFirst().orElseThrow();
+        assertThat(form.getResponsiveSteps()).singleElement().satisfies(step ->
+                assertThat(step.toJson().path("labelsPosition").asText()).isEqualTo("aside"));
+        assertThat(form.getElement().getTextRecursively()).contains("Цех поставщик").contains("*");
+        assertThat(fields.missingRequired()).containsExactly("Цех поставщик");
+        fields.setValue("workshop", "3");
+        assertThat(fields.values()).containsEntry("workshop", "3");
+    }
     private static QueryParameter parameter(String name, QueryParameterKind kind, QueryScalarType type,
                                             QueryValueSource source, boolean required, String defaultValue) {
         return new QueryParameter(name, name, "Подпись " + name, kind, type, null, source, required, true,
@@ -83,6 +95,14 @@ class QueryParameterFieldsTest {
         assertThat(values).containsEntry("title", "abc").containsEntry("count", 5L)
                 .containsEntry("price", new BigDecimal("2.5")).containsEntry("day", LocalDate.of(2026, 11, 1))
                 .containsEntry("flag", true);
+    }
+
+    @Test
+    void decimalDefaultDoesNotLosePrecisionWhenShownOnTheForm() {
+        var value = "1234567890.1234567890123456789";
+        var fields = fields(parameter("amount", QueryParameterKind.SCALAR, QueryScalarType.DECIMAL,
+                QueryValueSource.FORM, false, value));
+        assertThat(fields.values()).containsEntry("amount", new BigDecimal(value));
     }
 
     @Test

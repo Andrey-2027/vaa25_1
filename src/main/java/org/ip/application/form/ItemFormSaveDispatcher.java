@@ -70,6 +70,7 @@ public class ItemFormSaveDispatcher implements FormSaveHandler<IdentifiableEntit
 
         BaseService<IdentifiableEntity<Long>, Long> service = serviceLocator.findService(form.getEntityClass());
         IdentifiableEntity<Long> saved = service.save(form.getEntity());
+        form.applyPersistedEntity(saved);
         form.commitSnapshot();
         return new FormSaveResult.Success<>(saved);
     }

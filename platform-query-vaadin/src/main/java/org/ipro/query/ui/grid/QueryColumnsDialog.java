@@ -27,9 +27,9 @@ final class QueryColumnsDialog extends Dialog {
     private final ListDataProvider<Row> provider = new ListDataProvider<>(rows);
     private Row dragged;
 
-    QueryColumnsDialog(QueryGridPanel panel) {
+    QueryColumnsDialog(QueryGridPanel panel, boolean viewerMode) {
         this.panel = panel;
-        setHeaderTitle("Колонки");
+        setHeaderTitle(viewerMode ? "Колонки текущего просмотра" : "Колонки");
         setWidth("640px");
         for (QueryGridPanel.ColumnView view : panel.columnViews()) {
             rows.add(new Row(view.alias(), view.queryHeader(), view.title().equals(view.queryHeader()) ? "" : view.title(),
@@ -46,15 +46,19 @@ final class QueryColumnsDialog extends Dialog {
             visible.getElement().setProperty("title", "Показывать колонку");
             return visible;
         }).setHeader("Показ").setAutoWidth(true).setFlexGrow(0);
-        grid.addColumn(row -> row.alias).setHeader("Поле запроса").setAutoWidth(true);
-        grid.addComponentColumn(row -> {
-            TextField title = new TextField();
-            title.setPlaceholder(row.queryHeader);
-            title.setValue(row.title);
-            title.setWidthFull();
-            title.addValueChangeListener(event -> row.title = event.getValue());
-            return title;
-        }).setHeader("Заголовок").setFlexGrow(1);
+        if (viewerMode) {
+            grid.addColumn(row -> row.title.isBlank() ? row.queryHeader : row.title).setHeader("Колонка").setFlexGrow(1);
+        } else {
+            grid.addColumn(row -> row.alias).setHeader("Поле запроса").setAutoWidth(true);
+            grid.addComponentColumn(row -> {
+                TextField title = new TextField();
+                title.setPlaceholder(row.queryHeader);
+                title.setValue(row.title);
+                title.setWidthFull();
+                title.addValueChangeListener(event -> row.title = event.getValue());
+                return title;
+            }).setHeader("Заголовок").setFlexGrow(1);
+        }
         grid.addComponentColumn(row -> {
             IntegerField width = new IntegerField();
             width.setPlaceholder("авто");
@@ -80,15 +84,16 @@ final class QueryColumnsDialog extends Dialog {
             provider.refreshAll();
         });
 
-        Span hint = new Span("Порядок меняется перетаскиванием строк. Пустой заголовок — как в запросе.");
+        Span hint = new Span(viewerMode ? "Настройки действуют на время просмотра. Строки можно перетаскивать."
+                : "Порядок меняется перетаскиванием строк. Пустой заголовок — как в запросе.");
         hint.getStyle().set("color", "var(--lumo-secondary-text-color)").set("font-size", "var(--lumo-font-size-s)");
         add(new VerticalLayout(hint, grid));
 
-        Button byQuery = new Button("По запросу", event -> resetToQuery());
         Button apply = new Button("Применить", event -> apply());
         apply.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         Button cancel = new Button("Отмена", event -> close());
-        getFooter().add(byQuery, new HorizontalLayout(cancel, apply));
+        if (!viewerMode) getFooter().add(new Button("По запросу", event -> resetToQuery()));
+        getFooter().add(new HorizontalLayout(cancel, apply));
     }
 
     /** Список колонок в порядке запроса: заголовки, видимость и ширины как у запроса. */

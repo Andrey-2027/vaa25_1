@@ -12,6 +12,9 @@ import java.util.List;
  * when the pilot is on; without the bean the UniDR rows and actions simply do not appear.</p>
  */
 public interface UniDrCatalogGateway {
+    default boolean canCreate() { return true; }
+
+    default boolean canEdit(long id) { return true; }
 
     /** Reports explicitly bound to the given application entity type. */
     List<UniDrFileStore.Entry> findPrintable(String entityClassName);

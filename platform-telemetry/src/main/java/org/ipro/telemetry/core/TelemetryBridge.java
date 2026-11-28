@@ -68,6 +68,15 @@ public final class TelemetryBridge {
         return current != null ? current.beginOperation(name) : OperationScope.noop();
     }
 
+    public static OperationScope beginMeasure(String name, Map<String, String> context) {
+        Telemetry current = telemetry;
+        return current != null ? current.beginMeasure(name, context) : OperationScope.noop();
+    }
+
+    public static OperationScope beginMeasure(String name) {
+        return beginMeasure(name, Map.of());
+    }
+
     public static OperationScope beginOperation(String name, Map<String, String> context) {
         Telemetry current = telemetry;
         return current != null ? current.beginOperation(name, context) : OperationScope.noop();

@@ -50,8 +50,10 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
 
     private static final String STATS_SQL = """
             INSERT INTO perf_stats
-                (stat_key, window_start, count, total_ms, avg_ms, min_ms, max_ms, p95_ms)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                (stat_key, window_start, count, total_ms, avg_ms, min_ms, max_ms, p95_ms,
+                 metrics_version, metric_scope, threshold_ms, slow_count, error_count, own_total_ms,
+                 window_end, partial_window, instance_id, run_id, build)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     private static final String POSTGRES_CHANGE_SQL = """
@@ -97,6 +99,9 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         this.queue = new LinkedBlockingQueue<>(Math.max(64, queueSize));
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
+        // Security audit may run during a read-only query. Its INSERT must never join
+        // or poison the caller's transaction (PostgreSQL aborts it on a failed write).
+        this.tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.changeSql = resolveChangeSql(jdbc);
         this.thread = new Thread(this::run, "telemetry-event-sink");
         this.thread.setDaemon(true);
@@ -140,6 +145,21 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
             dropped.increment();
             warnAboutDrops();
         }
+    }
+
+    /** A completed window does not compete with detailed events for queue capacity. */
+    void writeStatsWindow(List<AggregateStats> stats) {
+        TelemetryGuard.insideLogging(() -> {
+            try {
+                List<Object[]> rows = stats.stream().map(this::statsArgs).toList();
+                tx.executeWithoutResult(status -> jdbc.batchUpdate(STATS_SQL, rows));
+                writtenStats.add(rows.size());
+            } catch (RuntimeException e) {
+                failedBatches.increment();
+                lastError = e.toString();
+                log.warn("telemetry aggregate window write failed ({} rows): {}", stats.size(), e.toString());
+            }
+        });
     }
 
     @Override
@@ -314,7 +334,18 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 stats.avgMs(),
                 stats.minMs(),
                 stats.maxMs(),
-                stats.p95Ms()
+                stats.p95Ms(),
+                stats.metricsVersion(),
+                stats.scope(),
+                stats.thresholdMs(),
+                stats.slowCount(),
+                stats.errorCount(),
+                stats.ownTotalMs(),
+                stats.windowEnd() == null ? null : Timestamp.from(stats.windowEnd()),
+                stats.partialWindow(),
+                stats.instanceId(),
+                stats.runId(),
+                stats.build()
         };
     }
 

@@ -1,6 +1,10 @@
 package org.ip.unidr.config;
 
 import com.vaadin.flow.component.UI;
+import com.vaadin.flow.router.RouteConfiguration;
+import com.vaadin.flow.server.VaadinServiceInitListener;
+import com.vaadin.flow.server.startup.ApplicationRouteRegistry;
+import org.ip.views.MainLayout;
 import org.ipro.query.ReportContext;
 import org.ipro.report.ui.ReportUiPreferences;
 import org.ipro.report.ui.unidr.UniDrCatalogGateway;
@@ -8,6 +12,7 @@ import org.ipro.report.ui.unidr.UniDrRunLauncher;
 import org.ipro.unidr.model.UniDrDefinition;
 import org.ipro.unidr.store.UniDrFileStore;
 import org.ipro.unidr.ui.UniDrRunDialogFactory;
+import org.ipro.unidr.ui.UniDrView;
 import org.ip.unidr.model.UniDrDefinitions;
 import org.ip.views.preferences.UserPreferencesStore;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -25,10 +30,23 @@ import org.springframework.context.annotation.Configuration;
 @ConditionalOnProperty(prefix = "app.unidr", name = "enabled", havingValue = "true")
 public class UniDrUiConfiguration {
 
+    @Bean
+    VaadinServiceInitListener uniDrWorkspaceRoute() {
+        return event -> {
+            var routes = RouteConfiguration.forRegistry(ApplicationRouteRegistry.getInstance(event.getSource().getContext()));
+            routes.update(() -> {
+                routes.removeRoute("unidr", UniDrView.class);
+                routes.setRoute("unidr", MainLayout.class);
+            });
+        };
+    }
+
     /** The saved catalogue, exposed without leaking the concrete file store into report UI. */
     @Bean
     public UniDrCatalogGateway uniDrCatalogGateway(UniDrFileStore store) {
         return new UniDrCatalogGateway() {
+            @Override public boolean canCreate() { return store.canCreate(); }
+            @Override public boolean canEdit(long id) { return store.canEdit(id); }
             @Override public java.util.List<UniDrFileStore.Entry> findPrintable(String entityClassName) {
                 return store.findPrintable(entityClassName);
             }
@@ -44,11 +62,14 @@ public class UniDrUiConfiguration {
 
     /** The report module does not know the editor's run dialog. */
     @Bean
-    public UniDrRunLauncher uniDrRunLauncher(UniDrRunDialogFactory factory) {
+    public UniDrRunLauncher uniDrRunLauncher(UniDrRunDialogFactory factory, UniDrFileStore store) {
         return new UniDrRunLauncher() {
             @Override public void open(UniDrDefinition definition) { factory.open(definition); }
             @Override public void open(UniDrDefinition definition, ReportContext context) {
                 factory.open(definition, context);
+            }
+            @Override public void openSaved(UniDrFileStore.Saved report, ReportContext context) {
+                factory.open(report.definition(), context, () -> store.requireRun(report.id()));
             }
         };
     }

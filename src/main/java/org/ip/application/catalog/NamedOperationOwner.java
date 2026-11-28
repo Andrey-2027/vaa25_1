@@ -16,4 +16,7 @@ public interface NamedOperationOwner {
 
     /** Название операции для человека. */
     String title();
+
+    /** Object owning the operation, used to keep its commands adjacent in the permissions UI. */
+    default Class<?> objectType() { return null; }
 }

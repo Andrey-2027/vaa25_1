@@ -33,6 +33,9 @@
 # указывают туда, а приложение оставило только адаптер порта EntitySelection.
 layer platform-report-vaadin/src/main/java/org/ipro/report/ui
 layer platform-report-vaadin/src/main/java/org/ipro/unidr/ui
+
+# FQ5: редактор UniDR участвует в общей защите несохранённых изменений Workspace.
+seam org.ipro.form.Dirtyable org.ipro.unidr.ui.UniDrView
 # M1.2: адаптер порта EntitySelection переехал из reportstudio в views.query.
 layer src/main/java/org/ip/views/query/FormEntitySelection.java
 

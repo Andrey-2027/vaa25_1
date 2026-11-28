@@ -71,6 +71,16 @@ public class UserItemForm extends ItemForm<User> {
     @Override
     public void setEntity(User entity) {
         super.setEntity(entity);
+        refreshAdministrationFields(entity);
+    }
+
+    @Override
+    public void applyPersistedEntity(User saved) {
+        super.applyPersistedEntity(saved);
+        refreshAdministrationFields(saved);
+    }
+
+    private void refreshAdministrationFields(User entity) {
         passwordField.clear();
         passwordField.setRequiredIndicatorVisible(entity == null || entity.getId() == null);
         rolesField.setValue(entity != null ? new HashSet<>(entity.getRoles()) : Set.of());

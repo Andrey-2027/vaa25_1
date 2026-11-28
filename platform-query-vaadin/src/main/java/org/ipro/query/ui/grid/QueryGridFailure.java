@@ -58,6 +58,8 @@ public record QueryGridFailure(Kind kind, String title, String message, String d
                     error.getMessage());
             case QUOTA_BUSY -> new QueryGridFailure(Kind.QUOTA_BUSY, "Сейчас выполняется много отчётов",
                     "Повторите выполнение через минуту.", error.getMessage());
+            case MATERIALIZATION_LIMIT -> new QueryGridFailure(Kind.QUOTA_BUSY, "Слишком много открытых результатов в памяти",
+                    "Закройте другие списки или отчёты и выполните снова.", error.getMessage());
             case ACCESS_CHANGED -> new QueryGridFailure(Kind.ACCESS_CHANGED, "Права изменились",
                     "Права изменились во время чтения. Выполните снова.", error.getMessage());
             case ACCESS_DENIED -> noAccess(error.getMessage());

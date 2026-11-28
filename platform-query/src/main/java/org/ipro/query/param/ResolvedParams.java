@@ -21,7 +21,7 @@ public record ResolvedParams(Map<String, Object> bindings, List<String> errors,
                              List<String> warnings) {
 
     public ResolvedParams {
-        bindings = bindings == null ? Map.of() : Map.copyOf(bindings);
+        bindings = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(bindings == null ? Map.of() : bindings));
         errors = errors == null ? List.of() : List.copyOf(errors);
         warnings = warnings == null ? List.of() : List.copyOf(warnings);
     }

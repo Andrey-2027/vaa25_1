@@ -564,8 +564,8 @@ public class FormAutoConfiguration {
     @Bean
     public ListFormCustomizationRegistrar listFormCustomizationRegistrar(
             FormRegistry formRegistry,
-            List<ListFormCustomization> customizations) {
-        return new ListFormCustomizationRegistrar(formRegistry, customizations);
+            List<ListFormCustomization> customizations, org.ipro.metadata.MetadataResolver metadataResolver) {
+        return new ListFormCustomizationRegistrar(formRegistry, customizations, metadataResolver);
     }
 
     @Bean

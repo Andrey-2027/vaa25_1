@@ -76,6 +76,8 @@ class DeepLinkRouteBaselineTest {
     private static final Pattern KEBAB = Pattern.compile("^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$");
     private static final Pattern CONTEXT_PATH = Pattern.compile("^[a-z][A-Za-z0-9]*(?::[a-z][A-Za-z0-9]*)?$");
     private static final Pattern ROUTE = Pattern.compile("@Route(?:Alias)?\\(\"([^\"]*)\"\\)");
+    private static final Pattern REGISTERED_ROUTE = Pattern.compile(
+        "\\.setRoute\\(\"([^\"]*)\",\\s*([A-Za-z0-9_.]+)\\.class\\)");
     private static final Pattern ENTITY_CLASS = Pattern.compile(
         "entityClass\\(\\)\\s*\\{\\s*return\\s+([A-Za-z0-9_]+)\\.class");
     private static final Pattern IMPLEMENTS = Pattern.compile("implements\\s+([^{]+)\\{");
@@ -380,15 +382,36 @@ class DeepLinkRouteBaselineTest {
         for (Path root : routeRoots()) {
             try (Stream<Path> files = Files.walk(root)) {
                 for (Path file : files.filter(path -> path.toString().endsWith(".java")).toList()) {
-                    Matcher matcher = ROUTE.matcher(source(file));
+                    String text = source(file);
+                    Matcher matcher = ROUTE.matcher(text);
                     while (matcher.find()) {
                         String value = matcher.group(1);
                         String path = value.isEmpty() ? "/" : value.startsWith("/") ? value : "/" + value;
                         String owner = root.relativize(file).toString()
-                            .replace(".java", "").replace('\\', '.');
+                            .replace(".java", "").replace('\\', '.').replace('/', '.');
+                        // The application replaces the library's standalone UniDR route.
+                        if (path.equals("/unidr") && owner.equals("org.ipro.unidr.ui.UniDrView")) continue;
                         assertThat(routes.put(path, owner))
                             .as("маршрут '%s' объявлен дважды: %s и %s", path, routes.get(path), owner)
                             .isNull();
+                    }
+                    // Conditional routes have no @Route annotation when the feature is off.
+                    Matcher registered = REGISTERED_ROUTE.matcher(text);
+                    while (registered.find()) {
+                        String value = registered.group(1);
+                        String path = value.isEmpty() ? "/" : value.startsWith("/") ? value : "/" + value;
+                        String owner = registered.group(2);
+                        if (!owner.contains(".")) {
+                            Matcher imported = Pattern.compile("(?m)^import ([A-Za-z0-9_.]+\\."
+                                + Pattern.quote(owner) + ");").matcher(text);
+                            if (imported.find()) owner = imported.group(1);
+                            else {
+                                Matcher pkg = Pattern.compile("(?m)^package ([A-Za-z0-9_.]+);").matcher(text);
+                                if (!pkg.find()) throw new IllegalStateException("No route package: " + file);
+                                owner = pkg.group(1) + "." + owner;
+                            }
+                        }
+                        assertThat(routes.put(path, owner)).as("duplicate route: %s", path).isNull();
                     }
                 }
             } catch (IOException e) {

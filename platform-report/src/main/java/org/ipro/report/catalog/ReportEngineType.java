@@ -9,5 +9,7 @@ public enum ReportEngineType {
     /** JR — шаблоны JasperReports .jrxml (JrxmlTemplate, дизайн в Jaspersoft Studio). */
     JR,
     /** UniDR — simple report recipe stored as JSON. */
-    UNIDR
+    UNIDR,
+    /** UTR — an interactive saved table over a query. */
+    UTR
 }

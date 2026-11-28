@@ -19,7 +19,8 @@ import java.util.List;
  *
  * <p>К generic-полям шапки (только чтение — {@code readOnly = true} в метаданных полей)
  * добавляется секция «Значения» — строки набора «тип → значение». Команды «Записать и закрыть» нет:
- * {@link #withDefaultCommands()} переопределён и ничего не добавляет (окно закрывают ✕ и Esc).</p>
+ * {@link #withDefaultCommands()} переопределён и не добавляет сохранение.
+ * «Закрыть» подключается хозяином независимо от стандартных команд.</p>
  */
 public class SklNomOpaForm extends ItemForm<SklNomOpa> {
 
@@ -59,7 +60,7 @@ public class SklNomOpaForm extends ItemForm<SklNomOpa> {
         }
     }
 
-    /** Набор неизменяем — сохранять нечего: стандартных команд нет, закрывают ✕ окна и Esc. */
+    /** Набор неизменяем — команды сохранения не подключаются. */
     @Override
     public ItemForm<SklNomOpa> withDefaultCommands() {
         return this;

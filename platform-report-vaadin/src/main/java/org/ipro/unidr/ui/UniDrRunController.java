@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 /** One owner for the parameter/result window pair. UI callbacks always run under the UI lock. */
 public final class UniDrRunController implements AutoCloseable {
     private final UniDrRunService.Session session;
+    private final Runnable requireAccess;
     private ReportTaskCompletion<UniDrRunResult> pending;
     private Consumer<UniDrRunResult> success;
     private Consumer<Throwable> failure;
@@ -22,10 +23,15 @@ public final class UniDrRunController implements AutoCloseable {
     private boolean closed;
     private UniDrDownloads downloads;
 
-    public UniDrRunController(UniDrRunService runs) { session=runs.newSession(); }
+    public UniDrRunController(UniDrRunService runs) { this(runs, () -> {}); }
+    UniDrRunController(UniDrRunService runs, Runnable requireAccess) {
+        session = runs.newSession();
+        this.requireAccess = requireAccess;
+    }
 
     public void start(UniDrRunRequest request, UI target, Consumer<UniDrRunResult> succeeded, Consumer<Throwable> failed) {
         if(closed)throw new IllegalStateException("Окно запуска закрыто");
+        requireAccess.run();
         invalidate();success=succeeded;failure=failed;
         var previous=RequestContextHolder.getRequestAttributes();
         try {
@@ -57,7 +63,7 @@ public final class UniDrRunController implements AutoCloseable {
     UniDrDownloads downloads(UniDrRunResult result) {
         if(closed)throw new IllegalStateException("Окно результата закрыто");
         if(downloads!=null)downloads.invalidate();
-        downloads=new UniDrDownloads(result.report());return downloads;
+        downloads=new UniDrDownloads(result.report(), requireAccess);return downloads;
     }
     public void invalidate() {
         if(closed)return;

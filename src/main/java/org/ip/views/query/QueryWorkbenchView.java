@@ -1,6 +1,10 @@
 package org.ip.views.query;
 
 import com.vaadin.flow.component.html.H2;
+import com.vaadin.flow.component.button.Button;
+import org.ipro.query.ui.editor.QueryTableReportOpener;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.vaadin.flow.component.html.Paragraph;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.router.BeforeEnterEvent;
@@ -47,6 +51,16 @@ public class QueryWorkbenchView extends VerticalLayout implements BeforeEnterObs
                               ReportQueryAssemblyService queryAssemblyService,
                               QuerySnapshotService snapshotService,
                               QueryBuilderMetadataCatalog visualCatalog) {
+        this(access, analysisService, catalogService, previewService, lookupService, selectionFormAssembler,
+                queryAssemblyService, snapshotService, visualCatalog, null);
+    }
+
+    @Autowired
+    public QueryWorkbenchView(QueryWorkbenchAccess access, QueryEditorAnalysisService analysisService,
+            QueryMetadataCatalogService catalogService, ReportPreviewService previewService, EntityLookup lookupService,
+            SelectionFormAssembler selectionFormAssembler, ReportQueryAssemblyService queryAssemblyService,
+            QuerySnapshotService snapshotService, QueryBuilderMetadataCatalog visualCatalog,
+            ObjectProvider<QueryTableReportOpener> tableReports) {
         this.access = access;
 
         ReportQueryEditor editor = new ReportQueryEditor(analysisService, catalogService, previewService,
@@ -68,7 +82,17 @@ public class QueryWorkbenchView extends VerticalLayout implements BeforeEnterObs
         setSizeFull();
         setPadding(true);
         setSpacing(true);
-        add(title, hint, editor);
+        add(title, hint);
+        var opener = tableReports == null ? null : tableReports.getIfAvailable();
+        if (opener != null) add(new Button("Открыть как табличный отчёт", event -> {
+            try {
+                editor.getJpql();
+                opener.open(editor.draft().definition());
+            } catch (IllegalArgumentException | org.springframework.security.access.AccessDeniedException invalid) {
+                com.vaadin.flow.component.notification.Notification.show(invalid.getMessage());
+            }
+        }));
+        add(editor);
         setFlexGrow(1, editor);
     }
 

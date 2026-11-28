@@ -69,6 +69,8 @@ public class AttributeValuePermissions implements InitializingBean, NamedOperati
     }
 
     /** Имя операции для человека — рядом с её определением, а не в экране выдачи. */
+    @Override public Class<?> objectType() { return AttributeValue.class; }
+
     @Override
     public String permissionId() {
         return RENAME_PERMISSION_ID;

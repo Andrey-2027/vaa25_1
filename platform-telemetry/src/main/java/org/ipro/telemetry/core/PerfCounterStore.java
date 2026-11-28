@@ -1,134 +1,206 @@
 package org.ipro.telemetry.core;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.LongSupplier;
 
-/**
- * L0-агрегаты: in-memory счётчики по ключам (метод / нормализованный SQL):
- * count, total, min, max и приближённый p95 по петле записей последних N
- * длительностей. Rolling-окно {@link #rollWindow()} сбрасывает накопленное
- * и возвращает снапшот окна (начало окна + счётчики).
- */
+/** Collects duration and outcome counters per scope, operation and threshold. */
 public final class PerfCounterStore {
 
-    private final ConcurrentHashMap<String, Counter> counters = new ConcurrentHashMap<>();
+    enum Scope {
+        ACTION("action"), LIST_PAGE("listPage"), SERVICE("service"), SQL("sql");
+
+        final String id;
+
+        Scope(String id) {
+            this.id = id;
+        }
+    }
+
     private final long windowNanos;
-    private volatile long windowStartNanos = System.nanoTime();
-    private volatile long windowStartEpochMs = System.currentTimeMillis();
+    private final long methodThresholdMs;
+    private final long actionThresholdMs;
+    private final long sqlThresholdMs;
+    private final Clock clock;
+    private final LongSupplier ticker;
+    private final ReentrantReadWriteLock windowLock = new ReentrantReadWriteLock();
+    private Window current;
 
     public PerfCounterStore(long windowSeconds) {
-        this.windowNanos = windowSeconds * 1_000_000_000L;
+        this(windowSeconds, 200, 500, 100);
     }
 
+    public PerfCounterStore(long windowSeconds, long methodThresholdMs, long actionThresholdMs, long sqlThresholdMs) {
+        this(windowSeconds, methodThresholdMs, actionThresholdMs, sqlThresholdMs, Clock.systemUTC(), System::nanoTime);
+    }
+
+    PerfCounterStore(long windowSeconds, long methodThresholdMs, long actionThresholdMs, long sqlThresholdMs,
+                     Clock clock, LongSupplier ticker) {
+        this.windowNanos = TimeUnit.SECONDS.toNanos(windowSeconds);
+        this.methodThresholdMs = methodThresholdMs;
+        this.actionThresholdMs = actionThresholdMs;
+        this.sqlThresholdMs = sqlThresholdMs;
+        this.clock = clock;
+        this.ticker = ticker;
+        this.current = new Window(clock.instant(), ticker.getAsLong());
+    }
+
+    /** Retains the legacy recording path without assigning its rows a metric version. */
     public void record(String key, long durationNanos) {
-        counters.computeIfAbsent(key, ignored -> new Counter())
-                .record(durationNanos);
+        record(new MetricKey(key, null, null), durationNanos, null, null);
     }
 
-    /**
-     * Если окно истекло — снять снапшоты всех счётчиков, сбросить их
-     * и вернуть снапшот окна; иначе null.
-     */
-    public WindowSnapshot rollWindow() {
-        long now = System.nanoTime();
-        if (now - windowStartNanos < windowNanos) {
-            return null;
+    void record(Scope scope, String name, long durationNanos, Long ownNanos, Boolean failed) {
+        long threshold = switch (scope) {
+            case ACTION, LIST_PAGE -> actionThresholdMs;
+            case SERVICE -> methodThresholdMs;
+            case SQL -> sqlThresholdMs;
+        };
+        String key = scope == Scope.LIST_PAGE ? name : scope.id + ":" + name;
+        record(new MetricKey(key, scope, threshold), durationNanos, ownNanos, failed);
+    }
+
+    private void record(MetricKey key, long durationNanos, Long ownNanos, Boolean failed) {
+        var lock = windowLock.readLock();
+        lock.lock();
+        try {
+            var counter = current.counters.computeIfAbsent(key, ignored -> new Counter());
+            boolean slow = key.thresholdMs() != null && TimeUnit.NANOSECONDS.toMillis(durationNanos) >= key.thresholdMs();
+            counter.record(durationNanos, ownNanos, failed, slow);
+        } finally {
+            lock.unlock();
         }
-        synchronized (this) {
-            if (now - windowStartNanos < windowNanos) {
+    }
+
+    public WindowSnapshot rollWindow() {
+        return rotate(false);
+    }
+
+    /** Detaches the active window even if the configured interval has not elapsed. */
+    WindowSnapshot flushWindow() {
+        return rotate(true);
+    }
+
+    private WindowSnapshot rotate(boolean force) {
+        Window finished;
+        Instant end;
+        boolean partial;
+        var lock = windowLock.writeLock();
+        lock.lock();
+        try {
+            long now = ticker.getAsLong();
+            partial = now - current.startNanos < windowNanos;
+            if (partial && !force) {
                 return null;
             }
-            Instant windowStart = Instant.ofEpochMilli(windowStartEpochMs);
-            windowStartNanos = now;
-            windowStartEpochMs = System.currentTimeMillis();
-            List<CounterSnapshot> snapshots = new ArrayList<>(counters.size());
-            counters.forEach((key, counter) -> {
-                CounterSnapshot snapshot = counter.snapshot();
-                if (snapshot.count() > 0 && snapshot.totalMs() > 0) {
-                    snapshots.add(snapshot.withKey(key));
-                }
-            });
-            counters.clear();
-            return new WindowSnapshot(windowStart, snapshots);
+            finished = current;
+            Instant wallTime = clock.instant();
+            end = wallTime.isBefore(finished.start) ? finished.start : wallTime;
+            current = new Window(end, now);
+        } finally {
+            lock.unlock();
         }
+        // All writers to the previous map finished before the swap.
+        List<CounterSnapshot> snapshots = new ArrayList<>(finished.counters.size());
+        finished.counters.forEach((key, counter) -> snapshots.add(counter.snapshot(key)));
+        return new WindowSnapshot(finished.start, List.copyOf(snapshots), end, partial);
     }
 
     public Map<String, Counter> counters() {
-        return counters;
+        var lock = windowLock.readLock();
+        lock.lock();
+        try {
+            Map<String, Counter> result = new java.util.HashMap<>();
+            current.counters.forEach((key, counter) -> result.put(key.key(), counter));
+            return Map.copyOf(result);
+        } finally {
+            lock.unlock();
+        }
     }
 
-    /** Снапшот окна: момент начала окна + счётчики, накопленные за окно. */
-    public record WindowSnapshot(Instant windowStart, List<CounterSnapshot> snapshots) {
+    public record WindowSnapshot(Instant windowStart, List<CounterSnapshot> snapshots, Instant windowEnd,
+                                 boolean partial) {
+        public WindowSnapshot(Instant windowStart, List<CounterSnapshot> snapshots) {
+            this(windowStart, snapshots, null, false);
+        }
     }
 
     public record CounterSnapshot(String key, long count, double totalMs, double avgMs,
-                                  double minMs, double maxMs, double p95Ms) {
-        CounterSnapshot withKey(String key) {
-            return new CounterSnapshot(key, count, totalMs, avgMs, minMs, maxMs, p95Ms);
+                                  double minMs, double maxMs, double p95Ms, String scope,
+                                  Long thresholdMs, Long slowCount, Long errorCount, Double ownTotalMs) {
+        public CounterSnapshot(String key, long count, double totalMs, double avgMs, double minMs,
+                               double maxMs, double p95Ms) {
+            this(key, count, totalMs, avgMs, minMs, maxMs, p95Ms, null, null, null, null, null);
+        }
+    }
+
+    private record MetricKey(String key, Scope scope, Long thresholdMs) { }
+
+    private static final class Window {
+        private final Instant start;
+        private final long startNanos;
+        private final ConcurrentHashMap<MetricKey, Counter> counters = new ConcurrentHashMap<>();
+
+        private Window(Instant start, long startNanos) {
+            this.start = start;
+            this.startNanos = startNanos;
         }
     }
 
     private static final class Counter {
         private static final int RING_SIZE = 100;
 
-        private final LongAdder count = new LongAdder();
-        private final LongAdder totalNanos = new LongAdder();
-        private final AtomicLong minNanos = new AtomicLong(Long.MAX_VALUE);
-        private final AtomicLong maxNanos = new AtomicLong(0);
+        private long count;
+        private long totalNanos;
+        private long minNanos = Long.MAX_VALUE;
+        private long maxNanos = Long.MIN_VALUE;
+        private long slowCount;
+        private long errorCount;
+        private long knownOutcomes;
+        private long ownTotalNanos;
+        private long knownOwnTimes;
         private final long[] ring = new long[RING_SIZE];
-        private final AtomicLong ringIndex = new AtomicLong(0);
 
-        void record(long durationNanos) {
-            count.increment();
-            totalNanos.add(durationNanos);
-            long min = minNanos.get();
-            while (durationNanos < min && !minNanos.compareAndSet(min, durationNanos)) {
-                min = minNanos.get();
+        synchronized void record(long durationNanos, Long ownNanos, Boolean failed, boolean slow) {
+            ring[(int) (count % RING_SIZE)] = durationNanos;
+            count++;
+            totalNanos += durationNanos;
+            minNanos = Math.min(minNanos, durationNanos);
+            maxNanos = Math.max(maxNanos, durationNanos);
+            if (slow) {
+                slowCount++;
             }
-            long max = maxNanos.get();
-            while (durationNanos > max && !maxNanos.compareAndSet(max, durationNanos)) {
-                max = maxNanos.get();
+            if (failed != null) {
+                knownOutcomes++;
+                if (failed) {
+                    errorCount++;
+                }
             }
-            ring[(int) (ringIndex.getAndIncrement() % RING_SIZE)] = durationNanos;
+            if (ownNanos != null) {
+                knownOwnTimes++;
+                ownTotalNanos += ownNanos;
+            }
         }
 
-        CounterSnapshot snapshot() {
-            long cnt = count.sum();
-            long total = totalNanos.sum();
-            if (cnt == 0) {
-                return new CounterSnapshot(null, 0, 0, 0, 0, 0, 0);
-            }
-            double p95 = p95Nanos();
-            return new CounterSnapshot(
-                    null,
-                    cnt,
-                    ms(total),
-                    ms(total / cnt),
-                    ms(minNanos.get()),
-                    ms(maxNanos.get()),
-                    ms((long) p95));
-        }
-
-        private double p95Nanos() {
-            int size = Math.min(RING_SIZE, (int) ringIndex.get());
-            if (size == 0) {
-                return 0;
-            }
-            long[] values = new long[size];
-            System.arraycopy(ring, 0, values, 0, size);
-            java.util.Arrays.sort(values);
-            int idx = Math.min(size - 1, (int) Math.floor(size * 0.95));
-            return values[idx];
+        CounterSnapshot snapshot(MetricKey key) {
+            long[] values = Arrays.copyOf(ring, (int) Math.min(count, RING_SIZE));
+            Arrays.sort(values);
+            long p95Nanos = values[(int) (values.length * 0.95)];
+            return new CounterSnapshot(key.key(), count, ms(totalNanos), ms((double) totalNanos / count),
+                    ms(minNanos), ms(maxNanos), ms(p95Nanos), key.scope() == null ? null : key.scope().id,
+                    key.thresholdMs(), key.scope() == null ? null : slowCount, knownOutcomes == count ? errorCount : null,
+                    knownOwnTimes == count ? ms(ownTotalNanos) : null);
         }
     }
 
-    private static double ms(long nanos) {
+    private static double ms(double nanos) {
         return nanos / 1_000_000.0;
     }
 }

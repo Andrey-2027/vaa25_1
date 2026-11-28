@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('P0','P1','PU','P2','P3','P4','P5','P6','P7','P8')][string]$Stage = 'P8',
+    [ValidateSet('P0','P1','PU','P2','P3','P4','P5','P6','P7','P8','Z')][string]$Stage = 'P8',
     [switch]$Regression,
     [string[]]$AdditionalTestClasses = @(),
     [ValidatePattern('^[a-zA-Z0-9-]+\.log$')][string]$TestLogName = 'test-run.log',
@@ -12,6 +12,11 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $requestedStage = $Stage
+if ($Stage -eq 'Z') {
+    $AdditionalTestClasses += @('org.ip.application.access.PermissionUiRefinementsTest','org.ip.application.access.PermissionReadOnlyAuditZ6IT')
+    $AdditionalTestClasses += @('org.ip.application.access.PermissionTreeGridZ0Test','org.ip.application.access.PermissionCellZ2IT','org.ip.application.access.PermissionSummaryZ5IT','org.ip.application.access.PermissionCommitZ6IT')
+    $Stage = 'P8'
+}
 if ($Stage -eq 'P5') { $AdditionalTestClasses += 'org.ip.application.access.PermissionWorkspaceP5IT' }
 if ($Stage -in @('P6','P7','P8')) { $AdditionalTestClasses += @('org.ip.application.access.PermissionWorkspaceP5IT','org.ip.application.access.PermissionMatrixP6IT') }
 if ($Stage -in @('P7','P8')) { $AdditionalTestClasses += 'org.ip.application.access.PermissionScopeEditorIT' }
@@ -105,6 +110,9 @@ try {
         $p0TestArguments += $puRegressionClasses | ForEach-Object { 'src/test/java/' + $_.Replace('.','/') + '.java' }
     }
     $p0TestArgumentsFile = Join-Path $p0Output 'compile-tests.args'
+    if ($requestedStage -eq 'Z') {
+        $p0TestArguments += 'scripts/permissions-z0/PermissionsZ0Application.java'
+    }
     [IO.File]::WriteAllLines($p0TestArgumentsFile, [string[]]$p0TestArguments, [Text.UTF8Encoding]::new($false))
     $ErrorActionPreference = 'Continue'
     & (Join-Path $JavaHome 'bin/javac.exe') ('@' + $p0TestArgumentsFile) *> (Join-Path $p0Output 'compile-tests.log')

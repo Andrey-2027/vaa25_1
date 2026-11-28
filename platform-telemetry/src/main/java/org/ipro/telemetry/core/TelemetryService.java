@@ -40,4 +40,9 @@ public class TelemetryService implements Telemetry {
             values.forEach(operationContext::putContext);
         }
     }
+
+    @Override
+    public OperationScope beginMeasure(String name, Map<String, String> context) {
+        return operationContext.beginMeasure(name, context);
+    }
 }

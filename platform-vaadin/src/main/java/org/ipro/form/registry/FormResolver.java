@@ -89,6 +89,8 @@ public class FormResolver {
      */
     private final ObjectProvider<FormNavigator> formNavigators;
     private EmbeddedListFactory embeddedListFactory;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private EmbeddedQueryListFactory embeddedQueryListFactory;
 
     public void setEmbeddedListFactory(EmbeddedListFactory factory) {
         this.embeddedListFactory = Objects.requireNonNull(factory);
@@ -272,6 +274,7 @@ public class FormResolver {
     private void prepareDescription(ItemForm<?> form, Class<?> entityClass) {
         if (!form.isDescriptionBuilt()) {
             if (embeddedListFactory != null) form.setEmbeddedListFactory(embeddedListFactory);
+            if (embeddedQueryListFactory != null) form.setEmbeddedQueryListFactory(embeddedQueryListFactory);
             form.buildDescription(
                 org.ipro.form.builder.ItemFormCustomizationRegistrar.descriptionMetadata(metadataResolver, entityClass), fieldFactory);
         }
@@ -401,6 +404,7 @@ public class FormResolver {
             .service(service)
             .formNavigator(navigatorOrNull())
             .embeddedListFactory(embeddedListFactory)
+            .embeddedQueryListFactory(embeddedQueryListFactory)
             .parameter("variant", variant)
             .build();
     }
@@ -420,6 +424,7 @@ public class FormResolver {
             .entityLookup(lookupService)
             .formNavigator(navigatorOrNull())
             .embeddedListFactory(embeddedListFactory)
+            .embeddedQueryListFactory(embeddedQueryListFactory)
             .build();
     }
 

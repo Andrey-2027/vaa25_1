@@ -440,7 +440,14 @@ org.ipro.utr -> org.ipro.metadata
 org.ipro.utr -> org.ipro.query
 org.ipro.utr -> org.ipro.query.config
 org.ipro.utr -> org.ipro.query.model
+org.ipro.utr -> org.ipro.report.catalog
 org.ipro.utr -> org.ipro.rls
+# FQ-5: report document UI composes the shared query grid and the UTR document session.
+org.ipro.utr.ui -> org.ipro.metadata
+org.ipro.utr.ui -> org.ipro.query
+org.ipro.utr.ui -> org.ipro.query.model
+org.ipro.utr.ui -> org.ipro.query.ui
+org.ipro.utr.ui -> org.ipro.utr
 org.ipro.vaadin.explorer -> org.ipro.autoconfigure
 org.ipro.vaadin.explorer -> org.ipro.data
 org.ipro.vaadin.explorer -> org.ipro.data.config
@@ -482,3 +489,9 @@ org.ipro.vaadin.search -> org.ipro.search.config
 org.ipro.vaadin.telemetry -> org.ipro.telemetry.api
 org.ipro.vaadin.telemetry -> org.ipro.telemetry.config
 org.ipro.vaadin.telemetry -> org.ipro.telemetry.core
+
+# FQ5: UniDR export rejects retained results after an access-grant revision change.
+org.ipro.unidr.render -> org.ipro.rls
+
+# Card titles resolve persisted entity captions through the bounded canonical presentation service.
+org.ipro.form.coordinator -> org.ipro.data.presentation

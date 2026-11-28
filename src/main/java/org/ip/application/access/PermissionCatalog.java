@@ -12,7 +12,11 @@ import java.util.stream.Stream;
 public record PermissionCatalog(List<Group> groups, List<Scope> scopes,
                                 List<Diagnostic> diagnostics) implements Serializable {
     public record Group(String id, String title, String parentId, Class<?> subsystemMarker,
-                        int order, List<PermissionObjectRow> rows) implements Serializable {
+                        int order, List<PermissionObjectRow> rows, boolean common) implements Serializable {
+        public Group(String id, String title, String parentId, Class<?> subsystemMarker,
+                     int order, List<PermissionObjectRow> rows) {
+            this(id, title, parentId, subsystemMarker, order, rows, false);
+        }
         public Group {
             id = PermissionBinding.requireKey(id);
             if (title == null || title.isBlank()) throw new IllegalArgumentException("Group title is required");

@@ -26,6 +26,17 @@ import static org.mockito.Mockito.mock;
 
 class ReportQueryEditorTest {
 
+    @Test void readOnlyQueryDisablesEditingAndCanBeMadeEditableForAPersonalCopy() {
+        var editor = newEditor(draft("select a.code from Nomenclature a"));
+        editor.setReadOnly(true);
+        var input = (com.vaadin.flow.component.textfield.TextArea)
+                org.springframework.test.util.ReflectionTestUtils.getField(editor, "jpql");
+        assertThat(input.isReadOnly()).isTrue();
+        editor.setReadOnly(false);
+        assertThat(input.isReadOnly()).isFalse();
+        assertThat(editor.getJpql()).isEqualTo("select a.code from Nomenclature a");
+    }
+
     /** M1.3: имя сущности берётся из модульной фикстуры, а не из прикладной модели. */
     private static final String ENTITY_CLASS = org.ipro.query.ui.fixture.DemoDocument.class.getName();
 

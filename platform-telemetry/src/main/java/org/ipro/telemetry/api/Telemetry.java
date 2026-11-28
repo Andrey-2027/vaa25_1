@@ -24,6 +24,15 @@ public interface Telemetry {
      */
     OperationScope beginOperation(String name, Map<String, String> context);
 
+    /** Measurement without an unconditional ACTION entry. Older implementations remain usable. */
+    default OperationScope beginMeasure(String name, Map<String, String> context) {
+        return OperationScope.noop();
+    }
+
+    default OperationScope beginMeasure(String name) {
+        return beginMeasure(name, Map.of());
+    }
+
     /** Положить ключи в MDC на время текущей операции. */
     void context(Map<String, String> values);
 }

@@ -1,5 +1,7 @@
 package org.ipro.utr;
 
+import org.ipro.report.catalog.ReportDocumentAccess;
+
 import org.ipro.filtergrid.projection.ColumnMeta;
 import org.ipro.query.QueryLayoutReconciler;
 import org.ipro.query.QueryProjectionCompiler;
@@ -61,18 +63,25 @@ public final class UtrFileStore {
     private final Path directory;
     private final RlsCurrentUser users;
     private final QueryProjectionCompiler compiler;
+    private final ReportDocumentAccess access;
     private final UtrDocumentCodec codec = new UtrDocumentCodec();
 
     public UtrFileStore(Path directory, RlsCurrentUser users, QueryProjectionCompiler compiler) {
+        this(directory, users, compiler, null);
+    }
+
+    public UtrFileStore(Path directory, RlsCurrentUser users, QueryProjectionCompiler compiler, ReportDocumentAccess access) {
         this.directory = directory.toAbsolutePath().normalize();
         this.users = Objects.requireNonNull(users);
         this.compiler = Objects.requireNonNull(compiler);
+        this.access = access;
     }
 
     public List<Entry> list(String search) {
         String user = currentUser();
         String term = search == null ? "" : nameKey(search);
-        return entries().stream().filter(entry -> visible(entry, user))
+        var runnable = access == null ? null : access.runnableReports(user);
+        return entries().stream().filter(entry -> runnable == null ? visible(entry, user) : runnable.test(entry.id(), entry.author()))
                 .filter(entry -> nameKey(entry.title() + " " + entry.description()).contains(term))
                 .sorted(Comparator.comparing(Entry::title, String.CASE_INSENSITIVE_ORDER).thenComparingLong(Entry::id))
                 .toList();
@@ -82,24 +91,43 @@ public final class UtrFileStore {
         return readVisible(id, currentUser()).entry();
     }
 
+    public boolean hasDocumentPermissions() { return access != null; }
+
+    public boolean canEdit(Entry entry) { return canEdit(entry, currentUser()); }
+
+    public boolean canEdit(long id) { return canEdit(find(id)); }
+
+    private boolean canEdit(Entry entry, String user) {
+        return access == null ? entry.author().equals(user) : access.canEdit(entry.id(), entry.author(), user);
+    }
+
+    private void requireCreate(String user) {
+        if (access != null && !access.canCreate(user)) {
+            throw new UtrStoreException(FORBIDDEN, "Нет права создавать отчёты UTR");
+        }
+    }
+
     public Opened open(long id) {
         String user = currentUser();
         var stored = readVisible(id, user);
         var document = stored.file().document();
-        boolean author = stored.file().author().equals(user);
+        boolean editable = canEdit(stored.entry(), user);
         try {
             var aliases = compiler.describe(document.query()).stream().map(ColumnMeta::key).collect(Collectors.toSet());
             var reconciled = QueryLayoutReconciler.reconcile(document.layout(), aliases);
             return new Opened(stored.saved(document.withLayout(reconciled.layout())), false, null,
-                    author ? reconciled.missingColumns() : List.of());
+                    editable ? reconciled.missingColumns() : List.of());
         } catch (IllegalArgumentException | org.hibernate.HibernateException invalid) {
-            return new Opened(stored.saved(document), true, author ? invalid.getMessage() : null, List.of());
+            return new Opened(stored.saved(document), true, editable ? invalid.getMessage() : null, List.of());
         }
     }
 
     public Saved create(UtrDocument document, String description, UtrVisibility visibility) {
         String user = currentUser();
-        return locked(() -> save(newId(), user, document, description, visibility));
+        return locked(() -> {
+            requireCreate(user);
+            return save(newId(), user, document, description, visibility);
+        });
     }
 
     public Saved update(long id, String expectedRevision, UtrDocument document, String description,
@@ -107,34 +135,23 @@ public final class UtrFileStore {
         String user = currentUser();
         return locked(() -> {
             var stored = readVisible(id, user);
-            if (!stored.file().author().equals(user)) {
-                throw new UtrStoreException(FORBIDDEN, "Изменять отчёт может только его автор");
+            if (!canEdit(stored.entry(), user)) {
+                throw new UtrStoreException(FORBIDDEN, "Нет права изменять отчёт UTR");
             }
             if (!digest(stored.bytes()).equals(expectedRevision)) {
                 throw new UtrStoreException(CONFLICT, "Отчёт изменён в другом окне");
             }
-            return save(id, user, document, description, visibility);
-        });
-    }
-
-    public Saved copy(long id, String title) {
-        String user = currentUser();
-        return locked(() -> {
-            var original = readVisible(id, user).file();
-            return save(newId(), user, original.document().withTitle(title), original.description(), UtrVisibility.AUTHOR);
-        });
-    }
-
-    public Saved copy(long id, UtrDocument draft, String description) {
-        String user = currentUser();
-        return locked(() -> {
-            readVisible(id, user);
-            return save(newId(), user, draft, description, UtrVisibility.AUTHOR);
+            return save(id, stored.file().author(), document, description, visibility);
         });
     }
 
     public String exportJson(long id) {
-        return new String(readVisible(id, currentUser()).bytes(), UTF_8);
+        String user = currentUser();
+        var stored = readVisible(id, user);
+        if (!stored.file().author().equals(user)) {
+            throw new UtrStoreException(FORBIDDEN, "Экспорт определения доступен только автору");
+        }
+        return new String(stored.bytes(), UTF_8);
     }
 
     public Saved importJson(String json, String title) {
@@ -144,7 +161,10 @@ public final class UtrFileStore {
         }
         var imported = codec.decode(json.getBytes(UTF_8));
         var document = title == null ? imported.document() : imported.document().withTitle(title);
-        return locked(() -> save(newId(), user, document, imported.description(), UtrVisibility.AUTHOR));
+        return locked(() -> {
+            requireCreate(user);
+            return save(newId(), user, document, imported.description(), UtrVisibility.AUTHOR);
+        });
     }
 
     private Saved save(long id, String user, UtrDocument document, String description, UtrVisibility visibility)
@@ -199,7 +219,10 @@ public final class UtrFileStore {
         try {
             if (id < 1 || !ensureDirectory(false)) throw notFound();
             var stored = read(path(id));
-            if (!visible(stored.entry(), user)) throw notFound();
+            var entry = stored.entry();
+            if (!(access == null ? visible(entry, user) : access.runnableReports(user).test(id, entry.author()))) {
+                throw notFound();
+            }
             return stored;
         } catch (IOException error) {
             throw new UtrStoreException(IO, "Не удалось прочитать файл UTR", error);

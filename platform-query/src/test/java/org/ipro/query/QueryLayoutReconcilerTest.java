@@ -44,6 +44,16 @@ class QueryLayoutReconcilerTest {
     }
 
     @Test
+    void unknownOptionsAreOpaqueAndAreNotTreatedAsColumnAliases() {
+        var layout = new GridViewState(List.of(), List.of(), null, null,
+                Map.of("query.future", "not-an-alias:payload,other", "extension", "{opaque}", "query.sort", "gone:ASC"));
+        var result = QueryLayoutReconciler.reconcile(layout, Set.of());
+        assertThat(result.missingColumns()).containsExactly("gone");
+        assertThat(result.layout().options()).containsOnly(
+                Map.entry("query.future", "not-an-alias:payload,other"), Map.entry("extension", "{opaque}"));
+    }
+
+    @Test
     void layoutWithoutMissingAliasesStaysAsIs() {
         var layout = new GridViewState(List.of(new ColumnPath.Spec("date", "Дата")), List.of(), null,
                 condition("date"), Map.of("query.sort", "date:DESC"));

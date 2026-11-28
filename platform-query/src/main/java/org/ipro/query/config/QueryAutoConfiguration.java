@@ -129,13 +129,21 @@ public class QueryAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public org.ipro.query.QueryMaterializationQuota queryMaterializationQuota(
+            @Value("${app.query.materialization.max-retained-results-per-user:4}") int maxResultsPerUser) {
+        return new org.ipro.query.QueryMaterializationQuota(maxResultsPerUser);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public org.ipro.query.ReportProjectionReads reportProjectionReads(
             EntityManager entityManager,
             org.springframework.transaction.PlatformTransactionManager transactions,
             ReportQueryGuard guard, RlsCurrentUser currentUser, RlsFilterActivator rls,
-            ReportRunQuota quota, @Value("${app.query.in-memory.max-rows:30000}") int inMemoryLimit) {
+            ReportRunQuota quota, @Value("${app.query.in-memory.max-rows:30000}") int inMemoryLimit,
+            org.ipro.query.QueryMaterializationQuota retainedResults) {
         return new org.ipro.query.ReportProjectionReads(entityManager, transactions, guard, currentUser,
-                rls, quota, inMemoryLimit);
+                rls, quota, inMemoryLimit, retainedResults);
     }
 
 
@@ -169,9 +177,11 @@ public class QueryAutoConfiguration {
                                                    RlsCurrentUser currentUser,
                                                    EntityManagerFactory entityManagerFactory,
                                                    ObjectMapper objectMapper,
-                                                   @Value("${ipro.report.rls-org-dimension:BRANCH}") String rlsOrgDimension) {
+                                                   @Value("${ipro.report.rls-org-dimension:BRANCH}") String rlsOrgDimension,
+                                                   @Value("${app.query.parameter-zone:}") String parameterZone) {
         return new ReportParamResolver(refresher, accessService, currentUser,
-            entityManagerFactory.unwrap(SessionFactoryImplementor.class), objectMapper, rlsOrgDimension);
+            entityManagerFactory.unwrap(SessionFactoryImplementor.class), objectMapper, rlsOrgDimension,
+            parameterZone.isBlank() ? java.time.ZoneId.systemDefault() : java.time.ZoneId.of(parameterZone));
     }
 
     @Bean

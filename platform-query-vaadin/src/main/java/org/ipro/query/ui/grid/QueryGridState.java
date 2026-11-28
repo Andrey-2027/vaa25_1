@@ -29,12 +29,14 @@ import java.util.Set;
  */
 public record QueryGridState(List<Column> columns, Set<String> hidden, List<Sort> sort, FilterNode filter,
                              List<String> groupLevels, List<Aggregate> groupAggregates,
-                             Map<String, FooterAggregateKind> totals) {
+                             Map<String, FooterAggregateKind> totals, Map<String, String> extraOptions) {
     public static final String OPTION_SORT = "query.sort";
     public static final String OPTION_GROUP = "query.group";
     public static final String OPTION_GROUP_AGGREGATES = "query.groupAgg";
     public static final String OPTION_TOTALS = "query.totals";
     public static final String OPTION_HIDDEN = "query.hidden";
+    private static final Set<String> KNOWN_OPTIONS = Set.of(OPTION_SORT, OPTION_GROUP,
+            OPTION_GROUP_AGGREGATES, OPTION_TOTALS, OPTION_HIDDEN);
 
     /** Наибольшая вложенность группировки (UX-8). */
     public static final int MAX_GROUP_LEVELS = 3;
@@ -70,14 +72,24 @@ public record QueryGridState(List<Column> columns, Set<String> hidden, List<Sort
         groupLevels = List.copyOf(groupLevels == null ? List.of() : groupLevels);
         groupAggregates = List.copyOf(groupAggregates == null ? List.of() : groupAggregates);
         totals = Map.copyOf(totals == null ? Map.of() : totals);
+        var extras = new LinkedHashMap<String, String>(extraOptions == null ? Map.of() : extraOptions);
+        KNOWN_OPTIONS.forEach(extras::remove);
+        extraOptions = Map.copyOf(extras);
+    }
+
+    /** Compatibility constructor for existing callers; unknown options are retained when reading a view. */
+    public QueryGridState(List<Column> columns, Set<String> hidden, List<Sort> sort, FilterNode filter,
+                          List<String> groupLevels, List<Aggregate> groupAggregates,
+                          Map<String, FooterAggregateKind> totals) {
+        this(columns, hidden, sort, filter, groupLevels, groupAggregates, totals, Map.of());
     }
 
     public QueryGridState withFilter(FilterNode value) {
-        return new QueryGridState(columns, hidden, sort, value, groupLevels, groupAggregates, totals);
+        return new QueryGridState(columns, hidden, sort, value, groupLevels, groupAggregates, totals, extraOptions);
     }
 
     public QueryGridState withTotals(Map<String, FooterAggregateKind> value) {
-        return new QueryGridState(columns, hidden, sort, filter, groupLevels, groupAggregates, value);
+        return new QueryGridState(columns, hidden, sort, filter, groupLevels, groupAggregates, value, extraOptions);
     }
 
     /** Состояние в формате видов. Один и тот же JSON читают «Виды» списка и документ UTR. */
@@ -86,7 +98,7 @@ public record QueryGridState(List<Column> columns, Set<String> hidden, List<Sort
         for (Column column : columns) {
             specs.add(new ColumnPath.Spec(column.alias(), column.title(), column.width(), null, null));
         }
-        Map<String, String> options = new LinkedHashMap<>();
+        Map<String, String> options = new LinkedHashMap<>(extraOptions);
         put(options, OPTION_SORT, sort.stream()
                 .map(item -> item.alias() + ":" + (item.descending() ? "DESC" : "ASC")).toList());
         put(options, OPTION_GROUP, groupLevels);
@@ -127,9 +139,11 @@ public record QueryGridState(List<Column> columns, Set<String> hidden, List<Sort
             FooterAggregateKind kind = parse(FooterAggregateKind.class, pair[1]);
             if (kind != null) totals.put(pair[0], kind);
         }
+        var extras = new LinkedHashMap<>(options);
+        KNOWN_OPTIONS.forEach(extras::remove);
         return new QueryGridState(columns, new LinkedHashSet<>(split(options.get(OPTION_HIDDEN))), sort,
                 view.userFilterOrLegacy(), split(options.get(OPTION_GROUP)).stream().distinct()
-                        .limit(MAX_GROUP_LEVELS).toList(), aggregates, totals);
+                        .limit(MAX_GROUP_LEVELS).toList(), aggregates, totals, extras);
     }
 
     private static void put(Map<String, String> options, String key, List<String> values) {

@@ -5,6 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.ipro.telemetry.api.ErrorDetails;
+import org.ipro.telemetry.api.ErrorOccurrences;
+import org.ipro.telemetry.api.OperationDetails;
+import org.ipro.telemetry.api.OperationDetails.Node;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
@@ -16,6 +20,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * </pre>
  * При {@code includeSql=true} (L2-трасса) в каждый фрейм добавляется
  * список выполненных SQL: {"sql":[{"text":"select ..","ms":..},...]}.
+ * В версии 2 sqlCount/sqlTotalMs/sqlMaxMs относятся ко всему поддереву;
+ * ownSql* хранят только SQL самого узла. Поля старой формы сохранены для UI.
  */
 public final class TreeJsonRenderer {
 
@@ -29,53 +35,113 @@ public final class TreeJsonRenderer {
     }
 
     public static String render(Operation operation, boolean includeSql) {
+        return render(OperationDetailsCalculator.calculate(operation), includeSql, operation.errorDetails(), operation.occurrence());
+    }
+
+    static String render(OperationDetails details, boolean includeSql, ErrorDetails error,
+                         ErrorOccurrences.Reference occurrence) {
         try {
-            return mapper.writeValueAsString(toMap(operation, includeSql));
+            int limit = details.sqlCapture() == null ? org.ipro.telemetry.api.TraceLimits.DEFAULT.payloadBytes()
+                    : details.sqlCapture().maxPayloadBytes();
+            boolean[] shortened = {false};
+            Map<String, Object> map = toMap(details.root(), includeSql, limit, shortened);
+            map.put("schemaVersion", details.schemaVersion());
+            map.put("operationId", details.operationId());
+            map.put("traceId", details.traceId());
+            if (occurrence != null) {
+                map.put("occurrenceId", occurrence.occurrenceId());
+                map.put("occurredAt", occurrence.occurredAt().toString());
+            }
+            map.put("user", bounded(details.user(), 256, shortened));
+            map.put("sessionId", bounded(details.sessionId(), 256, shortened));
+            map.put("errorMessage", bounded(details.errorMessage(), 4000, shortened));
+            if (error != null) map.put("errorDetails", error);
+            map.put("startedAt", details.startedAt() == null ? null : details.startedAt().toString());
+            map.put("instanceId", bounded(details.origin().instanceId(), 256, shortened));
+            map.put("runId", bounded(details.origin().runId(), 256, shortened));
+            map.put("build", bounded(details.origin().build(), 256, shortened));
+            map.put("droppedFrames", details.droppedFrames());
+            map.put("complete", details.complete());
+            map.put("limitations", details.limitations());
+            if (includeSql && details.sqlCapture() != null) {
+                var capture = details.sqlCapture();
+                Map<String, Object> saved = new LinkedHashMap<>();
+                saved.put("capturedExecutions", capture.capturedExecutions());
+                saved.put("capturedIntervals", capture.capturedIntervals());
+                saved.put("capturedTexts", capture.capturedTexts());
+                saved.put("droppedExecutions", capture.droppedExecutions());
+                saved.put("truncatedTexts", capture.truncatedTexts());
+                saved.put("payloadTruncated", capture.payloadTruncated());
+                saved.put("maxPayloadBytes", limit); map.put("sqlCapture", saved);
+            }
+            return TracePayloadWriter.write(mapper, map, limit, shortened[0]);
         } catch (Exception e) {
             return "{\"error\":\"tree json failed\"}";
         }
     }
 
-    private static Map<String, Object> toMap(Frame frame, boolean includeSql) {
+    private static Map<String, Object> toMap(Node node, boolean includeSql, int limit, boolean[] shortened) {
         Map<String, Object> map = new LinkedHashMap<>();
-        map.put("name", frame.getName());
-        map.put("durationMs", round(frame.getDurationNanos() / 1_000_000.0));
-        map.put("sqlCount", frame.getSqlCount());
-        map.put("sqlTotalMs", round(frame.getSqlTotalNanos() / 1_000_000.0));
-        map.put("sqlMaxMs", round(frame.getSqlMaxNanos() / 1_000_000.0));
-        map.put("failed", frame.isFailed());
-        if (frame instanceof Operation operation) {
-            map.put("user", operation.getUser());
-            map.put("traceId", operation.getTraceId());
-            map.put("droppedFrames", operation.getDroppedFrames());
-            String entityData = operation.getContextValue(MdcKeys.ENTITY_DATA);
-            if (entityData != null) {
-                try {
-                    map.put("entityData", mapper.readTree(entityData));
-                } catch (Exception e) {
-                    map.put("entityData", entityData);
-                }
+        map.put("spanId", node.spanId());
+        map.put("parentSpanId", node.parentSpanId());
+        map.put("name", bounded(node.name(), 256, shortened));
+        if (!node.context().isEmpty()) {
+            Map<String, String> context = new LinkedHashMap<>();
+            node.context().forEach((key, value) -> {
+                if (context.size() >= 32 || key.length() > 128) { shortened[0] = true; return; }
+                context.put(key, bounded(value, 1024, shortened));
+            });
+            map.put("context", context);
+        }
+        map.put("startMs", node.startMs());
+        map.put("durationMs", node.durationMs());
+        map.put("selfMs", node.selfMs());
+        map.put("ownSqlCount", node.ownSql().count());
+        map.put("ownSqlTotalMs", node.ownSql().totalMs());
+        map.put("ownSqlMaxMs", node.ownSql().maxMs());
+        map.put("sqlCount", node.sql().count());
+        map.put("sqlTotalMs", node.sql().totalMs());
+        map.put("sqlMaxMs", node.sql().maxMs());
+        map.put("failed", node.failed());
+        map.put("complete", node.complete());
+        map.put("limitations", node.limitations());
+        if (node.entityData() != null) {
+            if (node.entityData().length() > limit / 8) {
+                shortened[0] = true;
+            } else {
+            try {
+                map.put("entityData", mapper.readTree(node.entityData()));
+            } catch (Exception e) {
+                map.put("entityData", node.entityData());
+            }
             }
         }
-        if (includeSql && !frame.getTraceSqls().isEmpty()) {
+        if (includeSql && !node.statements().isEmpty()) {
             List<Map<String, Object>> sqls = new ArrayList<>();
-            for (SqlRecord record : frame.getTraceSqls()) {
+            for (var statement : node.statements()) {
                 Map<String, Object> sqlMap = new LinkedHashMap<>();
-                sqlMap.put("text", record.sql());
-                sqlMap.put("ms", round(record.executionNanos() / 1_000_000.0));
+                sqlMap.put("text", statement.text());
+                sqlMap.put("ms", statement.durationMs());
+                sqlMap.put("startMs", statement.startMs()); sqlMap.put("endMs", statement.endMs());
+                sqlMap.put("executionId", statement.executionId()); sqlMap.put("batch", statement.batch());
+                sqlMap.put("textTruncated", statement.textTruncated()); sqlMap.put("limitations", statement.limitations());
+                if (statement.templateKey() != null) sqlMap.put("templateKey", statement.templateKey());
                 sqls.add(sqlMap);
             }
             map.put("sql", sqls);
         }
         List<Map<String, Object>> children = new ArrayList<>();
-        for (Frame child : frame.getChildren()) {
-            children.add(toMap(child, includeSql));
+        for (Node child : node.children()) {
+            children.add(toMap(child, includeSql, limit, shortened));
         }
         map.put("children", children);
         return map;
     }
 
-    private static double round(double value) {
-        return Math.round(value * 100.0) / 100.0;
+    private static String bounded(String text, int length, boolean[] shortened) {
+        String value = SqlCaptureBudget.truncate(text, length);
+        if (text != null && value.length() != text.length()) shortened[0] = true;
+        return value;
     }
+
 }

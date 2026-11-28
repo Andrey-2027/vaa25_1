@@ -57,6 +57,9 @@ public final class FormEntitySelection implements EntitySelection {
                 .toList();
         EntityField<HasDisplayName> field = new EntityField<>(label,
                 term -> (List<HasDisplayName>) (List) lookup.search(entityClass, searchFields, term, 20));
+        field.setWidth("24rem");
+        field.setMaxWidth("100%");
+        field.setInputWidth("100%");
         field.setSelectionFormFactory(onSelect ->
                 (SelectionForm<HasDisplayName>) (SelectionForm) assembler.assemble((Class) entityClass, (Consumer) onSelect));
         return new Field() {

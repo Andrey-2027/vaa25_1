@@ -16,7 +16,9 @@ public final class QueryReadRefusedException extends IllegalStateException {
         /** Права пользователя изменились во время чтения. */
         ACCESS_CHANGED,
         /** Запрос или его результат недоступны пользователю (guard, C5, RLS). */
-        ACCESS_DENIED
+        ACCESS_DENIED,
+        /** Too many materialized results are still held by open forms. */
+        MATERIALIZATION_LIMIT
     }
 
     private final Reason reason;

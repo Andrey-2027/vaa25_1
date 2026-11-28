@@ -31,11 +31,11 @@ public final class VisualQueryParameterRuntime {
                         else if (!type.isInstance(value)) throw new IllegalArgumentException("Параметр " + parameter.name() + " требует " + type.getSimpleName());
                     } catch (ClassNotFoundException unknown) { throw new IllegalArgumentException("Неизвестный тип параметра: " + expected, unknown); }
                 }
-                result.put(parameter.name(), value);
             }
+            result.put(parameter.name(), value);
         }
         values.keySet().stream().filter(name -> definitions == null || definitions.stream().noneMatch(p -> p.name().equals(name)))
                 .forEach(name -> { throw new IllegalArgumentException("Параметр не объявлен в visual query: " + name); });
-        return Map.copyOf(result);
+        return java.util.Collections.unmodifiableMap(result);
     }
 }

@@ -6,6 +6,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 /** Shared isolated context only; deliberately contains no inherited test scenarios. */
 @SpringBootTest(properties = {
@@ -21,6 +23,24 @@ import org.springframework.transaction.annotation.Transactional;
 @Transactional
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 public abstract class PermissionIntegrationSupport {
+    /** Optional acceptance run, strictly confined to a disposable local database. */
+    @DynamicPropertySource
+    static void acceptanceDatabase(DynamicPropertyRegistry properties) {
+        String url = System.getenv("PERMISSIONS_ACCEPTANCE_URL");
+        if (url == null || url.isBlank()) return;
+        if (!url.matches("jdbc:postgresql://(localhost|127\\.0\\.0\\.1):[0-9]+/permissions_accept_[a-z0-9_]+")) {
+            throw new IllegalArgumentException("Acceptance requires a disposable local permissions_accept_ database");
+        }
+        properties.add("spring.datasource.url", () -> url);
+        properties.add("spring.datasource.username", () -> System.getenv("PERMISSIONS_ACCEPTANCE_USER"));
+        properties.add("spring.datasource.password", () -> System.getenv("PERMISSIONS_ACCEPTANCE_PASSWORD"));
+        properties.add("spring.datasource.driver-class-name", () -> "org.postgresql.Driver");
+        properties.add("spring.jpa.database-platform", () -> "org.hibernate.dialect.PostgreSQLDialect");
+        properties.add("spring.jpa.defer-datasource-initialization", () -> "true");
+        properties.add("spring.sql.init.mode", () -> "always");
+        properties.add("spring.sql.init.schema-locations", () -> "classpath:permissions-acceptance-postgresql.sql");
+    }
+
     private UI previousUi;
     @BeforeEach void bindUi() { previousUi = UI.getCurrent(); UI.setCurrent(new UI()); }
     @AfterEach void unbindUi() { UI.setCurrent(previousUi); }

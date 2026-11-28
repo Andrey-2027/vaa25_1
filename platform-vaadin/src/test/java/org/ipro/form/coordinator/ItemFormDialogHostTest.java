@@ -145,7 +145,7 @@ class ItemFormDialogHostTest {
         assertThat(dialog.getFooter().getElement().getChildren().count()).isZero();
         assertThat(dialog.getWidth()).isEqualTo("800px");
         assertThat(dialog.getHeight()).isEqualTo("600px");
-        assertThat(dialog.getHeaderTitle()).startsWith("Создание: Сущность");
+        assertThat(dialog.getHeaderTitle()).isEqualTo("Entity (создание)");
     }
 
     // 2 ------------------------------------------------------------------------------------
@@ -288,5 +288,41 @@ class ItemFormDialogHostTest {
         assertThat(bar.hasCommand(org.ipro.form.builder.ListUiCommand.DEVELOPMENT.id())).isTrue();
         assertThat(bar.hasCommand(org.ipro.form.action.ActionId.of("item.history"))).isTrue();
         assertThat(bar.command(org.ipro.form.action.CrudAction.COPY_LINK.id()).button()).isNull();
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void writeKeepsDialogOpenUpdatesTitleAndCloseUsesExistingGuard() {
+        var dialog = openNewCard();
+        var form = (ItemForm<Entity>) dialog.getBody().getChildren().filter(ItemForm.class::isInstance)
+            .findFirst().orElseThrow();
+        var bar = CommandBar.forForm(form);
+        when(((FormSaveHandler) saves).save(any())).thenAnswer(call -> {
+            Entity persisted = new Entity();
+            persisted.setId(42L);
+            persisted.title = form.getEntity().title;
+            form.applyPersistedEntity(persisted);
+            form.commitSnapshot();
+            return new FormSaveResult.Success<>(persisted);
+        });
+        title.setValue("Записанная правка");
+
+        bar.command(ActionId.of("item.write")).button().click();
+        assertThat(dialog.isOpened()).isTrue();
+        assertThat(dialog.getHeaderTitle()).isEqualTo("#42 (Entity)");
+        assertThat(saved).hasSize(1);
+        assertThat(form.isDirty()).isFalse();
+
+        title.setValue("Следующая правка");
+        bar.command(ActionId.of("item.close")).button().click();
+        var question = openedQuestion().orElseThrow();
+        ComponentUtil.fireEvent(question, new ConfirmDialog.CancelEvent(question, true));
+        assertThat(dialog.isOpened()).isTrue();
+        assertThat(title.getValue()).isEqualTo("Следующая правка");
+        bar.command(ActionId.of("item.close")).button().click();
+        var again = openedQuestion().orElseThrow();
+        ComponentUtil.fireEvent(again, new ConfirmDialog.RejectEvent(again, true));
+        assertThat(dialog.isOpened()).isFalse();
+        assertThat(saved).hasSize(1);
     }
 }

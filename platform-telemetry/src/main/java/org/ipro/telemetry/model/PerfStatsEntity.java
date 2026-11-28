@@ -11,8 +11,7 @@ import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 
 /**
- * L0-агрегаты за окно (метод / нормализованный SQL): count, total, avg,
- * min, max, p95. Строка = один снапшот одного счётчика за окно.
+ * L0-агрегаты за окно. Новые поля допускают null для старых строк.
  */
 @Entity
 @Table(name = "perf_stats",
@@ -49,6 +48,39 @@ public class PerfStatsEntity {
 
     @Column(name = "p95_ms")
     private double p95Ms;
+
+    @Column(name = "metrics_version")
+    private Integer metricsVersion;
+
+    @Column(name = "metric_scope", length = 16)
+    private String scope;
+
+    @Column(name = "threshold_ms")
+    private Long thresholdMs;
+
+    @Column(name = "slow_count")
+    private Long slowCount;
+
+    @Column(name = "error_count")
+    private Long errorCount;
+
+    @Column(name = "own_total_ms")
+    private Double ownTotalMs;
+
+    @Column(name = "window_end")
+    private Instant windowEnd;
+
+    @Column(name = "partial_window")
+    private Boolean partialWindow;
+
+    @Column(name = "instance_id")
+    private String instanceId;
+
+    @Column(name = "run_id")
+    private String runId;
+
+    @Column(name = "build")
+    private String build;
 
     public Long getId() {
         return id;

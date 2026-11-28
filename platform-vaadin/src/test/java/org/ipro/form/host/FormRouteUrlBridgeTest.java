@@ -62,6 +62,61 @@ class FormRouteUrlBridgeTest {
     }
 
     @Test
+    void applicationPagesKeepHistoryAndNeverGoThroughTheEntityFormEntry() {
+        var pages = new ArrayList<String>();
+        bridge.installPageEntryPoint(address -> address.startsWith("/reports"), pages::add);
+        workspace.active = "home";
+        bridge.install("/", this::enter);
+        bridge.tabAddressed("report-one", "/reports?id=1");
+        workspace.becomeActive("report-one");
+        bridge.tabAddressed("report-two", "/reports?id=2");
+        workspace.becomeActive("report-two");
+        assertThat(history.pushed).containsExactly("/reports?id=1", "/reports?id=2");
+        history.forgetWhatHappenedWhilePreparingTheCase();
+        history.goBackOrForward("/reports?id=1");
+        assertThat(pages).containsExactly("/reports?id=1");
+        assertThat(entries).isEmpty();
+        assertThat(history.pushed).isEmpty();
+        assertThat(history.replaced).isEmpty();
+    }
+
+    @Test
+    void savingTheActivePageReplacesItsDraftAddressAndHistoryDoesNotEcho() {
+        bridge.installPageEntryPoint(address -> address.startsWith("/reports"), address -> {
+            workspace.becomeActive("report");
+            bridge.tabAddressChanged("report", "/reports?id=1", true);
+        });
+        workspace.active = "home";
+        bridge.install("/", this::enter);
+        bridge.tabAddressed("report", "/reports?draft=one");
+        workspace.becomeActive("report");
+        history.forgetWhatHappenedWhilePreparingTheCase();
+        bridge.tabAddressChanged("report", "/reports?id=1", true);
+        assertThat(history.replaced).containsExactly("/reports?id=1");
+        assertThat(history.pushed).isEmpty();
+        history.forgetWhatHappenedWhilePreparingTheCase();
+        history.goBackOrForward("/reports?draft=one");
+        assertThat(history.pushed).isEmpty();
+        assertThat(history.replaced).isEmpty();
+    }
+
+    @Test
+    void pageAddressesAreOptInAndClosingThemReleasesTheAddress() {
+        workspace.active = "home";
+        bridge.install("/", this::enter);
+        bridge.tabAddressed("page", "/reports?id=1");
+        workspace.becomeActive("page");
+        assertThat(history.pushed).isEmpty();
+        bridge.installPageEntryPoint(address -> address.startsWith("/reports"), address -> { });
+        bridge.tabAddressChanged("page", "/reports?id=1");
+        workspace.close("page");
+        history.forgetWhatHappenedWhilePreparingTheCase();
+        workspace.becomeActive("page");
+        assertThat(history.pushed).isEmpty();
+        assertThat(history.replaced).isEmpty();
+    }
+
+    @Test
     void coldOpenOfAnAddressKeepsTheAddressItWasOpenedWith() {
         workspace.active = "home";
         bridge.install("/records/nomenclature/42", this::enter);
@@ -636,6 +691,8 @@ class FormRouteUrlBridgeTest {
 
     /** Рабочая область: активная вкладка, открытые вкладки, активации и подписчики. */
     private static final class FakeWorkspace implements WorkspaceGateway {
+        @Override
+        public void updateTitle(String entryId, String title) { }
 
         private final List<Consumer<String>> listeners = new ArrayList<>();
         private final List<Consumer<String>> closedListeners = new ArrayList<>();

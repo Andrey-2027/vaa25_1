@@ -1,0 +1,138 @@
+.permission-workspace,
+.permission-workspace-split,
+.permission-workspace-main,
+.permission-workspace-subjects,
+.permission-workspace-pages,
+.permission-workspace-page {
+  min-height: 0;
+}
+.permission-workspace,
+.permission-workspace-main { overflow: hidden; }
+.permission-workspace-subjects { min-width: 220px; }
+.permission-workspace-main { min-width: 300px; }
+.permission-workspace-pages { overflow: auto; scrollbar-gutter: stable; }
+.permission-workspace-page { overflow: auto; scrollbar-gutter: stable; }
+.permission-workspace-header,
+.permission-workspace-identity,
+.permission-workspace-chips { align-items: center; flex-wrap: wrap; }
+.permission-workspace-identity h3 { margin: 0; overflow-wrap: anywhere; }
+#permission-subject-type { color: var(--lumo-secondary-text-color); }
+.permission-workspace-chip { max-width: 100%; height: auto; min-height: var(--lumo-size-xs); }
+.permission-workspace-chip::part(label) { white-space: normal; overflow-wrap: anywhere; }
+.permission-workspace-notice { padding: var(--lumo-space-xs) var(--lumo-space-s); background: var(--lumo-primary-color-10pct); border-radius: var(--lumo-border-radius-m); }
+.permission-workspace-error { color: var(--lumo-error-text-color); }
+.permission-section-tools { align-items: center; gap: var(--lumo-space-s); }
+.permission-section-tools > vaadin-tabs { min-width: 0; }
+.permission-section-tools > vaadin-button { flex-shrink: 0; }
+.permission-workspace-sources {
+  max-height: 25%; min-height: 0; overflow: hidden; box-sizing: border-box;
+  gap: var(--lumo-space-xs, 4px);
+  padding: var(--lumo-space-xs, 4px) var(--lumo-space-s, 8px);
+  border: 1px solid var(--lumo-contrast-20pct, #cbd5e1);
+  border-radius: var(--lumo-border-radius-m, 4px);
+}
+.permission-sources-header { align-items: center; min-height: 0; }
+.permission-sources-header h4 { margin: 0; overflow-wrap: anywhere; }
+.permission-sources-list { min-height: 0; overflow: auto; gap: var(--lumo-space-xs, 4px); }
+.permission-source-group { flex-shrink: 0; gap: var(--lumo-space-xs, 4px); }
+.permission-source-group > vaadin-horizontal-layout { align-items: center; flex-wrap: wrap; }
+.permission-cell { align-items: center; justify-content: center; padding: 5px; }
+.permission-matrix .permission-cell,
+.permission-scope-editor vaadin-grid .permission-cell { width: 100%; box-sizing: border-box; }
+.permission-cell vaadin-checkbox { margin: 0; }
+.permission-cell vaadin-checkbox { cursor: pointer; }
+.permission-cell-inherited vaadin-checkbox::part(checkbox) {
+  outline: 1px dashed var(--lumo-secondary-text-color, #637386); outline-offset: 3px;
+}
+.permission-cell-only-inherited vaadin-checkbox::part(checkbox) {
+  background: var(--lumo-contrast-50pct, #73879c); border-color: var(--lumo-secondary-text-color, #637386);
+}
+.permission-cell-dirty vaadin-checkbox::part(checkbox) {
+  box-shadow: 0 0 0 2px var(--lumo-primary-color, #2563eb);
+}
+.permission-cell-unsupported { color: var(--lumo-secondary-text-color, #637386); }
+.permission-matrix { min-height: 0; overflow: hidden; }
+.permission-matrix-filters { align-items: center; gap: var(--lumo-space-xs, 4px); }
+.permission-matrix-filters vaadin-button { border-radius: var(--lumo-border-radius-m, 4px); }
+.permission-operation-header { line-height: 1.2; white-space: normal; }
+.permission-scope-links { align-items: center; flex-wrap: wrap; gap: var(--lumo-space-xs, 4px); }
+.permission-matrix-reports { gap: 0; font-size: var(--lumo-font-size-s, 12px); }
+.permission-scope-browser, .permission-scope-host { min-width: 0; min-height: 0; overflow: hidden; }
+.permission-scope-editor { min-width: 0; min-height: 0; overflow: auto; gap: var(--lumo-space-xs); }
+.permission-scope-editor > span { flex-shrink: 0; }
+.permission-scope-editor > :last-child { min-height: 10em; }
+.permission-scope-navigation { min-height: 0; max-width: 35%; }
+.permission-scope-navigation vaadin-text-field { width: 100%; }
+.permission-scope-list { min-height: 0; overflow: auto; gap: var(--lumo-space-xs); }
+.permission-scope-list vaadin-button { flex-shrink: 0; height: auto; min-height: var(--lumo-size-s); }
+.permission-scope-list vaadin-button::part(label) { white-space: normal; overflow-wrap: anywhere; }
+.permission-scope-list vaadin-button[aria-pressed="true"] { background: var(--lumo-primary-color-10pct); color: var(--lumo-primary-text-color); }
+#permission-area { max-width: 100%; }
+.permission-area-line { gap: var(--lumo-space-s, 8px); align-items: center; }
+.permission-area-line > span { flex-shrink: 0; }
+.permission-area-line #permission-area { flex-shrink: 1; }
+.permission-draft-identity { min-width: 0; flex-wrap: wrap; align-items: baseline; gap: 0.35em; }
+.permission-draft-identity > :first-child::after { content: " ·"; }
+.permission-draft-outcome { font-size: var(--lumo-font-size-s, 12px); color: var(--lumo-secondary-text-color); overflow-wrap: anywhere; }
+#permission-roles-list vaadin-item { white-space: normal; overflow-wrap: anywhere; }
+.permission-scope-global-line { align-items: center; }
+.permission-scope-global-line .permission-cell { align-self: center; }
+.permission-scope-description { flex-shrink: 0; }
+.permission-scope-description::part(content) { max-height: 12em; overflow: auto; }
+.permission-summary { min-height: 0; overflow: auto; }
+.permission-summary h3 { margin: 0; }
+.permission-summary > * { flex-shrink: 0; }
+.permission-summary-changes { width: 100%; height: 20em; min-height: 10em; }
+.permission-summary > vaadin-details { width: 100%; }
+.permission-summary vaadin-details::part(content) { max-height: 16em; overflow: auto; }
+.permission-draft-block { box-sizing: border-box; padding: var(--lumo-space-s); margin-block: var(--lumo-space-xs); border: 1px solid var(--lumo-contrast-20pct); border-radius: var(--lumo-border-radius-m); gap: var(--lumo-space-xs); white-space: normal; }
+.permission-draft-header { align-items: flex-start; }
+.permission-draft-header > vaadin-vertical-layout { min-width: 0; }
+.permission-draft-header vaadin-button { flex-shrink: 0; }
+.permission-draft-area, .permission-draft-dependency { font-size: var(--lumo-font-size-s); color: var(--lumo-secondary-text-color); }
+.permission-draft-title { font-weight: 600; overflow-wrap: anywhere; }
+.permission-draft-operation { flex-wrap: wrap; align-items: center; gap: var(--lumo-space-s); }
+.permission-draft-operation > span:first-child { flex: 1; min-width: 10em; }
+.permission-draft-add, .permission-draft-remove { font-weight: 500; }
+
+/* Keep the workspace readable when the global Windows skin uses fixed light surfaces. */
+html[theme~="dark"] .permission-workspace {
+  --lumo-base-color: hsl(214, 35%, 16%);
+  --lumo-body-text-color: hsl(214, 100%, 98%);
+  --lumo-secondary-text-color: hsl(214, 20%, 75%);
+  --vaadin-input-field-background: hsl(214, 28%, 20%);
+  --vaadin-input-field-value-color: var(--lumo-body-text-color);
+  color: var(--lumo-body-text-color);
+}
+html[theme~="dark"] .permission-workspace vaadin-button,
+html[theme~="dark"] .permission-workspace vaadin-button[data-cb-view] {
+  background: var(--lumo-base-color) !important;
+  border-color: var(--lumo-contrast-30pct) !important;
+  color: var(--lumo-body-text-color); box-shadow: none;
+}
+html[theme~="dark"] .permission-workspace vaadin-button:hover {
+  background: var(--lumo-primary-color-10pct) !important;
+}
+html[theme~="dark"] .permission-workspace .ipro-command-bar [data-cb-row] > vaadin-button[data-cb-command] {
+  background: var(--lumo-base-color) !important; box-shadow: none !important;
+}
+html[theme~="dark"] .permission-workspace .ipro-command-bar [data-cb-row] > vaadin-button[data-cb-command]:hover:not([disabled]) {
+  background: var(--lumo-primary-color-10pct) !important;
+}
+html[theme~="dark"] .permission-workspace vaadin-button::part(label) { color: var(--lumo-body-text-color); }
+html[theme~="dark"] .permission-workspace :is(vaadin-text-field, vaadin-combo-box)::part(input-field) {
+  background: var(--vaadin-input-field-background); color: var(--lumo-body-text-color);
+}
+html[theme~="dark"] .permission-workspace :is(vaadin-grid, vaadin-tree-grid),
+html[theme~="dark"] .permission-workspace vaadin-popover::part(overlay) {
+  background: var(--lumo-base-color); color: var(--lumo-body-text-color);
+  border-color: var(--lumo-contrast-30pct);
+}
+html[theme~="dark"] .permission-workspace :is(vaadin-grid, vaadin-tree-grid)::part(header-cell),
+html[theme~="dark"] .permission-workspace :is(vaadin-grid, vaadin-tree-grid)::part(body-cell) {
+  background: var(--lumo-base-color); color: var(--lumo-body-text-color);
+  border-color: var(--lumo-contrast-20pct);
+}
+html[theme~="dark"] .permission-workspace :is(vaadin-grid, vaadin-tree-grid)::part(selected-row-cell) {
+  background: var(--lumo-primary-color-10pct) !important;
+}

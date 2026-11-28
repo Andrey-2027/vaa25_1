@@ -60,9 +60,10 @@ class public org.ipro.report.render.ReportRenderException
 
 enum public final org.ipro.report.catalog.ReportEngineType
   extends java.lang.Enum<org.ipro.report.catalog.ReportEngineType>
-  enum-constants [JR, UNIDR]
+  enum-constants [JR, UNIDR, UTR]
   field public static final org.ipro.report.catalog.ReportEngineType JR = enum-constant
   field public static final org.ipro.report.catalog.ReportEngineType UNIDR = enum-constant
+  field public static final org.ipro.report.catalog.ReportEngineType UTR = enum-constant
   method public static org.ipro.report.catalog.ReportEngineType valueOf(java.lang.String)
   method public static org.ipro.report.catalog.ReportEngineType[] values()
 
@@ -80,9 +81,10 @@ enum public final org.ipro.report.render.ReportExportFormat
 
 enum public static final org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget
   extends java.lang.Enum<org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget>
-  enum-constants [INFO, UNIDR_EDITOR]
+  enum-constants [INFO, UNIDR_EDITOR, UTR_EDITOR]
   field public static final org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget INFO = enum-constant
   field public static final org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget UNIDR_EDITOR = enum-constant
+  field public static final org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget UTR_EDITOR = enum-constant
   method public static org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget valueOf(java.lang.String)
   method public static org.ipro.report.catalog.ReportEngineCapabilities$OpenTarget[] values()
 
@@ -90,6 +92,11 @@ interface public abstract interface org.ipro.report.catalog.ReportCatalogContrib
   method public abstract java.util.List<org.ipro.report.catalog.ReportCatalogItem> findAll(java.lang.String, boolean)
   method public abstract org.ipro.report.catalog.ReportCatalogItem find(java.lang.Long)
   method public abstract org.ipro.report.catalog.ReportEngineType type()
+
+interface public abstract interface org.ipro.report.catalog.ReportDocumentAccess
+  method public abstract boolean canCreate(java.lang.String)
+  method public abstract boolean canEdit(long, java.lang.String, java.lang.String)
+  method public abstract java.util.function.BiPredicate<java.lang.Long, java.lang.String> runnableReports(java.lang.String)
 
 interface public abstract interface org.ipro.report.render.JasperExporter
   method public abstract byte[] export(net.sf.jasperreports.engine.JasperPrint, org.ipro.report.render.ReportExportFormat)

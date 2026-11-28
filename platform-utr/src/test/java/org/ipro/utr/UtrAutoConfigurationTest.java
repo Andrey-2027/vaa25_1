@@ -15,12 +15,15 @@ class UtrAutoConfigurationTest {
 
     @Test
     void enabledFlagControlsStoreAndCatalogSourceRegistration() {
-        runner.run(context -> assertThat(context).doesNotHaveBean(UtrFileStore.class));
+        runner.run(context -> assertThat(context).doesNotHaveBean(UtrFileStore.class).doesNotHaveBean(UtrCatalogContributor.class));
         runner.withPropertyValues("app.utr.enabled=false")
-                .run(context -> assertThat(context).doesNotHaveBean(UtrFileStore.class));
+                .run(context -> assertThat(context).doesNotHaveBean(UtrFileStore.class).doesNotHaveBean(UtrCatalogContributor.class));
         runner.withPropertyValues("app.utr.enabled=true", "app.utr.file-store-dir=target/test-utr")
                 .withBean(RlsCurrentUser.class, () -> () -> "author")
                 .withBean(QueryProjectionCompiler.class, () -> mock(QueryProjectionCompiler.class))
-                .run(context -> assertThat(context).hasSingleBean(UtrFileStore.class));
+                .withBean(org.ipro.query.ReportProjectionReads.class, () -> mock(org.ipro.query.ReportProjectionReads.class))
+                .withBean(org.ipro.query.ReportRunQuota.class, org.ipro.query.ReportRunQuota::defaults)
+                .run(context -> assertThat(context).hasSingleBean(UtrFileStore.class)
+                        .hasSingleBean(UtrCatalogContributor.class).hasSingleBean(UtrExportService.class));
     }
 }

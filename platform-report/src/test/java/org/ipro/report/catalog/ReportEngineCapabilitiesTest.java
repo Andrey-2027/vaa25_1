@@ -42,14 +42,14 @@ class ReportEngineCapabilitiesTest {
 
     @Test
     void recipeEngineSupportsCopyAndJsonExport() {
-        assertThat(enginesWith(Capabilities::copy)).containsExactly(UNIDR);
-        assertThat(enginesWith(Capabilities::exportJson)).containsExactly(UNIDR);
+        assertThat(enginesWith(Capabilities::copy)).containsExactlyInAnyOrder(UNIDR, ReportEngineType.UTR);
+        assertThat(enginesWith(Capabilities::exportJson)).containsExactlyInAnyOrder(UNIDR, ReportEngineType.UTR);
     }
 
     @Test
     void everyEngineAcceptsNewReportsAndCatalogDeletion() {
         assertThat(enginesWith(capabilities -> !capabilities.createNew())).isEmpty();
-        assertThat(enginesWith(capabilities -> !capabilities.deleteInCatalog())).isEmpty();
+        assertThat(enginesWith(capabilities -> !capabilities.deleteInCatalog())).containsExactly(ReportEngineType.UTR);
     }
 
     @Test
@@ -62,7 +62,7 @@ class ReportEngineCapabilitiesTest {
                 .as("цель открытия — свойство движка: совпадение целей означало бы, "
                         + "что матрица не описывает реальные различия")
                 .hasSize(ReportEngineType.values().length)
-                .containsExactlyInAnyOrder(INFO, ReportEngineCapabilities.OpenTarget.UNIDR_EDITOR);
+                .containsExactlyInAnyOrder(INFO, ReportEngineCapabilities.OpenTarget.UNIDR_EDITOR, ReportEngineCapabilities.OpenTarget.UTR_EDITOR);
     }
 
     @Test

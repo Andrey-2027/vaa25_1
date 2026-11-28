@@ -18,6 +18,7 @@ import org.ip.model.Nomenclature;
 import org.ip.service.NomSklAttributeService;
 import org.ipro.form.FieldFactory;
 import org.ipro.form.builtin.ItemForm;
+import org.ipro.form.action.ReadOnlyReason;
 import org.ipro.metadata.EntityMetadataInfo;
 
 import java.util.List;
@@ -48,7 +49,6 @@ public class NomenclatureItemForm extends ItemForm<Nomenclature> {
 
     private Nomenclature current;
     private NomSklAttribute selectedBinding;
-    private boolean readOnly;
     private final boolean preview;
 
     /** Same form and layout, with no binding service or application actions. */
@@ -113,19 +113,15 @@ public class NomenclatureItemForm extends ItemForm<Nomenclature> {
 
         // секция — перед footer'ом (footer всегда последний компонент формы)
         addComponentAtIndex(getComponentCount() - 1, section);
+        addEntityStateListener(entity -> {
+            this.current = entity;
+            refreshBindings();
+        });
     }
 
     @Override
-    public void setEntity(Nomenclature entity) {
-        super.setEntity(entity);
-        this.current = entity;
-        refreshBindings();
-    }
-
-    @Override
-    public void setReadOnly(boolean readOnly) {
-        super.setReadOnly(readOnly);
-        this.readOnly = readOnly;
+    public void setReadOnly(ReadOnlyReason reason) {
+        super.setReadOnly(reason);
         updateButtons();
     }
 
@@ -143,7 +139,7 @@ public class NomenclatureItemForm extends ItemForm<Nomenclature> {
 
     private void updateButtons() {
         Nomenclature nom = current;
-        boolean editable = !preview && !readOnly && nom != null && nom.getId() != null;
+        boolean editable = !preview && !isReadOnly() && nom != null && nom.getId() != null;
         bindButton.setEnabled(editable);
         unbindButton.setEnabled(editable && selectedBinding != null);
     }

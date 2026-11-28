@@ -1,12 +1,48 @@
 # platform-utr: публичная поверхность (policy: TEMPORARY_ALL_PUBLIC, перезапись: -Dplatform.api.baseline.write=true)
+class public final org.ipro.utr.UtrCatalogContributor
+  implements org.ipro.report.catalog.ReportCatalogContributor
+  ctor public(org.ipro.utr.UtrFileStore)
+  method public java.util.List<org.ipro.report.catalog.ReportCatalogItem> findAll(java.lang.String, boolean)
+  method public org.ipro.report.catalog.ReportCatalogItem find(java.lang.Long)
+  method public org.ipro.report.catalog.ReportEngineType type()
+
+class public final org.ipro.utr.UtrEditorSession
+  ctor public(org.ipro.utr.UtrFileStore, org.ipro.query.QueryProjectionCompiler, java.util.function.Supplier<java.lang.String>)
+  ctor public(org.ipro.utr.UtrFileStore, org.ipro.query.QueryProjectionCompiler, java.util.function.Supplier<java.lang.String>, boolean)
+  ctor public(org.ipro.utr.UtrFileStore, org.ipro.query.QueryProjectionCompiler, java.util.function.Supplier<java.lang.String>, boolean, java.util.function.BooleanSupplier)
+  method public boolean author()
+  method public boolean dirty()
+  method public boolean editable()
+  method public boolean needsRepair()
+  method public java.lang.String description()
+  method public java.lang.String diagnostic()
+  method public java.util.List<java.lang.String> missingColumns()
+  method public org.ipro.utr.UtrDocument document()
+  method public org.ipro.utr.UtrFileStore$Saved save()
+  method public org.ipro.utr.UtrFileStore$Saved saved()
+  method public org.ipro.utr.UtrVisibility visibility()
+  method public void edit(org.ipro.utr.UtrDocument)
+  method public void load(long)
+  method public void newReport(org.ipro.query.model.QueryDefinition)
+  method public void properties(java.lang.String, java.lang.String, org.ipro.utr.UtrVisibility)
+  method public void reconcile()
+  method public void reload()
+
+class public final org.ipro.utr.UtrExportService
+  ctor public(org.ipro.query.QueryProjectionCompiler, org.ipro.query.ReportProjectionReads, org.ipro.query.ReportRunQuota, int)
+  method public int maxRows()
+  method public org.ipro.utr.UtrExportService$Prepared prepare(org.ipro.utr.UtrExportService$Format, java.util.function.Supplier<org.ipro.utr.UtrExportService$Request>)
+
 class public final org.ipro.utr.UtrFileStore
   ctor public(java.nio.file.Path, org.ipro.rls.RlsCurrentUser, org.ipro.query.QueryProjectionCompiler)
+  ctor public(java.nio.file.Path, org.ipro.rls.RlsCurrentUser, org.ipro.query.QueryProjectionCompiler, org.ipro.report.catalog.ReportDocumentAccess)
+  method public boolean canEdit(long)
+  method public boolean canEdit(org.ipro.utr.UtrFileStore$Entry)
+  method public boolean hasDocumentPermissions()
   method public java.lang.String exportJson(long)
   method public java.util.List<org.ipro.utr.UtrFileStore$Entry> list(java.lang.String)
   method public org.ipro.utr.UtrFileStore$Entry find(long)
   method public org.ipro.utr.UtrFileStore$Opened open(long)
-  method public org.ipro.utr.UtrFileStore$Saved copy(long, java.lang.String)
-  method public org.ipro.utr.UtrFileStore$Saved copy(long, org.ipro.utr.UtrDocument, java.lang.String)
   method public org.ipro.utr.UtrFileStore$Saved create(org.ipro.utr.UtrDocument, java.lang.String, org.ipro.utr.UtrVisibility)
   method public org.ipro.utr.UtrFileStore$Saved importJson(java.lang.String, java.lang.String)
   method public org.ipro.utr.UtrFileStore$Saved update(long, java.lang.String, org.ipro.utr.UtrDocument, java.lang.String, org.ipro.utr.UtrVisibility)
@@ -20,6 +56,15 @@ class public org.ipro.utr.UtrAutoConfiguration
   annotation org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
   ctor public()
 
+class public static final org.ipro.utr.UtrExportService$Prepared
+  implements java.lang.AutoCloseable
+  method public java.lang.String title()
+  method public void close()
+  method public void write(java.io.OutputStream) throws java.io.IOException
+
+class public static final org.ipro.utr.UtrExportService$Refused
+  extends java.lang.IllegalStateException
+
 enum public final org.ipro.utr.UtrVisibility
   extends java.lang.Enum<org.ipro.utr.UtrVisibility>
   enum-constants [ALL, AUTHOR]
@@ -27,6 +72,16 @@ enum public final org.ipro.utr.UtrVisibility
   field public static final org.ipro.utr.UtrVisibility AUTHOR = enum-constant
   method public static org.ipro.utr.UtrVisibility valueOf(java.lang.String)
   method public static org.ipro.utr.UtrVisibility[] values()
+
+enum public static final org.ipro.utr.UtrExportService$Format
+  extends java.lang.Enum<org.ipro.utr.UtrExportService$Format>
+  enum-constants [XLSX, CSV]
+  field public static final org.ipro.utr.UtrExportService$Format CSV = enum-constant
+  field public static final org.ipro.utr.UtrExportService$Format XLSX = enum-constant
+  method public java.lang.String contentType()
+  method public java.lang.String extension()
+  method public static org.ipro.utr.UtrExportService$Format valueOf(java.lang.String)
+  method public static org.ipro.utr.UtrExportService$Format[] values()
 
 enum public static final org.ipro.utr.UtrStoreException$Code
   extends java.lang.Enum<org.ipro.utr.UtrStoreException$Code>
@@ -49,6 +104,34 @@ record public final org.ipro.utr.UtrDocument
   method public java.lang.String title()
   method public org.ipro.filtergrid.projection.ProjectionExecutionMode mode()
   method public org.ipro.metadata.GridViewState layout()
+  method public org.ipro.query.model.QueryDefinition query()
+
+record public static final org.ipro.utr.UtrExportService$Column
+  extends java.lang.Record
+  ctor public(java.lang.String, java.lang.String, java.lang.Class<?>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.Class<?> referenceType()
+  method public java.lang.String alias()
+  method public java.lang.String title()
+
+record public static final org.ipro.utr.UtrExportService$Request
+  extends java.lang.Record
+  ctor public(java.lang.String, org.ipro.query.model.QueryDefinition, org.ipro.query.ReportContext, java.util.Map<java.lang.String, java.lang.Object>, org.ipro.filtergrid.filter.FilterNode, java.util.List<org.ipro.filtergrid.projection.SortKey>, java.util.List<org.ipro.utr.UtrExportService$Column>, java.util.List<org.ipro.utr.UtrExportService$Column>, java.util.List<org.ipro.filtergrid.grouping.GroupAggregation>, java.util.List<jakarta.persistence.Tuple>, java.util.function.BiFunction<java.lang.Class<?>, java.lang.Long, java.lang.String>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String title()
+  method public java.util.List<jakarta.persistence.Tuple> loadedRows()
+  method public java.util.List<org.ipro.filtergrid.grouping.GroupAggregation> aggregates()
+  method public java.util.List<org.ipro.filtergrid.projection.SortKey> sorts()
+  method public java.util.List<org.ipro.utr.UtrExportService$Column> columns()
+  method public java.util.List<org.ipro.utr.UtrExportService$Column> groups()
+  method public java.util.Map<java.lang.String, java.lang.Object> values()
+  method public java.util.function.BiFunction<java.lang.Class<?>, java.lang.Long, java.lang.String> referenceLabels()
+  method public org.ipro.filtergrid.filter.FilterNode filter()
+  method public org.ipro.query.ReportContext context()
   method public org.ipro.query.model.QueryDefinition query()
 
 record public static final org.ipro.utr.UtrFileStore$Entry

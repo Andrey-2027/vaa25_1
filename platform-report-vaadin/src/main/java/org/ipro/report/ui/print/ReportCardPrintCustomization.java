@@ -23,7 +23,7 @@ import java.util.List;
  * <p><b>Кому кнопка не нужна.</b> Тип обязан быть JPA-сущностью и
  * {@link IdentifiableEntity}: карточки регистров и служебные формы не получают отчётную кнопку,
  * потому что печать из реестра адресуется сущности по ID. Новая, ещё не сохранённая запись
- * тоже пропускается — печатать нечего, пока нет идентификатора.</p>
+ * скрывает команду до первой записи — печатать нечего, пока нет идентификатора.</p>
  *
  * <p><b>Явное подключение сильнее общего.</b> Если форма уже добавила
  * {@link ContextualReportLauncher} сама, второй не появляется: общий механизм не должен
@@ -53,14 +53,18 @@ public class ReportCardPrintCustomization implements FormTypeCustomization {
     @Override
     public void customizeItem(ItemForm<?> form, FormContext context) {
         Class<?> entityClass = context.getEntityClass();
-        Object id = context.getId();
-        if (entityClass == null || id == null) {
+        if (entityClass == null) {
             return;
         }
         if (ItemFormReportActions.isInstalled(form)) {
             return;
         }
-        launchers.addCommandTo(form, () -> contextFactory.forSelection(entityClass, id, List.of(id),
-            entityClass.getName() + "-form"));
+        var command = launchers.addCommandTo(form, () -> {
+            var entity = form.peekEntity();
+            Object id = entity == null ? null : entity.getId();
+            return contextFactory.forSelection(entityClass, id, id == null ? List.of() : List.of(id),
+                entityClass.getName() + "-form");
+        });
+        form.addEntityStateListener(entity -> command.setVisible(entity != null && entity.getId() != null));
     }
 }

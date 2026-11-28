@@ -2,6 +2,8 @@ package org.ipro.unidr.render;
 
 import net.sf.jasperreports.engine.JasperPrint;
 import org.ipro.unidr.run.UniDrAccess;
+import org.ipro.unidr.run.UniDrRunException;
+import org.ipro.rls.AccessGrantVersion;
 import org.ipro.report.render.JasperExporter;
 import org.ipro.report.render.ReportExportFormat;
 import org.ipro.report.render.ReportRenderException;
@@ -16,6 +18,7 @@ public final class UniDrRenderedReport {
     private final JasperPrint print;
     private final String owner, stem;
     private final UniDrAccess access;
+    private final long accessRevision = AccessGrantVersion.current();
     private final JasperExporter exporter;
     private final Map<ReportExportFormat, byte[]> files = new EnumMap<>(ReportExportFormat.class);
 
@@ -28,12 +31,20 @@ public final class UniDrRenderedReport {
     /** PDF preview uses exactly the downloadable PDF. U4 supplies its iframe/stream resource. */
     public Download preview() { return export(ReportExportFormat.PDF); }
     public synchronized Download export(ReportExportFormat format) {
-        access.requireOwner(owner);
+        requireCurrentAccess();
         if (format != ReportExportFormat.PDF && format != ReportExportFormat.XLSX) throw new IllegalArgumentException("UniDR поддерживает PDF и XLSX");
         byte[] bytes;
         try { bytes = files.computeIfAbsent(format, selected -> exporter.export(print, selected)); }
         catch (RuntimeException failed) { throw new ReportRenderException("Не удалось экспортировать отчёт в " + format, failed); }
-        access.requireOwner(owner);
+        requireCurrentAccess();
         return new Download(stem + "." + format.extension(), format.mimeType(), bytes);
+    }
+
+    private void requireCurrentAccess() {
+        access.requireOwner(owner);
+        if (accessRevision != AccessGrantVersion.current()) {
+            throw new UniDrRunException(UniDrRunException.Code.ACCESS_DENIED,
+                    "Права изменились. Сформируйте отчёт заново.");
+        }
     }
 }

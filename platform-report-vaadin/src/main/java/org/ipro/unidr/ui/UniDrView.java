@@ -23,6 +23,7 @@ import jakarta.annotation.security.PermitAll;
 import org.ipro.unidr.model.*;
 import org.ipro.unidr.model.UniDrDefinition.*;
 import org.ipro.report.ui.ReportUiPreferences;
+import org.ipro.form.Dirtyable;
 import org.ipro.unidr.query.UniDrReferenceCatalog;
 import org.ipro.unidr.query.UniDrSourcePlan;
 import org.ipro.unidr.query.UniDrSourceReconciler;
@@ -34,12 +35,13 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import java.time.*;
 import java.util.*;
+import java.util.function.LongConsumer;
 
 @Route("unidr")
 @PageTitle("UniDR · универсальный отчёт")
 @PermitAll
 @CssImport("./styles/unidr-editor.css")
-public class UniDrView extends VerticalLayout implements BeforeEnterObserver, BeforeLeaveObserver {
+public class UniDrView extends VerticalLayout implements BeforeEnterObserver, BeforeLeaveObserver, Dirtyable {
     private static final org.slf4j.Logger log=org.slf4j.LoggerFactory.getLogger(UniDrView.class);
     private final UniDrRunService runs;
     private final UniDrReferenceCatalog references;
@@ -67,6 +69,8 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
     private final Div errors=new Div();
     private UniDrDefinitionEditor editor;
     private boolean dirty,closed;
+    private Runnable workspaceChanged;
+    private LongConsumer workspaceOpen;
     /** Binding requested by «Создать» from a registry print dialog. */
     private String pendingTargetEntityClass;
 
@@ -104,8 +108,10 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
         if(runs==null || references==null) { add(new Paragraph("Пилот UniDR выключен"));return; }
         if(files!=null) {
             fileStatus.getElement().setAttribute("role","status");
+            var saveAs = new Button("Сохранить как…", event -> saveDialog(true));
+            saveAs.addAttachListener(event -> saveAs.setVisible(files.canCreate()));
             var fileActions=new HorizontalLayout(new Button("Открыть…",event->openFilesDialog()),new Button("Сохранить",event->saveCurrent()),
-                new Button("Сохранить как…",event->saveDialog(true)),new Anchor("/report-catalog","Каталог отчётов"),fileStatus);
+                saveAs,new Anchor("/report-catalog","Каталог отчётов"),fileStatus);
             fileActions.addClassName("unidr-toolbar");fileActions.setAlignItems(Alignment.CENTER);add(fileActions);
         }
         add(sourceCaption);
@@ -130,8 +136,11 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
         var tabContent=new VerticalLayout(tabs,settingsHost,parameterSettings);tabContent.setPadding(false);
         errors.getElement().setAttribute("role","alert");errors.addClassName("unidr-errors");
         var previewButton=new Button("Предпросмотр…",event->start());previewButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
-        add(new HorizontalLayout(previewButton,new Button(queryUi==null?"Начальный пример":"Новый отчёт",event->confirmReset())),errors,tabContent);
+        var reset = new Button(queryUi==null?"Начальный пример":"Новый отчёт",event->confirmReset());
+        if (files != null) reset.addAttachListener(event -> reset.setVisible(files.canCreate()));
+        add(new HorizontalLayout(previewButton,reset),errors,tabContent);
         addAttachListener(event->{
+            closed=false;
             event.getUI().getPage().retrieveExtendedClientDetails(details->{
                 try {
                     ZoneId clientZone=ZoneId.of(details.getTimeZoneId());
@@ -141,18 +150,47 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
                     }
                 } catch(DateTimeException ignored) { /* Use server zone when the browser supplies no IANA zone. */ }
             });
-            getElement().executeJs("this.__unidrLeave = e => { if (this.hasAttribute('data-dirty')) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', this.__unidrLeave);");
+            if (workspaceChanged == null) {
+                getElement().executeJs("this.__unidrLeave = e => { if (this.hasAttribute('data-dirty')) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', this.__unidrLeave);");
+            }
         });
         addDetachListener(event->{
-            getElement().executeJs("window.removeEventListener('beforeunload', this.__unidrLeave);");close();
+            if (workspaceChanged == null) {
+                getElement().executeJs("window.removeEventListener('beforeunload', this.__unidrLeave);");
+            }
+            close();
         });
     }
+
+    /** Initialize an independent editor before adding it to a host's workspace. */
+    public void mountEditor(Long id, String targetEntityClass, LongConsumer openReport, Runnable onChange) {
+        workspaceOpen = Objects.requireNonNull(openReport);
+        workspaceChanged = Objects.requireNonNull(onChange);
+        if (id != null) {
+            openSaved(id);
+        } else {
+            if (files != null) files.requireCreate();
+            if (targetEntityClass != null) {
+                pendingTargetEntityClass = targetEntityClass;
+                resetEditor();
+            }
+        }
+    }
+
+    public Long reportId() { return savedFile == null ? null : savedFile.id(); }
+    public String tabTitle() {
+        return (savedFile == null ? "Новый отчёт UniDR" : savedFile.definition().title()) + (dirty ? " *" : "");
+    }
+    @Override public boolean isDirty() { return dirty; }
+    @Override public String getCloseConfirmMessage() { return "Есть несохранённые изменения отчёта UniDR."; }
+
     @Override public void beforeEnter(BeforeEnterEvent event) {
-        if(runs==null)return;
+        if(runs==null || workspaceChanged!=null)return;
         try {
 
             var parameters=event.getLocation().getQueryParameters().getParameters();
             var ids=parameters.get("id");
+            if (files != null && ids == null) files.requireCreate();
             if(files!=null && ids!=null) {
                 if(ids.size()!=1 || !ids.getFirst().matches("[1-9][0-9]{0,18}"))throw new IllegalArgumentException("Некорректный идентификатор отчёта");
                 openSaved(Long.parseLong(ids.getFirst()));
@@ -181,7 +219,7 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
     }
     UniDrDefinition definition() { return editor.definition(); }
     void openSaved(long id) {
-        var loaded=files.load(id);
+        var loaded=files.loadForEdit(id);
         var source=catalog.resolve(loaded.definition()).orElseThrow();
         markChanged(false);query=loaded.definition().query();currentSource=source;runValues.clear();runValues.clear();settingsHost.removeAll();
         editor=new UniDrDefinitionEditor(source,loaded.definition(),references,()->{markChanged(true);},queryUi==null?null:queryUi.selectionForms(),queryUi);
@@ -199,7 +237,11 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
     private void markSaved() {
         dirty=false;getElement().removeAttribute("data-dirty");errors.setText("");
         fileStatus.setText("Сохранён: "+savedFile.definition().title()+" · автор: "+savedFile.author());
-        getUI().ifPresent(ui->ui.getPage().getHistory().replaceState(null,"unidr?id="+savedFile.id()));
+        updateAddress("unidr?id="+savedFile.id());
+    }
+    private void updateAddress(String address) {
+        if (workspaceChanged != null) workspaceChanged.run();
+        else getUI().ifPresent(ui -> ui.getPage().getHistory().replaceState(null, address));
     }
     private void saveCurrent() {
         if(savedFile==null) {saveDialog(false);return;}
@@ -226,17 +268,25 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
         TextField search=new TextField("Поиск отчётов");search.setWidthFull();search.setClearButtonVisible(true);
         Paragraph error=new Paragraph();error.getElement().setAttribute("role","alert");
         search.setValueChangeMode(com.vaadin.flow.data.value.ValueChangeMode.EAGER);
-        search.addValueChangeListener(event->{try {grid.setItems(files.list(event.getValue()));}catch(RuntimeException failed){fileFailure(failed);}});
+        search.addValueChangeListener(event->{try {grid.setItems(editableFiles(event.getValue()));}catch(RuntimeException failed){fileFailure(failed);}});
         Runnable open=()->{
             var selected=grid.asSingleSelect().getValue();if(selected==null)return;
+            if (workspaceOpen != null) {
+                workspaceOpen.accept(selected.id());
+                dialog.close();
+                return;
+            }
             Runnable load=()->{try {openSaved(selected.id());dialog.close();}catch(RuntimeException failed){fileFailure(failed);error.setText(errors.getText());}};
             if(dirty) {var confirm=new ConfirmDialog("Открыть другой отчёт?","Несохранённые изменения будут потеряны.","Открыть",event->load.run(),"Остаться",event->{});confirm.open();}
             else load.run();
         };
         grid.addItemDoubleClickListener(event->open.run());
         dialog.add(search,grid,error);dialog.getFooter().add(new Button("Отмена",event->dialog.close()),new Button("Открыть",event->open.run()));
-        try {grid.setItems(files.list(null));dialog.open();}catch(RuntimeException failed){fileFailure(failed);}
+        try {grid.setItems(editableFiles(null));dialog.open();}catch(RuntimeException failed){fileFailure(failed);}
         return dialog;
+    }
+    private List<UniDrFileStore.Entry> editableFiles(String search) {
+        return files.list(search).stream().filter(entry -> files.canEdit(entry.id())).toList();
     }
     private void fileFailure(RuntimeException failed) {
         if(failed instanceof UniDrValidationException validation)errors.setText(String.join("\n",validation.issues().stream().map(issue->issue.message()).distinct().toList()));
@@ -362,23 +412,33 @@ public class UniDrView extends VerticalLayout implements BeforeEnterObserver, Be
         if(files!=null && dirty)fileStatus.setText((savedFile==null?"Новый отчёт":savedFile.definition().title())+" · есть несохранённые изменения");
         if(runDialog!=null){runDialog.close();runDialog=null;}
         errors.setText("");
+        if (workspaceChanged != null) workspaceChanged.run();
     }
     void start() {
         if(parameterDraftDirty){errors.setText("Примените изменения на вкладке «Параметры отчёта» перед запуском");return;}
         try {
             if(runDialog!=null)runDialog.close();
-            runDialog=new UniDrRunDialogFactory(runs,references,queryUi,catalog,clock).open(validator.requireValid(validator.describeParameters(definition())),zone,runValues);
+            Long id = reportId();
+            Runnable requireAccess = () -> {
+                if (files == null) return;
+                if (id == null) files.requireCreate();
+                else files.requireEdit(id);
+            };
+            requireAccess.run();
+            runDialog=new UniDrRunDialogFactory(runs,references,queryUi,catalog,clock)
+                    .open(validator.requireValid(validator.describeParameters(definition())),zone,runValues,null,requireAccess);
         } catch(RuntimeException failed){fileFailure(failed);}
     }
     UniDrRunDialog runDialog(){return runDialog;}
     void poll(){if(runDialog!=null)runDialog.poll();}
     private void confirmReset() {
+        if (files != null && !files.canCreate()) return;
         if(!dirty){reset();return;}
         ConfirmDialog dialog=new ConfirmDialog();dialog.setHeader("Вернуть начальный пример?");dialog.setText("Несохранённая настройка и введённые значения будут потеряны.");dialog.setCancelable(true);dialog.setCancelText("Продолжить настройку");dialog.setConfirmText("Сбросить");dialog.addConfirmListener(event->reset());dialog.open();
     }
-    void reset() { markChanged(false);resetEditor();savedFile=null;dirty=false;getElement().removeAttribute("data-dirty");fileStatus.setText("Новый отчёт · не сохранён");getUI().ifPresent(ui->ui.getPage().getHistory().replaceState(null,"unidr")); }
+    void reset() { markChanged(false);resetEditor();savedFile=null;dirty=false;getElement().removeAttribute("data-dirty");fileStatus.setText("Новый отчёт · не сохранён");updateAddress("unidr"); }
     @Override public void beforeLeave(BeforeLeaveEvent event) {
-        if(!dirty)return;
+        if(!dirty || workspaceChanged!=null)return;
         var navigation=event.postpone();ConfirmDialog dialog=new ConfirmDialog();dialog.setHeader("Закрыть редактор?");dialog.setText("Несохранённые изменения будут потеряны.");dialog.setCancelable(true);dialog.setCancelText("Остаться");dialog.setConfirmText("Закрыть");dialog.addCancelListener(e->navigation.cancel());dialog.addConfirmListener(e->{dirty=false;getElement().removeAttribute("data-dirty");close();navigation.proceed();});dialog.open();
     }
     void close() { closed=true;if(runDialog!=null){runDialog.close();runDialog=null;} }

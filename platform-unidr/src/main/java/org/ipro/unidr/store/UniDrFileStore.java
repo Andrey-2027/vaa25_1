@@ -1,5 +1,7 @@
 package org.ipro.unidr.store;
 
+import org.ipro.report.catalog.ReportDocumentAccess;
+
 import com.fasterxml.jackson.core.*;
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.json.JsonMapper;
@@ -25,6 +27,7 @@ public final class UniDrFileStore {
     private final Path directory;
     private final UniDrDefinitionJsonCodec codec;
     private final UniDrAccess access;
+    private final ReportDocumentAccess permissions;
     private final ObjectMapper mapper = JsonMapper.builder(JsonFactory.builder()
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(40).maxStringLength(128_000).build()).build())
@@ -39,28 +42,82 @@ public final class UniDrFileStore {
         StoreException(String message, Throwable cause) { super(message, cause); }
     }
     public UniDrFileStore(Path directory, UniDrDefinitionJsonCodec codec, UniDrAccess access) {
+        this(directory, codec, access, null);
+    }
+
+    public UniDrFileStore(Path directory, UniDrDefinitionJsonCodec codec, UniDrAccess access, ReportDocumentAccess permissions) {
         this.directory = directory.toAbsolutePath().normalize();
         this.codec = Objects.requireNonNull(codec); this.access = Objects.requireNonNull(access);
+        this.permissions = permissions;
     }
     public List<Entry> list(String search) {
-        access.requireUser();
-        return documents().stream().map(Document::entry)
+        return visibleEntries()
             .filter(entry -> search == null || search.isBlank() || (entry.name()+" "+entry.description()).toLowerCase(Locale.ROOT).contains(search.toLowerCase(Locale.ROOT)))
             .sorted(Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER)).toList();
     }
     /** Reports explicitly bound to an entity type — the print list of that registry. */
     public List<Entry> findPrintable(String entityClass) {
-        access.requireUser();
         if (entityClass == null || entityClass.isBlank()) return List.of();
         String target = entityClass.strip();
-        return documents().stream().map(Document::entry)
+        return visibleEntries()
             .filter(entry -> target.equals(entry.targetEntityClass()))
             .sorted(Comparator.comparing(Entry::name, String.CASE_INSENSITIVE_ORDER)).toList();
     }
     public Saved load(long id) {
-        access.requireUser();
-        var document = read(path(id));
+        var document = readRunnable(id, access.requireUser());
         return saved(document, codec.decode(document.definition().toString()));
+    }
+    public Saved loadForEdit(long id) {
+        String user = access.requireUser();
+        var document = readRunnable(id, user);
+        requireEdit(document.entry(), user);
+        return saved(document, codec.decode(document.definition().toString()));
+    }
+    public boolean canCreate() {
+        String user = access.requireUser();
+        return permissions == null || permissions.canCreate(user);
+    }
+    public void requireCreate() {
+        if (!canCreate()) throw new StoreException("Нет права создавать отчёты UniDR");
+    }
+    public boolean canEdit(long id) {
+        String user = access.requireUser();
+        try {
+            return canEdit(readRunnable(id, user).entry(), user);
+        } catch (StoreException unavailable) {
+            return false;
+        }
+    }
+    public void requireEdit(long id) {
+        String user = access.requireUser();
+        requireEdit(readRunnable(id, user).entry(), user);
+    }
+    public void requireRun(long id) { readRunnable(id, access.requireUser()); }
+
+    private java.util.stream.Stream<Entry> visibleEntries() {
+        String user = access.requireUser();
+        var readable = permissions == null ? null : permissions.runnableReports(user);
+        return documents().stream().map(Document::entry)
+                .filter(entry -> readable == null || readable.test(entry.id(), entry.author()));
+    }
+
+    private Document readRunnable(long id, String user) {
+        Document document = read(path(id));
+        if (permissions != null && !permissions.runnableReports(user).test(id, document.entry().author())) {
+            throw new StoreException("Отчёт UniDR не найден или недоступен");
+        }
+        return document;
+    }
+
+    private boolean canEdit(Entry entry, String user) {
+        return permissions == null ? entry.author().equals(user) : permissions.canEdit(entry.id(), entry.author(), user);
+    }
+
+    private void requireEdit(Entry entry, String user) {
+        if (!canEdit(entry, user)) {
+            throw new StoreException(permissions == null ? "Изменять отчёт может его автор"
+                    : "Нет права изменять отчёт UniDR");
+        }
     }
     public Saved create(UniDrDefinition definition, String description) {
         return write(null, null, definition, description);
@@ -69,13 +126,14 @@ public final class UniDrFileStore {
         return write(id, revision, definition, description);
     }
     public Saved copy(long id,String title) {
-        var original=load(id);
+        var original=permissions == null ? load(id) : loadForEdit(id);
         return create(original.definition().withTitle(title),original.description());
     }
     public String currentUser(){return access.requireUser();}
     public String exportJson(long id) {
-        access.requireUser();
-        var document=read(path(id));
+        var user=access.requireUser();
+        var document=readRunnable(id,user);
+        if (permissions != null) requireEdit(document.entry(), user);
         // Validate the definition too: malformed stored files are never exported as valid reports.
         var definition=codec.decode(document.definition().toString());
         var root=mapper.createObjectNode();root.put("fileVersion",1);root.put("id",id);
@@ -84,7 +142,7 @@ public final class UniDrFileStore {
         catch(IOException failed){throw new StoreException("Не удалось экспортировать отчёт",failed);}
     }
     public ImportPreview inspectImport(String json) {
-        access.requireUser();
+        requireCreate();
         if(json==null || json.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>MAX_BYTES)throw new StoreException("Файл отчёта превышает допустимый размер");
         try {
             var root=mapper.readTree(json);validateDocument(root,null);
@@ -113,6 +171,8 @@ public final class UniDrFileStore {
     }
     private Saved write(Long id, String expectedRevision, UniDrDefinition definition, String description) {
         String user = access.requireUser();
+        if (id == null) requireCreate();
+        else requireEdit(id);
         if (definition != null && definition.title() != null) definition = definition.withTitle(definition.title().strip());
         // Validate before touching the filesystem. Query metadata/access checks still apply.
         String json = codec.encode(definition);
@@ -126,12 +186,15 @@ public final class UniDrFileStore {
                 try (var channel = FileChannel.open(lockPath, CREATE, WRITE, NOFOLLOW_LINKS); var lock = channel.lock()) {
                     access.requireUser();
                     long targetId;
+                    String author = user;
                     if (id != null) {
-                        var current = read(path(id));
-                        if (!current.entry().author().equals(user)) throw new StoreException("Изменять отчёт может его автор. Используйте «Сохранить как»");
+                        var current = readRunnable(id, user);
+                        requireEdit(current.entry(), user);
                         if (!current.revision().equals(expectedRevision)) throw new StoreException("Отчёт изменён в другой вкладке или в файле. Откройте его заново либо используйте «Сохранить как»");
                         targetId = id;
+                        author = current.entry().author();
                     } else {
+                        requireCreate();
                         do { targetId = UUID.randomUUID().getMostSignificantBits() & Long.MAX_VALUE; }
                         while (targetId == 0 || Files.exists(path(targetId), NOFOLLOW_LINKS));
                     }
@@ -139,7 +202,7 @@ public final class UniDrFileStore {
                         if (existing.entry().id() != targetId && existing.entry().name().equalsIgnoreCase(definition.title().strip()))
                             throw new StoreException("Отчёт с таким названием уже существует. Укажите другое название");
                     ObjectNode root = mapper.createObjectNode();
-                    root.put("fileVersion", 1); root.put("id", targetId); root.put("author", user); root.put("description", note);
+                    root.put("fileVersion", 1); root.put("id", targetId); root.put("author", author); root.put("description", note);
                     root.set("definition", mapper.readTree(json));
                     byte[] bytes = mapper.writerWithDefaultPrettyPrinter().writeValueAsBytes(root);
                     if (bytes.length > MAX_BYTES) throw new StoreException("Настройка превышает допустимый размер файла");
@@ -151,7 +214,7 @@ public final class UniDrFileStore {
                         if (Files.isSymbolicLink(destination)) throw new StoreException("Файл отчёта не должен быть символической ссылкой");
                         Files.move(temp, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     } finally { Files.deleteIfExists(temp); }
-                    return new Saved(targetId, digest(bytes), note, user, definition);
+                    return new Saved(targetId, digest(bytes), note, author, definition);
                 }
             } catch (IOException failed) { throw new StoreException("Не удалось сохранить JSON-файл отчёта. Проверьте доступность папки хранилища", failed); }
         }

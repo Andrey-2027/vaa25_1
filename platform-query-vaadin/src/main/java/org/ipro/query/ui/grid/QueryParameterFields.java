@@ -4,6 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.HasValue;
+import com.vaadin.flow.component.HasLabel;
+import com.vaadin.flow.component.formlayout.FormLayout;
+import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.checkbox.Checkbox;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.datepicker.DatePicker;
@@ -38,12 +41,20 @@ import java.util.function.Supplier;
  * Значение по умолчанию берётся из объявления и между открытиями не запоминается.</p>
  */
 public final class QueryParameterFields {
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = new ObjectMapper()
+            .enable(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 
     private final List<Entry> entries = new ArrayList<>();
     private final FlexLayout layout = new FlexLayout();
+    private final boolean inlineLabels;
 
     public QueryParameterFields(List<QueryParameter> parameters, EntitySelection selection) {
+        this(parameters, selection, false);
+    }
+
+    /** Labels beside controls on report launch panels, including narrow layouts. */
+    public QueryParameterFields(List<QueryParameter> parameters, EntitySelection selection, boolean inlineLabels) {
+        this.inlineLabels = inlineLabels;
         layout.getStyle().set("gap", "var(--lumo-space-m)").set("align-items", "flex-end");
         layout.setFlexWrap(FlexLayout.FlexWrap.WRAP);
         for (QueryParameter parameter : parameters) {
@@ -80,10 +91,14 @@ public final class QueryParameterFields {
 
     /** Подписи обязательных параметров, которые не заполнены. */
     public List<String> missingRequired() {
+        return missingRequired(Map.of());
+    }
+
+    public List<String> missingRequired(Map<String, Object> overrides) {
         List<String> missing = new ArrayList<>();
         for (Entry entry : entries) {
             if (entry.required) {
-                Object value = entry.value.get();
+                Object value = overrides.containsKey(entry.name) ? overrides.get(entry.name) : entry.value.get();
                 if (value == null || value instanceof String text && text.isBlank()) missing.add(entry.caption);
             }
         }
@@ -102,10 +117,33 @@ public final class QueryParameterFields {
 
     private void add(QueryParameter parameter, Entry entry) {
         if (entry.required && entry.field instanceof HasValue<?, ?> hasValue) {
-            hasValue.setRequiredIndicatorVisible(true);
+            hasValue.setRequiredIndicatorVisible(!inlineLabels);
         }
         entries.add(entry);
-        layout.add((Component) entry.field);
+        addField(entry);
+    }
+
+    private void addField(Entry entry) {
+        entry.field.getElement().setAttribute("aria-label", entry.caption);
+        if (!inlineLabels) { layout.add(entry.field); return; }
+        if (entry.field instanceof HasLabel labelled) labelled.setLabel(null);
+        entry.field.getStyle().set("width", "12em").set("max-width", "100%");
+        if (entry.field instanceof DateTimePicker) entry.field.getStyle().set("width", "20em");
+        var caption = new Span(entry.caption);
+        caption.getStyle().set("white-space", "nowrap");
+        if (entry.required) {
+            var marker = new Span(" *");
+            marker.getStyle().set("color", "var(--lumo-error-text-color)");
+            marker.getElement().setAttribute("aria-hidden", "true"); caption.add(marker);
+            entry.field.getElement().setAttribute("aria-required", "true");
+        }
+        var form = new FormLayout();
+        form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1, FormLayout.ResponsiveStep.LabelsPosition.ASIDE));
+        form.getStyle().set("width", "auto").set("max-width", "100%").set("min-width", "0")
+                .set("--vaadin-form-layout-label-width", "max-content")
+                .set("--vaadin-form-layout-label-spacing", "var(--lumo-space-s)");
+        form.addFormItem(entry.field, caption);
+        layout.add(form);
     }
 
     private void addRange(QueryParameter parameter) {
@@ -141,7 +179,7 @@ public final class QueryParameterFields {
                 () -> identifier(field.value()), parameter.required());
         field.component().getElement().setProperty("title", caption);
         entries.add(entry);
-        layout.add(field.component());
+        addField(entry);
     }
 
     private Entry scalar(QueryParameter parameter, String caption, String name, JsonNode defaults) {

@@ -57,19 +57,47 @@ class ItemFormWrapperViewSaveTest {
         assertThat(callback.get()).isNull();
     }
 
+    @Test
+    void writeNotifiesTitleAndSavedCallbackWithoutClosingTheTab() {
+        Document saved = new Document();
+        saved.setId(42L);
+        AtomicReference<Document> callback = new AtomicReference<>();
+        var closes = new java.util.concurrent.atomic.AtomicInteger();
+        var wrapper = wrapper(new FormSaveResult.Success<>(saved), callback, closes::incrementAndGet);
+        var form = wrapper.getItemForm();
+        var title = new AtomicReference<String>();
+        wrapper.onTitleChanged(title::set);
+        org.ipro.form.CommandBar.forForm(form).command(org.ipro.form.action.ActionId.of("item.write"))
+            .button().click();
+        assertThat(callback.get()).isSameAs(saved);
+        assertThat(title.get()).isEqualTo("#42 (Document (variant))");
+        assertThat(closes).hasValue(0);
+    }
+
     private ItemFormWrapperView wrapper(FormSaveResult<Document> result,
             AtomicReference<Document> callback) {
+        return wrapper(result, callback, () -> { });
+    }
+
+    private ItemFormWrapperView wrapper(FormSaveResult<Document> result,
+            AtomicReference<Document> callback, Runnable close) {
         ui = new UI(); UI.setCurrent(ui);
         ItemForm<Document> form = new ItemForm<>(Document.class, List.of(), mock(FieldFactory.class));
         FormResolver resolver = mock(FormResolver.class);
         when(resolver.resolveItemForm(Document.class, "variant", null, null)).thenReturn(form);
         ApplicationContext context = mock(ApplicationContext.class);
-        FormSaveHandler<Document> handler = ignored -> result;
+        FormSaveHandler<Document> handler = target -> {
+            if (result instanceof FormSaveResult.Success<Document> success) {
+                target.applyPersistedEntity(success.saved());
+                target.commitSnapshot();
+            }
+            return result;
+        };
         when(context.getBean(FormSaveHandler.class)).thenReturn(handler);
         ItemFormWrapperView wrapper = new ItemFormWrapperView(context, resolver, mock(ServiceLocator.class),
             mock(ItemFormAccessBinder.class), mock(ActionRegistry.class), mock(ActionContextProvider.class),
             ActionHandlerRegistry.empty(), mock(FormLinkService.class));
-        wrapper.init(Document.class, "variant", null, callback::set, () -> { });
+        wrapper.init(Document.class, "variant", null, callback::set, close);
         return wrapper;
     }
 }

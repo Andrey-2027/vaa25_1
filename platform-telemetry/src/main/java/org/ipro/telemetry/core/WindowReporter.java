@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.ipro.telemetry.api.AggregateStats;
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -16,17 +17,25 @@ import org.slf4j.LoggerFactory;
 public final class WindowReporter implements Runnable, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger("ipro.telemetry.stats");
+    private static final int METRICS_VERSION = 1;
 
     private final PerfCounterStore store;
     private final long windowSeconds;
     private final EventSink sink;
+    private final Origin origin;
     private final Thread thread;
+    private final Object publication = new Object();
     private volatile boolean running = true;
 
     public WindowReporter(PerfCounterStore store, long windowSeconds, EventSink sink) {
+        this(store, windowSeconds, sink, Operation.defaultOrigin());
+    }
+
+    public WindowReporter(PerfCounterStore store, long windowSeconds, EventSink sink, Origin origin) {
         this.store = store;
         this.windowSeconds = Math.max(5, windowSeconds);
         this.sink = sink;
+        this.origin = origin;
         this.thread = new Thread(this, "telemetry-window-reporter");
         this.thread.setDaemon(true);
         this.thread.start();
@@ -41,21 +50,35 @@ public final class WindowReporter implements Runnable, AutoCloseable {
                 Thread.currentThread().interrupt();
                 break;
             }
-            try {
-                PerfCounterStore.WindowSnapshot window = store.rollWindow();
-                if (window != null && !window.snapshots().isEmpty()) {
-                    report(window.snapshots());
-                    if (sink != null && !sink.isNoop()) {
-                        for (PerfCounterStore.CounterSnapshot s : window.snapshots()) {
-                            sink.acceptStats(new AggregateStats(
-                                    s.key(), s.count(), s.totalMs(), s.avgMs(),
-                                    s.minMs(), s.maxMs(), s.p95Ms(), window.windowStart()));
-                        }
+            synchronized (publication) {
+                if (running) {
+                    try {
+                        publish(store.rollWindow());
+                    } catch (RuntimeException e) {
+                        log.warn("failed to publish telemetry window", e);
                     }
                 }
-            } catch (Exception e) {
-                log.warn("failed to roll telemetry window: {}", e.toString());
             }
+        }
+    }
+
+    private void publish(PerfCounterStore.WindowSnapshot window) {
+        if (window == null || window.snapshots().isEmpty()) {
+            return;
+        }
+        report(window.snapshots());
+        if (sink == null || sink.isNoop()) {
+            return;
+        }
+        List<AggregateStats> rows = window.snapshots().stream().map(s -> new AggregateStats(
+                s.key(), s.count(), s.totalMs(), s.avgMs(), s.minMs(), s.maxMs(), s.p95Ms(), window.windowStart(),
+                s.scope() == null ? null : METRICS_VERSION, s.scope(), s.thresholdMs(), s.slowCount(), s.errorCount(),
+                s.ownTotalMs(), window.windowEnd(), window.partial(), origin.instanceId(), origin.runId(), origin.build()
+        )).toList();
+        if (sink instanceof AsyncEventSink async) {
+            async.writeStatsWindow(rows);
+        } else {
+            rows.forEach(sink::acceptStats);
         }
     }
 
@@ -74,7 +97,19 @@ public final class WindowReporter implements Runnable, AutoCloseable {
 
     @Override
     public void close() {
-        running = false;
-        thread.interrupt();
+        synchronized (publication) {
+            if (!running) {
+                return;
+            }
+            running = false;
+            thread.interrupt();
+            try {
+                publish(store.flushWindow());
+            } finally {
+                if (sink != null) {
+                    sink.flush();
+                }
+            }
+        }
     }
 }

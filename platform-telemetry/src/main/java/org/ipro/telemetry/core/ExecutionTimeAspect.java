@@ -12,6 +12,7 @@ import org.aspectj.lang.annotation.Pointcut;
 import org.hibernate.Hibernate;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
+import org.springframework.util.ClassUtils;
 
 /**
  * Замер времени вызовов сервисного слоя (основной перехват) и методов,
@@ -56,7 +57,15 @@ public class ExecutionTimeAspect {
 
     @Around("measuredType() || measured()")
     public Object around(ProceedingJoinPoint pjp) throws Throwable {
-        String name = pjp.getSignature().getDeclaringType().getSimpleName()
+        Class<?> targetClass = pjp.getSignature().getDeclaringType();
+        Object target = pjp.getTarget();
+        if (target != null) {
+            Class<?> userClass = ClassUtils.getUserClass(target);
+            if (!userClass.getSimpleName().isBlank()) {
+                targetClass = userClass;
+            }
+        }
+        String name = targetClass.getSimpleName()
                 + "." + pjp.getSignature().getName();
         Frame frame = operationContext.beginFrame(name);
         if (frame == null) {

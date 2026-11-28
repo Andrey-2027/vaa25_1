@@ -36,3 +36,50 @@ vaadin-grid::part(tl-row-warn) {
   color: var(--lumo-primary-text-color);
   text-decoration: underline;
 }
+
+/* The operation uses the dialog's available height; only the grid and text scroll. */
+.tl-payload-view, .tl-payload-split,
+.tl-payload-split > vaadin-vertical-layout {
+  min-width: 0;
+  min-height: 0;
+}
+.tl-payload-view { gap: var(--lumo-space-s); overflow: hidden; }
+.tl-tree-toolbar { flex-shrink: 0; gap: var(--lumo-space-s); }
+.tl-payload-trace { flex: 1 1 230px; min-width: 150px; }
+.tl-payload-split > vaadin-vertical-layout { overflow: hidden; }
+.tl-payload-split > vaadin-vertical-layout:last-child { padding-left: var(--lumo-space-s); }
+.tl-payload-text { min-height: 0; font-family: var(--lumo-font-family-monospace, monospace); }
+.tl-payload-notice {
+  flex-shrink: 0; color: var(--lumo-warning-text-color);
+  background: var(--lumo-warning-color-10pct); padding: var(--lumo-space-xs) var(--lumo-space-s);
+  border-radius: var(--lumo-border-radius-m); font-size: var(--lumo-font-size-s);
+}
+.tl-payload-legend { flex-shrink: 0; color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s); }
+.tl-payload-split.tl-details-expanded::part(splitter) { display: none; }
+.tl-payload-split.tl-details-expanded > vaadin-vertical-layout:last-child { width: 100% !important; padding-left: 0; }
+.tl-operation-dialog::part(content) { display: flex; overflow: hidden; min-height: 0; padding: var(--lumo-space-m); }
+
+/* One shared TreeGrid keeps service names and their bars aligned while scrolling. */
+.tl-time-axis { position: relative; width: 100%; min-width: 0; height: 22px; font-size: var(--lumo-font-size-xs); }
+.tl-time-axis > span { position: absolute; white-space: nowrap; }
+.tl-time-axis > span:first-child { left: 0; }
+.tl-time-axis > span:nth-child(2) { left: 50%; transform: translateX(-50%); }
+.tl-time-axis > span:last-child { right: 0; }
+.tl-time-track {
+  position: relative; width: 100%; height: 22px; box-sizing: border-box; overflow: hidden;
+  border-left: 1px solid var(--lumo-contrast-20pct); border-right: 1px solid var(--lumo-contrast-20pct);
+  background: linear-gradient(to right, transparent calc(50% - .5px), var(--lumo-contrast-10pct) 50%, transparent calc(50% + .5px));
+}
+.tl-time-bar {
+  display: block; position: absolute; top: 4px; height: 14px; min-width: 2px; max-width: 100%;
+  box-sizing: border-box; border-radius: 3px; background: var(--lumo-primary-color); cursor: pointer;
+}
+.tl-time-bar.tl-time-failed { background: var(--lumo-error-color); }
+.tl-time-bar.tl-time-limited { border: 2px dashed var(--lumo-warning-text-color); }
+.tl-time-bar.tl-time-sql { background: var(--lumo-success-text-color); }
+.tl-time-bar.tl-time-gap {
+  top: 11px; height: 7px; border-radius: 0 0 2px 2px;
+  background: repeating-linear-gradient(135deg, var(--lumo-base-color) 0 2px, transparent 2px 4px);
+}
+.tl-time-unknown { border: 0; background: none; color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-xs); }
+.tl-payload-timeline-notice { flex-shrink: 0; color: var(--lumo-secondary-text-color); font-size: var(--lumo-font-size-s); }

@@ -48,6 +48,12 @@ public final class Layout {
         return element;
     }
 
+    public Element queryList(String id, String key) {
+        var element = new Element(Kind.QUERY_LIST, id);
+        element.queryKey = Objects.requireNonNull(key);
+        return element;
+    }
+
     public ItemFormLayout of(Element... elements) {
         if (declared) throw new IllegalArgumentException("layout.of may be called only once");
         declared = true;
@@ -90,6 +96,12 @@ public final class Layout {
     }
 
     public ItemFormLayout compile() {
+        return compile(true);
+    }
+
+    ItemFormLayout compileDetail() { return compile(false); }
+
+    private ItemFormLayout compile(boolean formFields) {
         var ids = new HashSet<String>();
         var fields = new HashSet<String>();
         walk(roots, element -> {
@@ -114,7 +126,7 @@ public final class Layout {
                 throw new IllegalArgumentException("Tab must belong to tabs: " + element.id);
             if (element.kind == Kind.TABS && element.children.stream().anyMatch(child -> child.kind != Kind.TAB))
                 throw new IllegalArgumentException("tabs accepts only tab elements: " + element.id);
-            if (element.kind != Kind.FIELD && element.kind != Kind.LIST && (element.readOnly || element.selectionVariant != null))
+            if (element.kind != Kind.FIELD && element.kind != Kind.LIST && element.kind != Kind.QUERY_LIST && (element.readOnly || element.selectionVariant != null))
                 throw new IllegalArgumentException("readOnly/selectionVariant apply to fields: " + element.id);
             if (element.kind == Kind.LIST) {
                 if (element.selectionVariant != null)
@@ -123,6 +135,10 @@ public final class Layout {
                 catch (RuntimeException failure) {
                     throw new IllegalArgumentException("Element '" + element.id + "': " + failure.getMessage(), failure);
                 }
+            }
+            if (element.kind == Kind.QUERY_LIST) {
+                if (element.selectionVariant != null) throw new IllegalArgumentException("Use setVariant for query list: " + element.id);
+                queryListNode(element).sourceTypes(metadata.getEntityClass());
             }
             if (element.editorFactory != null) {
                 if (element.kind != Kind.FIELD || element.id.contains("."))
@@ -135,7 +151,7 @@ public final class Layout {
         var inputs = new LinkedHashMap<String, Element>();
         walk(roots, element -> { if (element.kind == Kind.FIELD) inputs.put(element.id, element); });
         walk(roots, element -> {
-            if (element.kind != Kind.LIST) return;
+            if (element.kind != Kind.LIST && element.kind != Kind.QUERY_LIST) return;
             for (SelectionValue value : element.listFilters.values()) {
                 if (value instanceof SelectionValue.FieldValue field) {
                     try { requireSource(field.path(), inputs); }
@@ -147,7 +163,7 @@ public final class Layout {
             }
         });
         // Explicitly hidden fields stay bound; explicit remove acknowledges the omission.
-        for (FieldMetadataInfo field : metadata.getFormFields()) {
+        for (FieldMetadataInfo field : formFields ? metadata.getFormFields() : java.util.List.<FieldMetadataInfo>of()) {
             if (field.isRequired() && !fields.contains(field.getName()) && !acknowledged.contains(field.getName()))
                 org.slf4j.LoggerFactory.getLogger(Layout.class).warn("Required field '{}' omitted from {}",
                     field.getName(), source);
@@ -234,6 +250,7 @@ public final class Layout {
             case PANEL -> new PanelNode(null, element.title, nodes(element.children));
             case SECTION -> new SectionNode(element.rowClass);
             case LIST -> embeddedList(element);
+            case QUERY_LIST -> queryListNode(element);
             case TABS -> new TabSheetNode(element.children.stream().map(tab ->
                 new TabDefinition(tab.id, tab.title == null ? tab.id : tab.title, nodes(tab.children), tab.visible, tab.width)).toList());
             case TAB, REMAINING -> throw new IllegalArgumentException("Unexpected element: " + element.id);
@@ -247,6 +264,9 @@ public final class Layout {
     }
     private EmbeddedListNode embeddedList(Element element) {
         return new EmbeddedListNode(element.listEntity, element.listVariant, element.listFilters, element.listCommands);
+    }
+    private QueryListNode queryListNode(Element element) {
+        return new QueryListNode(element.queryKey, element.listVariant, element.listFilters);
     }
     private static void walk(List<Element> elements, java.util.function.Consumer<Element> action) {
         walk(elements, action, Collections.newSetFromMap(new IdentityHashMap<>()));
@@ -271,7 +291,7 @@ public final class Layout {
         return result.getFirst();
     }
 
-    private enum Kind { FIELD, DISPLAY, CUSTOM, PANEL, TABS, TAB, SECTION, REMAINING, LIST }
+    private enum Kind { FIELD, DISPLAY, CUSTOM, PANEL, TABS, TAB, SECTION, REMAINING, LIST, QUERY_LIST }
 
     public final class Element {
         private final Kind kind;
@@ -290,6 +310,7 @@ public final class Layout {
         private Class<? extends IdentifiableEntity<Long>> rowClass;
         private Class<? extends IdentifiableEntity<Long>> listEntity;
         private String listVariant;
+        private String queryKey;
         private final Map<String, SelectionValue> listFilters = new LinkedHashMap<>();
         private org.ipro.form.builder.ListCommandLayout listCommands = org.ipro.form.builder.ListCommandLayout.builder().build();
         private Element(Kind kind, String id) {
@@ -310,7 +331,7 @@ public final class Layout {
         public Element setWidth(String value) { width = value; return this; }
         public Element setSelectionVariant(String value) { selectionVariant = value; return this; }
         public Element setVariant(String value) {
-            requireList();
+            if (kind != Kind.LIST && kind != Kind.QUERY_LIST) throw new IllegalArgumentException("Variant requires a list: " + id);
             if (value != null && value.isBlank()) throw new IllegalArgumentException("Blank embedded list variant: " + id);
             listVariant = value; return this;
         }
@@ -318,6 +339,12 @@ public final class Layout {
             requireList();
             if (path == null || path.isBlank()) throw new IllegalArgumentException("Blank embedded list filter: " + id);
             listFilters.put(path, value instanceof SelectionValue parameter ? parameter : new SelectionValue.Constant(value));
+            return this;
+        }
+        public Element setParameter(String name, Object value) {
+            if (kind != Kind.QUERY_LIST) throw new IllegalArgumentException("Parameters require a query list: " + id);
+            if (name == null || name.isBlank()) throw new IllegalArgumentException("Blank query parameter");
+            listFilters.put(name, value instanceof SelectionValue binding ? binding : new SelectionValue.Constant(value));
             return this;
         }
         public Element commands(java.util.function.Consumer<org.ipro.form.builder.ListCommandLayout.Builder> configuration) {
@@ -383,6 +410,9 @@ public final class Layout {
     }
     public Element addList(String id, Class<? extends IdentifiableEntity<Long>> entityClass) {
         Element element = list(id, entityClass); roots.add(element); return element;
+    }
+    public Element addQueryList(String id, String key) {
+        Element element = queryList(id, key); roots.add(element); return element;
     }
     public Element addTab(String tabs, String id) { Element element = tab(id); element(tabs).add(element); return element; }
 }

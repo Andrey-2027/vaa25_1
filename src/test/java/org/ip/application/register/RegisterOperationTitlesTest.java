@@ -42,6 +42,7 @@ class RegisterOperationTitlesTest {
             RegisterKeyChangePermissions.permissionId(KeyWriteFixture.class),
             RegisterKeyWritePermissions.setPermissionId(KeyWriteFixture.class),
             RegisterKeyWritePermissions.deletePermissionId(KeyWriteFixture.class));
+        assertThat(owners).extracting(NamedOperationOwner::objectType).containsOnly(KeyWriteFixture.class);
         assertThat(owners).extracting(NamedOperationOwner::title).containsExactly(
             "Изменить ключ записи: Проверочный регистр приложения",
             "Записать по ключу: Проверочный регистр приложения",

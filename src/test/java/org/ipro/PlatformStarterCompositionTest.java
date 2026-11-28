@@ -128,6 +128,8 @@ class PlatformStarterCompositionTest {
                 && !coordinate.equals("org.ipro:platform-unidr")
                 && !coordinate.equals("org.ipro:platform-query")
                 && !coordinate.equals("org.ipro:platform-query-vaadin")
+                // FQ-5: optional table-report UI remains an application add-on.
+                && !coordinate.equals("org.ipro:platform-utr-vaadin")
                 // KI-1: приложение подключает проекцию навигации напрямую — она ещё не в стартере.
                 && !coordinate.equals("org.ipro:platform-navigation")
                 // M2.2.2: отчётный UI — app-owned add-on, а не часть starter-а.

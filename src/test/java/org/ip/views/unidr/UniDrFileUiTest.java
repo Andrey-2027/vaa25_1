@@ -36,7 +36,11 @@ class UniDrFileUiTest {
         store=new UniDrFileStore(directory,new UniDrDefinitionJsonCodec(new UniDrDefinitionValidator(UniDrDefinitions.catalog())),access);
     }
     @AfterEach void cleanup() {UI.setCurrent(null);ui=null;SecurityContextHolder.clearContext();}
-    UniDrView view() {var view=new UniDrView(mock(UniDrRunService.class),references,Clock.systemUTC(),null,store,UniDrDefinitions.catalog(references),UniDrDefinitions.receivingItemsSummary());ui.add(view);return view;}
+    UniDrView view() {var view=newView();ui.add(view);return view;}
+    private UniDrView newView() {
+        return new UniDrView(mock(UniDrRunService.class), references, Clock.systemUTC(), null, store,
+                UniDrDefinitions.catalog(references), UniDrDefinitions.receivingItemsSummary());
+    }
     @Test void saveClearsDirtyAndReopeningRestoresSettings() {
         var view=view();var editor=UniDrEditorTest.all(view,UniDrDefinitionEditor.class).getFirst();editor.title.setValue("Мой сохранённый отчёт");
         assertThat(view.getElement().hasAttribute("data-dirty")).isTrue();
@@ -90,5 +94,23 @@ class UniDrFileUiTest {
         assertThat(dialog.isOpened()).isFalse();assertThat(store.list(null)).singleElement().satisfies(entry->{
             assertThat(entry.name()).isEqualTo("Через диалог");assertThat(entry.description()).isEqualTo("Примечание");
         });
+    }
+    @Test void mountedDraftReportsDirtyAndSavedStateToItsWorkspace() {
+        var view = newView();
+        var changed = mock(Runnable.class);
+        view.mountEditor(null, "org.ip.domain.ReceivingDocument", ignored -> {}, changed);
+        ui.add(view);
+
+        UniDrEditorTest.all(view, UniDrDefinitionEditor.class).getFirst().title.setValue("Отчёт во вкладке");
+        assertThat(view.isDirty()).isTrue();
+        verify(changed).run();
+
+        var saved = view.saveDefinition(false, view.definition().title(), "");
+        assertThat(view.reportId()).isEqualTo(saved.id());
+        assertThat(view.isDirty()).isFalse();
+        assertThat(view.tabTitle()).isEqualTo("Отчёт во вкладке");
+        assertThat(store.load(saved.id()).definition().targetEntityClass()).isEqualTo("org.ip.domain.ReceivingDocument");
+        verify(changed, atLeast(2)).run();
+        verifyNoInteractions(ui.getPage().getHistory());
     }
 }
