@@ -18,6 +18,7 @@ import com.vaadin.flow.spring.annotation.UIScope;
 import org.ipro.form.Dirtyable;
 import org.ipro.form.Savable;
 import org.ipro.form.spi.WorkspaceGateway;
+import org.ipro.vaadin.telemetry.VaadinPresence;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.LinkedHashMap;
@@ -111,7 +112,10 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         tabs.getStyle().set("background", "var(--lumo-contrast-5pct)");
         tabs.getStyle().set("border-top", "1px solid var(--lumo-contrast-10pct)");
         tabs.getStyle().set("min-height", "40px");
-        tabs.addSelectedChangeListener(e -> onTabSelected(e.getSelectedTab()));
+        tabs.addSelectedChangeListener(e -> {
+            onTabSelected(e.getSelectedTab());
+            if (e.isFromClient() && e.getSelectedTab() != null) VaadinPresence.observedAction(this);
+        });
 
         add(titleLabel, content, tabs);
         setFlexGrow(1, content);
@@ -429,6 +433,7 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         if (content == null) return;
         clearTransientContent();
         transientContent = content;
+        VaadinPresence.formChanged(this, null);
         Entry active = activeId == null ? null : entries.get(activeId);
         if (active != null) active.getView().setVisible(false);
         if (content instanceof HasSize sized) sized.setSizeFull();
@@ -494,6 +499,7 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         for (Entry entry : closed) notifyEntryClosed(entry.getId());
         activeId = null;
         notifiedActiveId = null;
+        VaadinPresence.formChanged(this, null);
         titleLabel.setText("");
         refreshUnloadGuard();
     }
@@ -502,15 +508,24 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
     private void notifyActiveEntry() {
         if (java.util.Objects.equals(notifiedActiveId, activeId)) return;
         notifiedActiveId = activeId;
+        observeActiveForm(activeId);
         for (Consumer<String> listener : activeEntryListeners) {
             listener.accept(activeId);
         }
     }
 
+    private void observeActiveForm(String entryId) {
+        Entry entry = entries.get(entryId);
+        VaadinPresence.formChanged(this, transientContent == null && entry != null ? entry.getView() : null);
+    }
+
     private Tab createTab(String entryId, String title) {
         Span caption = new Span(title);
         caption.getElement().setAttribute("data-entry-caption", "");
-        Button closeBtn = new Button(VaadinIcon.CLOSE_SMALL.create(), e -> close(entryId));
+        Button closeBtn = new Button(VaadinIcon.CLOSE_SMALL.create(), e -> {
+            if (e.isFromClient()) VaadinPresence.observedAction(this);
+            close(entryId);
+        });
         closeBtn.setAriaLabel("Закрыть вкладку");
         closeBtn.getElement().executeJs("""
             this.addEventListener('click', event => event.stopPropagation());
@@ -548,6 +563,7 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
     @Override
     protected void onAttach(AttachEvent attachEvent) {
         super.onAttach(attachEvent);
+        observeActiveForm(activeId);
         installInputWatch();
         refreshUnloadGuard();
     }
@@ -590,12 +606,17 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
             return;
         }
         inputWatchInstalled = true;
-        getElement().addEventListener("input",
-                event -> queueUnloadGuardRefresh(getUI().orElse(null)))
+        getElement().addEventListener("input", this::onInput)
+            .addEventData("event.isTrusted")
             .debounce(INPUT_WATCH_DEBOUNCE_MS);
-        getElement().addEventListener("change",
-                event -> queueUnloadGuardRefresh(getUI().orElse(null)))
+        getElement().addEventListener("change", this::onInput)
+            .addEventData("event.isTrusted")
             .debounce(INPUT_WATCH_DEBOUNCE_MS);
+    }
+
+    private void onInput(com.vaadin.flow.dom.DomEvent event) {
+        if (event.getEventData().path("event.isTrusted").asBoolean(false)) VaadinPresence.observedAction(this);
+        queueUnloadGuardRefresh(getUI().orElse(null));
     }
 
     /**

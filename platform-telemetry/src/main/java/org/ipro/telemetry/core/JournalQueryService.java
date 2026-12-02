@@ -5,8 +5,12 @@ import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Supplier;
 
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.OperationDetails.Origin;
+import org.ipro.telemetry.api.OperationDetailsReader;
+import org.ipro.telemetry.api.RegistryHealth;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -25,14 +29,36 @@ import org.springframework.security.core.context.SecurityContextHolder;
  */
 public final class JournalQueryService {
 
-    private static final String EVENT_COLUMNS =
+    static final String EVENT_COLUMNS =
             "id, event_type, level, started_at, duration_ms, trace_id, user_id, operation,"
                     + " entity, entity_id, sql_count, sql_total_ms, n1, error_message";
 
     private final JdbcTemplate jdbc;
+    private final RetentionPurgeJob retention;
+    private final Supplier<EventSink> eventSink;
+    private final TelemetryRunIdentity identity;
+    private final Supplier<RegistryHealth> registryHealth;
 
     public JournalQueryService(JdbcTemplate jdbc) {
+        this(jdbc, null);
+    }
+
+    public JournalQueryService(JdbcTemplate jdbc, RetentionPurgeJob retention) {
+        this(jdbc, retention, TelemetryBridge::getSink, null);
+    }
+
+    public JournalQueryService(JdbcTemplate jdbc, RetentionPurgeJob retention, Supplier<EventSink> eventSink,
+                               TelemetryRunIdentity identity) {
+        this(jdbc, retention, eventSink, identity, () -> null);
+    }
+
+    public JournalQueryService(JdbcTemplate jdbc, RetentionPurgeJob retention, Supplier<EventSink> eventSink,
+                               TelemetryRunIdentity identity, Supplier<RegistryHealth> registryHealth) {
         this.jdbc = jdbc;
+        this.retention = retention;
+        this.eventSink = eventSink;
+        this.identity = identity;
+        this.registryHealth = registryHealth;
     }
 
     /** Фильтр выборки событий журнала (все условия необязательны). */
@@ -114,7 +140,15 @@ public final class JournalQueryService {
             long writtenFieldChanges,
             long dropped,
             long failedBatches,
-            String lastError) {
+            String lastError,
+            Origin origin,
+            boolean countersAvailable) {
+
+        public SinkHealth(boolean active, int queueSize, long writtenEvents, long writtenStats,
+                          long writtenFieldChanges, long dropped, long failedBatches, String lastError) {
+            this(active, queueSize, writtenEvents, writtenStats, writtenFieldChanges, dropped, failedBatches,
+                    lastError, null, active);
+        }
     }
 
     public List<EventRow> queryEvents(EventFilter filter) {
@@ -179,6 +213,31 @@ public final class JournalQueryService {
         return payloads.isEmpty() ? null : payloads.get(0);
     }
 
+    /** Saved TRACE payload, or null when details are unavailable. */
+    public String tracePayloadById(long id) {
+        requireAdmin();
+        List<String> payloads = jdbc.query(
+                "SELECT payload FROM operation_log WHERE id = ? AND event_type = 'TRACE'",
+                (rs, rowNum) -> rs.getString(1), id);
+        String payload = payloads.isEmpty() ? null : payloads.getFirst();
+        return payload == null || payload.isBlank() ? null : payload;
+    }
+
+    /** Reads the current row and checks access at download time. JSON preserves the on-disk payload format. */
+    public String exportTrace(long id, boolean json) {
+        String payload = tracePayloadById(id);
+        if (payload == null) return null;
+        var details = OperationDetailsReader.read(payload);
+        if (json) {
+            if (details.limitations().contains("INVALID_PAYLOAD")) {
+                throw new IllegalArgumentException("Saved trace payload is invalid JSON");
+            }
+            return payload;
+        }
+        return TraceFileRenderer.renderSaved(details, OperationDetailsReader.readError(payload),
+                OperationDetailsReader.readOccurrence(payload));
+    }
+
     /** Агрегаты perf_stats по области, по total_ms DESC. `method` выбирает старые строки. */
     public List<AggRow> aggregates(String scope, Instant from, int limit) {
         requireAdmin();
@@ -222,29 +281,43 @@ public final class JournalQueryService {
                 rs.getString("build")), params.toArray());
     }
 
-    /** Состояние async-writer'а (жив ли, дропы, ошибки) — через TelemetryBridge. */
+    /** Локальные счётчики writer и идентичность текущего запуска. */
     public SinkHealth sinkHealth() {
         requireAdmin();
-        EventSink sink = TelemetryBridge.getSink();
+        EventSink sink = eventSink.get();
+        Origin origin = identity == null ? null : identity.origin();
         if (sink instanceof AsyncEventSink async) {
             AsyncEventSink.SinkState state = async.getState();
             return new SinkHealth(true, state.queueSize(), state.writtenEvents(),
                     state.writtenStats(), state.writtenFieldChanges(), state.dropped(),
-                    state.failedBatches(), state.lastError());
+                    state.failedBatches(), state.lastError(), origin, true);
         }
-        return new SinkHealth(sink != null && !sink.isNoop(), 0, 0, 0, 0, 0, 0, null);
+        return new SinkHealth(sink != null && !sink.isNoop(), 0, 0, 0, 0, 0, 0, null, origin, false);
+    }
+
+    public RegistryHealth registryHealth() {
+        requireAdmin();
+        RegistryHealth reading = registryHealth.get();
+        return reading != null ? reading : new RegistryHealth(RegistryHealth.State.DISABLED, null, null, null);
+    }
+
+    public RetentionPurgeJob.TracePurgeStatus tracePurgeStatus() {
+        requireAdmin();
+        return retention == null ? null : retention.traceStatus();
     }
 
     private void requireAdmin() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        boolean admin = auth != null && auth.getAuthorities().stream()
+        boolean admin = auth != null && auth.isAuthenticated()
+                && !(auth instanceof org.springframework.security.authentication.AnonymousAuthenticationToken)
+                && !"anonymousUser".equals(auth.getPrincipal()) && auth.getAuthorities().stream()
                 .anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()));
         if (!admin) {
             throw new AccessDeniedException("journal access requires ROLE_ADMIN");
         }
     }
 
-    private EventRow mapEvent(ResultSet rs) throws SQLException {
+    static EventRow mapEvent(ResultSet rs) throws SQLException {
         return new EventRow(
                 rs.getLong("id"),
                 rs.getString("event_type"),

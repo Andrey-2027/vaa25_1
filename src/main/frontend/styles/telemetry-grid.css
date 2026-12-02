@@ -58,6 +58,8 @@ vaadin-grid::part(tl-row-warn) {
 .tl-payload-split.tl-details-expanded::part(splitter) { display: none; }
 .tl-payload-split.tl-details-expanded > vaadin-vertical-layout:last-child { width: 100% !important; padding-left: 0; }
 .tl-operation-dialog::part(content) { display: flex; overflow: hidden; min-height: 0; padding: var(--lumo-space-m); }
+.tl-operation-card vaadin-tabs { flex-shrink: 0; }
+.tl-operation-card vaadin-split-layout > vaadin-vertical-layout { min-width: 0; min-height: 0; }
 
 /* One shared TreeGrid keeps service names and their bars aligned while scrolling. */
 .tl-time-axis { position: relative; width: 100%; min-width: 0; height: 22px; font-size: var(--lumo-font-size-xs); }

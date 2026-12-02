@@ -2,6 +2,8 @@ package org.ipro.vaadin.telemetry;
 
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.config.TelemetryAutoConfiguration;
+import org.ipro.telemetry.core.LocalPresenceRegistry;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -57,8 +59,12 @@ import com.vaadin.flow.server.VaadinService;
         havingValue = "true", matchIfMissing = true)
 public class TelemetryVaadinConfiguration {
 
-    @Bean
     public TelemetryVaadinInitListener telemetryVaadinInitListener() {
         return new TelemetryVaadinInitListener();
+    }
+
+    @Bean
+    TelemetryVaadinInitListener telemetryVaadinInitListener(ObjectProvider<LocalPresenceRegistry> presence) {
+        return new TelemetryVaadinInitListener(presence.getIfAvailable());
     }
 }

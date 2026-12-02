@@ -1,9 +1,10 @@
 package org.ipro.rls.c5;
 
+import org.ipro.telemetry.api.AccessDenial;
 import org.springframework.security.access.AccessDeniedException;
 
 /** C5 denial with optional structured data; legacy message-only callers remain supported. */
-public final class C5AccessDeniedException extends AccessDeniedException {
+public final class C5AccessDeniedException extends AccessDeniedException implements AccessDenial.Source {
 
     private final C5PermissionDecision decision;
     private final Class<?> entityType;
@@ -31,4 +32,13 @@ public final class C5AccessDeniedException extends AccessDeniedException {
     public C5PermissionDecision decision() { return decision; }
 
     public Class<?> entityType() { return entityType; }
+
+    @Override
+    public AccessDenial accessDenial() {
+        String key = decision == null ? null : decision.key();
+        String entity = entityType != null ? entityType.getName()
+                : key != null && key.startsWith("ENTITY:") ? key.substring("ENTITY:".length()) : null;
+        return new AccessDenial("c5", decision == null ? "ACCESS_DENIED" : decision.reason().name(),
+                decision == null ? null : decision.operation().name(), key, null, null, null, null, entity, getMessage());
+    }
 }

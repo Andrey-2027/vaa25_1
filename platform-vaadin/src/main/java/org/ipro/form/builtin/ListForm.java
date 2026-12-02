@@ -1520,7 +1520,10 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
             updateActionStates();
             if (detailPanel != null) detailPanel.select(e.getValue());
         });
-        grid.addItemDoubleClickListener(e -> handleRowDoubleClick(e.getItem()));
+        grid.addItemDoubleClickListener(e -> {
+            if (e.isFromClient()) org.ipro.vaadin.telemetry.VaadinPresence.observedAction(this);
+            handleRowDoubleClick(e.getItem());
+        });
         updateActionStates();
     }
 

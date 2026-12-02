@@ -25,7 +25,12 @@ import jakarta.persistence.Table;
                 @Index(name = "idx_operation_log_started_at", columnList = "started_at"),
                 @Index(name = "idx_operation_log_trace_id", columnList = "trace_id"),
                 @Index(name = "idx_operation_log_user_id", columnList = "user_id"),
-                @Index(name = "idx_operation_log_operation", columnList = "operation")
+                @Index(name = "idx_operation_log_operation", columnList = "operation"),
+                @Index(name = "idx_operation_log_diagnostic_code", columnList = "diagnostic_code"),
+                @Index(name = "idx_operation_log_operation_id", columnList = "operation_id"),
+                @Index(name = "idx_operation_log_occurrence_id", columnList = "occurrence_id"),
+                @Index(name = "idx_operation_log_fingerprint", columnList = "fingerprint_version,fingerprint,occurred_at"),
+                @Index(name = "idx_operation_log_occurred_at", columnList = "occurred_at")
         })
 public class OperationLogEntity {
 
@@ -78,6 +83,40 @@ public class OperationLogEntity {
 
     @Column(columnDefinition = "text")
     private String payload;
+
+    @Column(name = "diagnostic_code", length = 36)
+    private String diagnosticCode;
+
+    @Column(name = "operation_id", length = 64)
+    private String operationId;
+
+    @Column(name = "occurrence_id", length = 64)
+    private String occurrenceId;
+
+    @Column(name = "occurred_at")
+    private Instant occurredAt;
+
+    @Column(name = "instance_id", length = 256)
+    private String instanceId;
+
+    @Column(name = "run_id", length = 256)
+    private String runId;
+
+    @Column(length = 256)
+    private String build;
+
+    @Column(name = "fingerprint_version")
+    private Integer fingerprintVersion;
+
+    @Column(length = 64)
+    private String fingerprint;
+
+    @Column(name = "fingerprint_limited")
+    private Boolean fingerprintLimited;
+
+    public String getDiagnosticCode() {
+        return diagnosticCode;
+    }
 
     public Long getId() {
         return id;

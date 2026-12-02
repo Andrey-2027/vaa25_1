@@ -12,6 +12,7 @@ import com.vaadin.flow.component.tabs.Tabs;
 import com.vaadin.flow.spring.annotation.SpringComponent;
 import java.util.List;
 import org.ipro.telemetry.api.TraceService;
+import org.ipro.telemetry.api.OperationJournal;
 import org.ipro.telemetry.core.FieldAuditQueryService;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.JournalSearchService;
@@ -36,6 +37,11 @@ public class DiagnosticsView extends VerticalLayout {
     private final JournalSearchService search;
     private final FieldAuditQueryService fieldAudit;
     private final TraceService traceService;
+    private final OperationJournal operations;
+    private final DiagnosticsState state = new DiagnosticsState();
+    private boolean built;
+    @org.springframework.beans.factory.annotation.Value("${ipro.telemetry.n1-threshold:5}")
+    private int n1Threshold;
 
     private final VerticalLayout journalTab = new VerticalLayout();
     private final VerticalLayout errorsTab = new VerticalLayout();
@@ -45,15 +51,18 @@ public class DiagnosticsView extends VerticalLayout {
 
     private JournalPanel journalPanel;
     private TracePanel tracePanel;
+    private final java.util.Map<DiagnosticsState.Tab,Runnable> returnPoints=new java.util.EnumMap<>(DiagnosticsState.Tab.class);
 
     public DiagnosticsView(@Autowired JournalQueryService journal,
                            @Autowired JournalSearchService search,
                            @Autowired FieldAuditQueryService fieldAudit,
-                           @Autowired java.util.Optional<TraceService> traceServiceOpt) {
+                           @Autowired java.util.Optional<TraceService> traceServiceOpt,
+                           @Autowired OperationJournal operations) {
         this.journal = journal;
         this.search = search;
         this.fieldAudit = fieldAudit;
         this.traceService = traceServiceOpt.orElse(null);
+        this.operations = operations;
         setSizeFull();
         setPadding(true);
         setSpacing(true);
@@ -76,6 +85,8 @@ public class DiagnosticsView extends VerticalLayout {
     }
 
     private void buildUi() {
+        if (built) return;
+        built = true;
         add(new H3("Диагностика — журнал телеметрии"));
 
         Tab journalItem = new Tab(new Span("Журнал"), new Icon(VaadinIcon.LIST_SELECT));
@@ -86,9 +97,32 @@ public class DiagnosticsView extends VerticalLayout {
         Tabs tabs = new Tabs(journalItem, errorsItem, traceItem, aggregatesItem, historyItem);
         add(tabs);
 
-        journalPanel = new JournalPanel(journal, search);
-        ErrorsPanel errorsPanel = new ErrorsPanel(journal, search);
-        tracePanel = new TracePanel(journal, search, traceService);
+        journalPanel = new JournalPanel(operations, state);
+        ErrorsPanel errorsPanel = new ErrorsPanel(journal, search, operations);
+        tracePanel = new TracePanel(journal, search, traceService, operations);
+        journalPanel.setN1Threshold(n1Threshold);
+        errorsPanel.setN1Threshold(n1Threshold);
+        tracePanel.setN1Threshold(n1Threshold);
+        var traceActions=TracePanel.actionsContext(journal,traceService);
+        journalPanel.setTraceActions(traceActions);errorsPanel.setTraceActions(traceActions);
+        var header = new DiagnosticsHeader(state, period -> {
+            journalPanel.refresh();
+            tracePanel.setPeriod(period.from(), period.to(), state.exactId());
+            errorsPanel.setPeriod(period.from(),period.to());
+        });
+        header.onSearch(term->{
+            Runnable back=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();default->()->{};};
+            String retention="";
+            try{var status=journal.tracePurgeStatus();if(status!=null&&status.retentionHours()>0)
+                retention="Срок хранения TRACE: "+status.retentionHours()+" ч. Удаление конкретной операции по этому коду не подтверждено.";}
+            catch(RuntimeException ignored){retention="Срок хранения сейчас недоступен.";}
+            var searchDialog=new DiagnosticsSearchDialog(operations,state,term,n1Threshold,traceActions,retention);
+            searchDialog.addOpenedChangeListener(e->{if(!e.isOpened())back.run();});searchDialog.open();
+        });
+        add(header);
+        tracePanel.setPeriod(state.period().from(), state.period().to(), state.exactId());
+        tracePanel.setState(state);errorsPanel.setState(state);
+        errorsPanel.setPeriod(state.period().from(),state.period().to());
         AggregatesPanel aggregatesPanel = new AggregatesPanel(journal);
         HistoryPanel historyPanel = new HistoryPanel(fieldAudit);
 
@@ -106,18 +140,27 @@ public class DiagnosticsView extends VerticalLayout {
         show(journalTab);
 
         tabs.addSelectedChangeListener(e -> {
+            Runnable before=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();default->()->{};};
+            returnPoints.put(state.tab(),before);
             if (e.getSelectedTab() == errorsItem) {
+                state.tab(DiagnosticsState.Tab.ERRORS);
                 show(errorsTab);
             } else if (e.getSelectedTab() == traceItem) {
+                state.tab(DiagnosticsState.Tab.TRACE);
                 show(traceTab);
                 tracePanel.onShow();
             } else if (e.getSelectedTab() == aggregatesItem) {
+                state.tab(DiagnosticsState.Tab.AGGREGATES);
                 show(aggregatesTab);
             } else if (e.getSelectedTab() == historyItem) {
+                state.tab(DiagnosticsState.Tab.HISTORY);
                 show(historyTab);
             } else {
+                state.tab(DiagnosticsState.Tab.JOURNAL);
                 show(journalTab);
             }
+            header.setVisible(true);
+            var restore=returnPoints.get(state.tab());if(restore!=null)restore.run();
         });
     }
 

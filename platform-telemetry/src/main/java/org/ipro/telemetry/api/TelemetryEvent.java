@@ -1,6 +1,7 @@
 package org.ipro.telemetry.api;
 
 import java.time.Instant;
+import java.util.UUID;
 
 /**
  * Единое событие телеметрии. Переносится в EventSink и записывается
@@ -21,5 +22,14 @@ public record TelemetryEvent(
         Long sqlTotalMs,
         boolean n1,
         String errorMessage,
-        String payload) {
+        String payload,
+        UUID sessionKey) {
+
+    /** Совместимость с потребителями исторического поля sessionId. */
+    public TelemetryEvent(EventType type, String level, Instant startedAt, Long durationMs, String traceId,
+                          String userId, String sessionId, String operation, String entity, String entityId,
+                          Integer sqlCount, Long sqlTotalMs, boolean n1, String errorMessage, String payload) {
+        this(type, level, startedAt, durationMs, traceId, userId, sessionId, operation, entity, entityId,
+                sqlCount, sqlTotalMs, n1, errorMessage, payload, null);
+    }
 }

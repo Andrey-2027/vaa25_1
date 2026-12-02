@@ -18,6 +18,11 @@ final class TracePayloadWriter {
         if (shortened) mark(root);
         String encoded = encode(mapper, root, limit);
         if (encoded != null) return encoded;
+        if (stripSummaryExamples(root)) {
+            mark(root);
+            encoded = encode(mapper, root, limit);
+            if (encoded != null) return encoded;
+        }
         if (root.get("errorDetails") instanceof ErrorDetails error) {
             ErrorDetails compact = error.withoutStack();
             if (compact != error) {
@@ -27,10 +32,12 @@ final class TracePayloadWriter {
             }
             root.remove("errorDetails");
             root.put("errorDetailsOmitted", true);
+            mark(root);
             encoded = encode(mapper, root, limit);
             if (encoded != null) return encoded;
+        } else {
+            mark(root);
         }
-        mark(root);
         int removedSql = stripDetails(root);
         adjustSqlCapture(root, removedSql);
         encoded = encode(mapper, root, limit);
@@ -39,13 +46,28 @@ final class TracePayloadWriter {
         root.put("children", List.of());
         root.put("droppedFrames", ((Number) root.getOrDefault("droppedFrames", 0)).intValue() + removedFrames);
         root.remove("errorMessage"); root.remove("entityData"); root.remove("context");
-        root.put("user", null); root.put("sessionId", null); root.put("instanceId", null);
-        root.put("runId", null); root.put("build", null);
+        root.put("user", null);
+        root.remove("sessionId");
         root.put("name", SqlCaptureBudget.truncate((String) root.get("name"), 128));
         root.put("traceId", SqlCaptureBudget.truncate((String) root.get("traceId"), 128));
         encoded = encode(mapper, root, limit);
         if (encoded == null) throw new IOException("Essential trace metadata exceeds payload budget");
         return encoded;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean stripSummaryExamples(Map<String, Object> root) {
+        var summary = (Map<String, Object>) root.get("sqlSummary");
+        if (summary == null) return false;
+        var slow = (List<?>) summary.put("slowSql", List.of());
+        var repeated = (Map<String, Object>) summary.get("repeatedSql");
+        if (slow.isEmpty() && repeated == null) return false;
+        if (repeated != null) {
+            repeated.remove("example");
+            repeated.remove("exampleOrdinal");
+        }
+        summary.put("examplesOmitted", true);
+        return true;
     }
 
     @SuppressWarnings("unchecked")

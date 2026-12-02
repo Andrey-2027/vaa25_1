@@ -16,12 +16,13 @@ import org.hibernate.type.SqlTypes;
  * Журнал изменений полей сущностей (field-level audit, этап 10):
  * одна строка на факт изменения записи (INSERT/UPDATE/DELETE), список
  * изменённых полей — JSON-массив в payload. Пишется AsyncEventSink
- * (durable-путь, присоединение к бизнес-транзакции); чтение — UI через
+ * (durable-путь после commit бизнес-транзакции); чтение — UI через
  * FieldAuditQueryService.
  */
 @Entity
 @Table(name = "entity_change_log",
         indexes = {
+                @Index(name = "ix_ecl_time_id", columnList = "changed_at, id"),
                 @Index(name = "ix_ecl_entity", columnList = "entity, entity_id, changed_at"),
                 @Index(name = "ix_ecl_user", columnList = "user_id, changed_at")
         })
@@ -42,6 +43,24 @@ public class EntityChangeLogEntity {
 
     @Column(name = "entity_id", nullable = false, length = 100)
     private String entityId;
+
+    @Column(name = "record_code", length = 200)
+    private String recordCode;
+
+    @Column(name = "record_name", length = 500)
+    private String recordName;
+
+    /** NULL means unversioned/unknown; existing rows are not assigned a historical version. */
+    @Column(name = "payload_version")
+    private Integer payloadVersion;
+
+    public Integer getPayloadVersion() { return payloadVersion; }
+    public void setPayloadVersion(Integer payloadVersion) { this.payloadVersion = payloadVersion; }
+
+    public String getRecordCode() { return recordCode; }
+    public void setRecordCode(String recordCode) { this.recordCode = recordCode; }
+    public String getRecordName() { return recordName; }
+    public void setRecordName(String recordName) { this.recordName = recordName; }
 
     @Column(name = "user_id", length = 100)
     private String userId;

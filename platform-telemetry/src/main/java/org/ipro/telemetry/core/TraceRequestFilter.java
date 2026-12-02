@@ -5,6 +5,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import org.ipro.telemetry.api.ErrorOccurrences;
+import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.UserContext;
 import org.slf4j.MDC;
@@ -17,7 +18,7 @@ import jakarta.servlet.http.HttpServletResponse;
 
 /**
  * HTTP-фильтр: проставляет traceId (из заголовка X-Trace-Id, если формат
- * валиден, иначе новый UUID), sessionId и user в MDC на время запроса.
+ * валиден, иначе новый UUID), sessionKey и user в MDC на время запроса.
  * Если для пользователя (или для всех) активно окно L2-трассировки —
  * дополнительно ставится флаг {@link MdcKeys#TRACE}: операции запроса
  * соберут детальную трассу (SQL-тексты, полное дерево, trace-файл).
@@ -42,13 +43,15 @@ public class TraceRequestFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         Map<String, String> previousMdc = MDC.getCopyOfContextMap();
         String traceId = resolveTraceId(request);
-        try (var correlation = ErrorOccurrences.openRequest(traceId)) {
+        UUID sessionKey = HttpSessionKeys.authenticatedSessionKey(request);
+        try (var sessionScope = SessionKeys.bind(sessionKey);
+             var correlation = ErrorOccurrences.openRequest(traceId)) {
             MDC.put(MdcKeys.TRACE_ID, traceId);
-            var session = request.getSession(false);
-            if (session == null) {
-                MDC.remove(MdcKeys.SESSION);
+            MDC.remove(MdcKeys.SESSION);
+            if (sessionKey == null) {
+                MDC.remove(MdcKeys.SESSION_KEY);
             } else {
-                MDC.put(MdcKeys.SESSION, session.getId());
+                MDC.put(MdcKeys.SESSION_KEY, sessionKey.toString());
             }
             String user = currentUser();
             MDC.put(MdcKeys.USER, user);

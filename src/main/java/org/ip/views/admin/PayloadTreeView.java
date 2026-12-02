@@ -23,6 +23,7 @@ import com.vaadin.flow.component.textfield.TextArea;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.component.treegrid.TreeGrid;
 import org.ipro.telemetry.api.ErrorDetails;
+import org.ipro.telemetry.api.AccessDenial;
 import org.ipro.telemetry.api.OperationDetails;
 import org.ipro.telemetry.api.OperationDetailsReader;
 import org.ipro.telemetry.api.OperationTimeline;
@@ -67,41 +68,63 @@ public final class PayloadTreeView extends VerticalLayout {
 
     private final TreeGrid<PayloadNode> tree = new TreeGrid<>();
     private final TextArea detail = new TextArea("Подробности выбранного узла");
+    private final Span sqlDuration = new Span();
     private final VerticalLayout master = new VerticalLayout();
     private final VerticalLayout inspector = new VerticalLayout();
     private final SplitLayout split = new SplitLayout(master, inspector);
     private final Button expand = new Button("Развернуть подробности");
     private final Button raw = new Button("Исходный JSON");
+    private final Button sqlSummaryButton = new Button("Сводка SQL");
     private final Button treeMode = new Button("Дерево");
     private final Button waterfallMode = new Button("Водопад");
     private final ServiceTimeline timeline;
     private final Span timelineNotice = new Span();
     private final String payload;
+    private final String sqlSummaryText;
     private final PayloadNode root;
+    private final Map<OperationDetails.Node, PayloadNode> owners = new java.util.IdentityHashMap<>();
     private boolean expanded;
-    private boolean showingRaw;
+    private InspectorMode inspectorMode = InspectorMode.NODE;
     private boolean waterfall;
     private List<GridSortOrder<PayloadNode>> treeSort = List.of();
     private double divider = 60;
 
+    private enum InspectorMode { NODE, RAW, SQL_SUMMARY }
+
     public static VerticalLayout build(String payloadJson) { return new PayloadTreeView(payloadJson); }
+    static PayloadTreeView build(String payloadJson, OperationDetails parsed) {
+        return new PayloadTreeView(payloadJson, parsed);
+    }
+    static PayloadTreeView build(String payloadJson, OperationDetails parsed, OperationTimeline timeline) {
+        return new PayloadTreeView(payloadJson, parsed, timeline);
+    }
 
     private PayloadTreeView(String payloadJson) {
+        this(payloadJson, OperationDetailsReader.read(payloadJson));
+    }
+
+    private PayloadTreeView(String payloadJson, OperationDetails data) {
+        this(payloadJson, data, OperationTimeline.from(data));
+    }
+
+    private PayloadTreeView(String payloadJson, OperationDetails data, OperationTimeline operation) {
         payload = payloadJson == null ? "" : payloadJson;
-        OperationDetails data = OperationDetailsReader.read(payloadJson);
-        OperationTimeline operation = OperationTimeline.from(data);
+        var sqlSummary = data.sqlSummary();
+        sqlSummaryText = sqlSummary == null ? null : describeSqlSummary(sqlSummary, data.root());
         timeline = operation.services();
         boolean legacy = data.schemaVersion() == 1;
         boolean failedRecord = data.schemaVersion() == 0 || data.errorMessage() != null || data.root().failed();
+        AccessDenial denial = data.schemaVersion() == 0 ? AccessDenial.read(payloadJson) : null;
         ErrorDetails error = failedRecord ? OperationDetailsReader.readError(payloadJson) : null;
         var occurrence = failedRecord ? OperationDetailsReader.readOccurrence(payloadJson) : null;
         String errorText = error == null ? data.errorMessage() : describeError(error);
         if (occurrence != null) {
             errorText = "Случай ошибки: " + occurrence.occurrenceId() + (errorText == null ? "" : "\n\n" + errorText);
         }
-        root = data.schemaVersion() == 0 ? new PayloadNode(errorText == null ? "Данные события" : "Ошибка",
+        root = denial != null ? new PayloadNode("Отказ", describeDenial(denial), List.of())
+                : data.schemaVersion() == 0 ? new PayloadNode(errorText == null ? "Данные события" : "Ошибка",
                 errorText != null ? errorText : payload.isBlank() ? "Подробности не сохранены." : payload, List.of())
-                : node(data.root(), timeline.root(), operation.root(), legacy, errorText);
+                : node(data.root(), timeline.root(), operation.root(), legacy, errorText, sqlSummary, owners);
         addClassName("tl-payload-view");
         setSizeFull(); setPadding(false); setSpacing(false);
         TextField traceId = new TextField("Trace ID");
@@ -112,14 +135,20 @@ public final class PayloadTreeView extends VerticalLayout {
         Button copyTrace = new Button("Копировать Trace ID", e -> TelemetryUi.copyText(traceId.getValue()));
         copyTrace.setEnabled(!traceId.isEmpty());
         HorizontalLayout tools = new HorizontalLayout(treeMode, waterfallMode, traceId, copyTrace, expand, raw);
+        if (sqlSummary != null) {
+            tools.addComponentAtIndex(4, sqlSummaryButton);
+            sqlSummaryButton.addClickListener(e -> toggleInspector(InspectorMode.SQL_SUMMARY));
+        }
         tools.setAlignItems(Alignment.END); tools.setWrap(true); tools.setWidthFull();
         tools.addClassName("tl-tree-toolbar");
         expand.addClickListener(e -> toggleExpanded());
-        raw.addClickListener(e -> { showingRaw = !showingRaw; updateDetail(); });
+        raw.addClickListener(e -> toggleInspector(InspectorMode.RAW));
         add(tools);
         if (data.schemaVersion() != 0) {
-            Span sqlNotice = new Span("JDBC операции · " + coverageText(operation.coverage()));
-            sqlNotice.addClassName(operation.coverage().partial() ? "tl-payload-notice" : "tl-payload-legend");
+            Span sqlNotice = new Span("JDBC операции · " + (sqlSummary == null
+                    ? coverageText(operation.coverage()) : summaryCoverage(sqlSummary)));
+            boolean partial = sqlSummary == null ? operation.coverage().partial() : sqlSummary.partial();
+            sqlNotice.addClassName(partial ? "tl-payload-notice" : "tl-payload-legend");
             sqlNotice.getElement().setAttribute("role", "status"); add(sqlNotice);
         }
         treeMode.addClickListener(e -> showWaterfall(false));
@@ -127,7 +156,7 @@ public final class PayloadTreeView extends VerticalLayout {
         waterfallMode.setEnabled(timeline.available());
         waterfallMode.setTooltipText(timeline.available() ? "Сервисные вызовы и JDBC на общей временной шкале"
                 : "В сохранённых данных нет достоверного интервала операции");
-        if (!data.limitations().isEmpty()) {
+        if (denial == null && !data.limitations().isEmpty()) {
             Span notice = new Span(String.join(" ", data.limitations().stream()
                     .map(DiagnosticsNames::limitation).distinct().toList()));
             notice.addClassName("tl-payload-notice");
@@ -150,13 +179,13 @@ public final class PayloadTreeView extends VerticalLayout {
         tree.setSizeFull(); tree.addClassName("tl-payload-tree");
         tree.setPartNameGenerator(row -> row.failed() ? "tl-row-error" : null);
         tree.setItems(List.of(root), PayloadNode::children);
-        tree.asSingleSelect().addValueChangeListener(e -> { showingRaw = false; updateDetail(); });
+        tree.asSingleSelect().addValueChangeListener(e -> showSelectedNode());
         installRowNavigation();
         master.setSizeFull(); master.setPadding(false); master.setSpacing(false); master.add(tree);
         detail.setReadOnly(true); detail.setSizeFull(); detail.addClassName("tl-payload-text");
         Button copyDetail = new Button("Копировать текст", e -> TelemetryUi.copyText(detail.getValue()));
         inspector.setSizeFull(); inspector.setPadding(false); inspector.setSpacing(false);
-        inspector.add(copyDetail, detail); inspector.setFlexGrow(1, detail);
+        inspector.add(copyDetail, sqlDuration, detail); inspector.setFlexGrow(1, detail);
         split.setSizeFull(); split.setSplitterPosition(timeline.available() ? 68 : divider); split.addClassName("tl-payload-split");
         add(split); setFlexGrow(1, split);
         timelineNotice.addClassName("tl-payload-timeline-notice");
@@ -191,6 +220,19 @@ public final class PayloadTreeView extends VerticalLayout {
         if (error.stackTruncated()) text.append("\nСтек сокращён.");
         if (error.textTruncated()) text.append("\nТекст сокращён.");
         return text.toString();
+    }
+
+    private static String describeDenial(AccessDenial denial) {
+        var details = new StringBuilder("Код диагностики: ").append(denial.reference());
+        if (denial.action() != null) details.append("\nДействие: ").append(denial.action());
+        if (denial.reason() != null) details.append("\nПричина: ").append(DiagnosticsNames.denialReason(denial.reason()));
+        if (denial.operation() != null) details.append("\nОперация: ").append(DiagnosticsNames.accessOperation(denial.operation()));
+        if (denial.key() != null) details.append("\nКлюч проверки: ").append(denial.key());
+        if (denial.entity() != null) details.append("\nОбъект: ").append(DiagnosticsNames.entity(denial.entity())).append(" [").append(denial.entity()).append(']');
+        if (denial.dimension() != null) details.append("\nИзмерение RLS: ").append(denial.dimension());
+        if (denial.dimensionValueId() != null) details.append("\nЗначение ограничения: ").append(denial.dimensionValueId());
+        if (denial.message() != null) details.append("\n\n").append(denial.message());
+        return details.toString();
     }
 
     private void showWaterfall(boolean requested) {
@@ -236,8 +278,7 @@ public final class PayloadTreeView extends VerticalLayout {
             var row = tree.getDataCommunicator().getKeyMapper().get(event.getEventData().get("event.detail.key").asText());
             if (row == null) return;
             if (row.equals(tree.asSingleSelect().getValue())) {
-                showingRaw = false;
-                updateDetail();
+                showSelectedNode();
             } else {
                 tree.select(row);
             }
@@ -368,10 +409,32 @@ public final class PayloadTreeView extends VerticalLayout {
         return node.failed() ? node : null;
     }
 
+    private void toggleInspector(InspectorMode mode) {
+        inspectorMode = inspectorMode == mode ? InspectorMode.NODE : mode;
+        updateDetail();
+    }
+
+    private void showSelectedNode() {
+        inspectorMode = InspectorMode.NODE;
+        updateDetail();
+    }
+
     private void updateDetail() {
-        raw.setText(showingRaw ? "Выбранный узел" : "Исходный JSON");
+        boolean rawMode = inspectorMode == InspectorMode.RAW;
+        boolean summaryMode = inspectorMode == InspectorMode.SQL_SUMMARY;
+        raw.setText(rawMode ? "Выбранный узел" : "Исходный JSON");
+        sqlSummaryButton.getElement().setAttribute("aria-pressed", Boolean.toString(summaryMode));
+        sqlSummaryButton.getElement().getThemeList().set("primary", summaryMode);
+        detail.setLabel(summaryMode ? "Сводка SQL" : "Подробности выбранного узла");
         PayloadNode selected = tree.asSingleSelect().getValue();
-        detail.setValue(showingRaw ? payload : selected == null ? "Выберите узел дерева." : selected.detail());
+        var statement = inspectorMode == InspectorMode.NODE && selected != null ? selected.statement() : null;
+        sqlDuration.setVisible(statement != null);
+        if (statement != null) sqlDuration.setText("Длительность SQL: " + timingNumber(statement.durationMs()) + " мс");
+        detail.setValue(switch (inspectorMode) {
+            case RAW -> payload;
+            case SQL_SUMMARY -> sqlSummaryText;
+            case NODE -> selected == null ? "Выберите узел дерева." : selected.detail();
+        });
     }
 
     private void toggleExpanded() {
@@ -389,10 +452,11 @@ public final class PayloadTreeView extends VerticalLayout {
     }
 
     private static PayloadNode node(OperationDetails.Node node, ServiceTimeline.Interval interval,
-                                    OperationTimeline.Breakdown breakdown, boolean legacy, String error) {
+                                    OperationTimeline.Breakdown breakdown, boolean legacy, String error,
+                                    OperationDetails.SqlSummary summary, Map<OperationDetails.Node, PayloadNode> owners) {
         List<PayloadNode> children = new ArrayList<>();
         for (int i = 0; i < node.children().size(); i++) {
-            children.add(node(node.children().get(i), interval.children().get(i), breakdown.children().get(i), legacy, null));
+            children.add(node(node.children().get(i), interval.children().get(i), breakdown.children().get(i), legacy, null, summary, owners));
         }
         if (!node.statements().isEmpty()) {
             List<PayloadNode> queries = queries(node.statements(), breakdown);
@@ -432,15 +496,36 @@ public final class PayloadTreeView extends VerticalLayout {
                 .append(" · родитель: ").append(node.parentSpanId() == null ? "корень" : node.parentSpanId());
         if (node.failed()) description.append("\nСбой узла: ").append(error == null ? "текст причины в этом узле не записан" : error);
         if (node.ownSql().count() != null && node.ownSql().count() > 0 && node.statements().isEmpty()) {
-            description.append("\n\nТексты SQL не записаны. Счётчики доступны. Для следующего выполнения включите краткую трассировку и повторите действие.");
+            description.append(summary == null
+                    ? "\n\nТексты SQL не записаны. Счётчики доступны. Для следующего выполнения включите краткую трассировку и повторите действие."
+                    : "\n\nИнтервалы отдельных SQL не сохранены. Данные по операции доступны в разделе «Сводка SQL».");
         }
         var limitations = new LinkedHashSet<>(node.limitations());
         limitations.addAll(breakdown.limitations());
         limitations.stream().map(DiagnosticsNames::limitation).distinct().forEach(text -> description.append("\n").append(text));
         node.context().forEach((key, value) -> description.append("\n").append(contextLabel(key)).append(": ").append(value));
-        return new PayloadNode((node.failed() ? "Ошибка: " : "") + DiagnosticsNames.operation(node.name()),
+        var result = new PayloadNode((node.failed() ? "Ошибка: " : "") + DiagnosticsNames.operation(node.name()),
                 description.toString(), children, node.durationMs(), node.selfMs(), sql.count(), sql.totalMs(), node.failed(),
                 UUID.randomUUID().toString(), interval, false, null, breakdown.uncovered());
+        owners.put(node, result);
+        return result;
+    }
+
+    boolean selectOwner(OperationDetails.Node owner) {
+        PayloadNode target = owners.get(owner);
+        if (target == null) return false;
+        if (expanded) toggleExpanded();
+        expandPath(root, target);
+        tree.select(target); showSelectedNode(); tree.scrollToItem(target);
+        return true;
+    }
+
+    private boolean expandPath(PayloadNode current, PayloadNode target) {
+        if (current == target) return true;
+        for (var child : current.children()) {
+            if (expandPath(child, target)) { tree.expand(current); return true; }
+        }
+        return false;
     }
 
     private static List<PayloadNode> queries(List<OperationDetails.Statement> source, OperationTimeline.Breakdown breakdown) {
@@ -524,10 +609,73 @@ public final class PayloadTreeView extends VerticalLayout {
                 + (coverage.limited() ? ". Сохранённые подробности ограничены." : "");
     }
 
-    private static String contextLabel(String key) {
-        return Map.of("entity", "Объект", "pageSize", "Размер страницы", "offset", "Смещение",
-                "page", "Страница (с нуля)", "sort", "Сортировка", "form", "Форма",
-                "formVariant", "Вариант формы", "measurementKind", "Тип замера").getOrDefault(key, key);
+    private static String summaryCoverage(OperationDetails.SqlSummary summary) {
+        String coverage = "измерено " + number(summary.measuredExecutions());
+        if (!summary.examplesEnabled()) return coverage + " · сбор примеров отключён";
+        var repeated = summary.repeatedSql();
+        int examples = summary.slowSql().size();
+        if (repeated != null && repeated.example() != null && !summary.slowSql().contains(repeated.example())) examples++;
+        return coverage + " · сохранено примеров " + number(examples) + " · интервалы SQL не записаны"
+                + (summary.partial() ? " · подробности сбора ограничены" : "");
+    }
+
+    private static String describeSqlSummary(OperationDetails.SqlSummary summary, OperationDetails.Node root) {
+        var text = new StringBuilder("Измерено вызовов JDBC: ").append(number(summary.measuredExecutions()))
+                .append("\nУчтено шаблонов: ").append(number(summary.trackedTemplates()));
+        if (!summary.examplesEnabled()) text.append("\nСбор примеров SQL отключён.");
+        if (summary.executionsWithoutText() > 0) {
+            text.append("\nВызовов без текста SQL: ").append(number(summary.executionsWithoutText()));
+        }
+        if (summary.executionsWithoutTemplateBudget() > 0) {
+            text.append("\nВызовов без учёта шаблона из-за лимита: ")
+                    .append(number(summary.executionsWithoutTemplateBudget()));
+        }
+        if (summary.examplesOmitted()) text.append("\nЧасть примеров недоступна.");
+        var repeated = summary.repeatedSql();
+        var repeatedExample = repeated == null ? null : repeated.example();
+        if (repeated != null) {
+            text.append("\n\nСамый частый из учтённых шаблонов")
+                    .append("\nВыполнений: ").append(number(repeated.count()))
+                    .append(" · сумма JDBC: ").append(timingNumber(repeated.totalMs())).append(" мс")
+                    .append(" · максимум: ").append(timingNumber(repeated.maxMs())).append(" мс");
+            if (repeated.multipleSpans()) text.append("\nПовторы встречаются в нескольких узлах.");
+            if (repeatedExample == null) text.append("\nПример SQL недоступен.");
+            else text.append("\nТекст и узел — в примере №").append(repeatedExample.ordinal()).append(" ниже.");
+        }
+        if (!summary.slowSql().isEmpty()) {
+            text.append("\n\nСамые медленные выполнения");
+            for (var example : summary.slowSql()) appendSqlExample(text, example, root);
+        }
+        if (repeatedExample != null && !summary.slowSql().contains(repeatedExample)) {
+            text.append("\n\nПример повторяющегося шаблона");
+            appendSqlExample(text, repeatedExample, root);
+        }
+        return text.toString();
+    }
+
+    private static void appendSqlExample(StringBuilder text, OperationDetails.SqlExample example,
+                                         OperationDetails.Node root) {
+        text.append("\n\nПример №").append(example.ordinal()).append(" · ")
+                .append(timingNumber(example.durationMs())).append(" мс");
+        if (example.batch()) text.append(" · один вызов executeBatch");
+        String source = spanName(root, example.spanId());
+        text.append("\nУзел выполнения: ").append(source == null ? "имя не сохранено" : DiagnosticsNames.operation(source));
+        text.append(" · ").append(example.spanId());
+        text.append("\n").append(example.text() == null || example.text().isBlank() ? "Текст SQL не записан." : example.text());
+        if (example.textTruncated()) text.append("\nТекст SQL сокращён при записи.");
+    }
+
+    private static String spanName(OperationDetails.Node node, String spanId) {
+        if (spanId.equals(node.spanId())) return node.name();
+        for (var child : node.children()) {
+            String name = spanName(child, spanId);
+            if (name != null) return name;
+        }
+        return null;
+    }
+
+    static String contextLabel(String key) {
+        return DiagnosticsNames.contextLabel(key);
     }
 
     static String number(Number value) {

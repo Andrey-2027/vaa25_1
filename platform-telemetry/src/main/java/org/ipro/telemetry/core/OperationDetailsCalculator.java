@@ -33,7 +33,7 @@ final class OperationDetailsCalculator {
                 operation.getOperationId(), operation.getTraceId(), operation.getStartedAt(),
                 operation.getUser(), operation.getSessionId(), operation.getErrorMessage(),
                 operation.getOrigin(), operation.getDroppedFrames(), limitations.isEmpty(),
-                List.copyOf(limitations), computed.node(), sqlCapture);
+                List.copyOf(limitations), computed.node(), sqlCapture, null, operation.sessionKey());
     }
 
     private static int[] captureCounts(Node node) {
@@ -108,6 +108,7 @@ final class OperationDetailsCalculator {
             ownLimitations.add("SQL_EXCEEDS_SELF_TIME");
         }
         Set<String> limitations = new LinkedHashSet<>(ownLimitations);
+        if (frame.measurementContextTruncated()) limitations.add("MEASUREMENT_CONTEXT_LIMIT");
         limitations.addAll(childLimitations);
         List<Statement> statements = frame.getTraceSqls().stream()
                 .map(sql -> new Statement(sql.sql(), millis(sql.executionNanos()),

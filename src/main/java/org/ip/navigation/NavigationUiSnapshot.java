@@ -3,6 +3,7 @@ package org.ip.navigation;
 import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.sidenav.SideNav;
 import com.vaadin.flow.component.sidenav.SideNavItem;
+import org.ipro.vaadin.telemetry.VaadinPresence;
 import com.vaadin.flow.spring.annotation.SpringComponent;
 import com.vaadin.flow.spring.annotation.UIScope;
 import org.ipro.navigation.NavigationCatalog;
@@ -70,7 +71,12 @@ public class NavigationUiSnapshot {
             try { item.setPrefixComponent(VaadinIcon.valueOf(node.icon()).create()); }
             catch (IllegalArgumentException ignored) { /* An unknown icon name shows no icon. */ }
         }
-        item.getElement().addEventListener("click", event -> open.accept(node));
+        item.getElement().addEventListener("click", event -> {
+            if (event.getEventData().path("event.isTrusted").asBoolean(false)) {
+                VaadinPresence.observedAction(item);
+            }
+            open.accept(node);
+        }).addEventData("event.isTrusted");
         return item;
     }
 }

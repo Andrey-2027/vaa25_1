@@ -110,6 +110,7 @@ class OperationDetailsTest {
         assertThat(details.root().statements()).containsExactly(statement);
         assertThat(details.root().context()).isEmpty();
         assertThat(details.sqlCapture()).isNull();
+        assertThat(details.sqlSummary()).isNull();
     }
 
     @Test
@@ -157,8 +158,9 @@ class OperationDetailsTest {
     }
 
     @Test
-    void maximumDefaultDepthStillRoundTripsWithoutLosingRecordedFrames() {
+    void maximumDefaultDepthRoundTripsWithSqlInTheDeepestFrame() {
         Operation root = new Operation("root", "trace", "admin", null);
+        root.setTraceActive(true);
         Frame parent = root;
         for (int i = 1; i < 500; i++) {
             Frame child = new Frame("frame-" + i, root.startNanos());
@@ -166,9 +168,13 @@ class OperationDetailsTest {
             parent.addChild(child);
             parent = child;
         }
+        parent.addSql(1_000);
+        parent.traceSql("select 1", root.startNanos() + 100_000, root.startNanos() + 101_000, false);
         root.setDurationNanos(1_000_000);
-        var saved = OperationDetailsReader.read(TreeJsonRenderer.render(root));
+        var saved = OperationDetailsReader.read(TreeJsonRenderer.render(root, true));
         assertThat(saved.complete()).isTrue();
+        assertThat(saved.root().sql().count()).isEqualTo(1);
+        assertThat(saved.sqlCapture().partial()).isFalse();
         int count = 1;
         var node = saved.root();
         while (!node.children().isEmpty()) {
@@ -176,6 +182,11 @@ class OperationDetailsTest {
             node = node.children().getFirst();
         }
         assertThat(count).isEqualTo(500);
+        assertThat(node.statements()).singleElement().satisfies(sql -> {
+            assertThat(sql.text()).isEqualTo("select 1");
+            assertThat(sql.durationMs()).isEqualTo(0.001);
+            assertThat(sql.hasInterval()).isTrue();
+        });
     }
 
     @Test

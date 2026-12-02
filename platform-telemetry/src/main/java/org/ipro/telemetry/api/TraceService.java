@@ -16,15 +16,23 @@ public interface TraceService {
     /** Идентификатор окна «для всех пользователей». */
     String ALL_USERS = "*";
 
+    /** Доступность открытия нового окна TRACE в текущем экземпляре. */
+    default StartAvailability startAvailability() {
+        return StartAvailability.AVAILABLE;
+    }
+
     /**
      * Включить трассировку для пользователя на N минут.
      *
      * @param userId  имя пользователя (не "*" и не null)
-     * @param minutes длительность окна
+     * @param minutes длительность окна от 1 до 60 минут
+     * @throws StartUnavailableException если запись трасс недоступна
+     * @throws org.springframework.security.access.AccessDeniedException если нет аутентификации
+     *         или для чужого/общего окна нет ROLE_ADMIN
      */
     void startTrace(String userId, int minutes);
 
-    /** Включить трассировку для всех пользователей на N минут. */
+    /** Включить трассировку для всех пользователей на N минут. См. {@link #startTrace}. */
     void startTraceForAll(int minutes);
 
     /** Выключить трассировку для пользователя (и «всех», если был задан "*"). */
@@ -38,6 +46,26 @@ public interface TraceService {
 
     /** Активные окна (истёкшие исключаются). */
     List<TraceWindow> activeTraces();
+
+    enum StartAvailability {
+        AVAILABLE,
+        DATABASE_JOURNAL_DISABLED,
+        EVENT_SINK_UNAVAILABLE,
+        DATABASE_TIME_UNAVAILABLE
+    }
+
+    final class StartUnavailableException extends IllegalStateException {
+        private final StartAvailability availability;
+
+        public StartUnavailableException(StartAvailability availability, String message) {
+            super(message);
+            this.availability = availability;
+        }
+
+        public StartAvailability availability() {
+            return availability;
+        }
+    }
 
     record TraceWindow(String userId, Instant traceUntil) {
     }

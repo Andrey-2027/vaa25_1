@@ -14,6 +14,8 @@ import java.lang.annotation.Target;
  * этой аннотацией ИЛИ имя сущности входит в whitelist
  * {@code ipro.telemetry.field-audit.entities} (основной механизм —
  * whitelist, см. docs/field-audit-plan.md).
+ * Для строки {@code @TableSectionMetadata} применяется настройка родителя;
+ * аннотация на самой строке не включает отдельную историю.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

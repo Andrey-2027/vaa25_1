@@ -2,6 +2,7 @@ package org.ipro.telemetry.core;
 
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.EventType;
+import org.ipro.telemetry.api.FailureKind;
 import org.ipro.telemetry.api.OperationDetails;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.slf4j.Logger;
@@ -41,6 +42,11 @@ public final class SlowOperationHandler implements OperationCompletionHandler {
 
     @Override
     public void onOperationComplete(Operation operation) {
+        if (operation.failureKind() == FailureKind.CLIENT_ABORT) return;
+        if (operation.accessDenial() != null) {
+            new SecurityEventLogger(sink).recordDenial(operation.accessDenial(), operation.occurrence(), operation.getUser(),
+                    operation.getContextValue(MdcKeys.ENTITY), operation.getContextValue(MdcKeys.ENTITY_ID));
+        }
         double durationMs = operation.getDurationNanos() / 1_000_000.0;
         boolean n1 = operation.isN1(n1Threshold);
         String error = operation.getErrorMessage();
@@ -57,9 +63,10 @@ public final class SlowOperationHandler implements OperationCompletionHandler {
             return;
         }
 
-        String level = error != null ? "ERROR" : (anomaly ? "WARN" : "INFO");
+        String level = error != null && operation.failureKind() == FailureKind.UNEXPECTED ? "ERROR"
+                : anomaly ? "WARN" : "INFO";
         OperationDetails details = OperationDetailsCalculator.calculate(operation);
-        String treeJson = TreeJsonRenderer.render(details, false, operation.errorDetails(), operation.occurrence());
+        String treeJson = TreeJsonRenderer.render(details, false, operation);
         TelemetryEvent event = new TelemetryEvent(
                 operation.getEventType(),
                 level,
@@ -67,7 +74,7 @@ public final class SlowOperationHandler implements OperationCompletionHandler {
                 Math.round(durationMs),
                 operation.getTraceId(),
                 operation.getUser(),
-                operation.getSessionId(),
+                null,
                 operation.getName(),
                 operation.getContextValue(MdcKeys.ENTITY),
                 operation.getContextValue(MdcKeys.ENTITY_ID),
@@ -75,8 +82,9 @@ public final class SlowOperationHandler implements OperationCompletionHandler {
                 details.root().sql().count() == 0 ? null : Math.round(details.root().sql().totalMs()),
                 n1,
                 error,
-                treeJson);
-        if ("ERROR".equals(level)) {
+                treeJson,
+                operation.sessionKey());
+        if (error != null) {
             sink.acceptDurable(event);
         } else {
             sink.accept(event);
@@ -96,8 +104,10 @@ public final class SlowOperationHandler implements OperationCompletionHandler {
         if (n1) {
             suffix += " N+1";
         }
-        if (error != null) {
+        if (error != null && operation.failureKind() == FailureKind.UNEXPECTED) {
             log.error("{} error={}{}", suffix, error, tree);
+        } else if (error != null) {
+            log.warn("{} outcome={} detail={}{}", suffix, operation.failureKind(), error, tree);
         } else if (!anomaly) {
             log.info("{}{}", suffix, tree);
         } else {

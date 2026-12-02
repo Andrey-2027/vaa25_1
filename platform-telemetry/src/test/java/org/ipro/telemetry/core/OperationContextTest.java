@@ -46,6 +46,9 @@ class OperationContextTest {
         MDC.put(MdcKeys.USER, "caller");
         MDC.put(MdcKeys.OPERATION, "caller-operation");
         MDC.put(MdcKeys.ENTITY_ID, "original");
+        MDC.put(MdcKeys.INSTANCE_ID, "external-instance");
+        MDC.put(MdcKeys.RUN_ID, "external-run");
+        MDC.put(MdcKeys.BUILD, "external-build");
         Map<String, String> expected = new HashMap<>(MDC.getCopyOfContextMap());
         OperationContext context = context(operation -> { }, 500);
         Operation root = (Operation) context.beginFrame("root");
@@ -57,11 +60,32 @@ class OperationContextTest {
 
         assertThat(root.getTraceId()).isEqualTo("incoming-trace");
         assertThat(MDC.get(MdcKeys.OPERATION_ID)).isEqualTo(root.getOperationId());
+        assertThat(MDC.get(MdcKeys.INSTANCE_ID)).isEqualTo("test-installation");
+        assertThat(MDC.get(MdcKeys.RUN_ID)).isEqualTo("test-run");
+        assertThat(MDC.get(MdcKeys.BUILD)).isEqualTo("test-build");
         context.endFrame(root, 100_000_000, null);
 
         assertThat(MDC.getCopyOfContextMap()).isEqualTo(expected);
         assertThat(context.currentFrame()).isNull();
         assertThat(context.currentOperation()).isNull();
+    }
+
+    @Test
+    void unknownBuildDoesNotInheritAnExternalBuildAndRestoresItAfterFailure() {
+        var external = Map.of(MdcKeys.BUILD, "external-build", MdcKeys.RUN_ID, "external-run", "tag", "keep");
+        MDC.setContextMap(external);
+        var origin = new Origin("test-installation", "test-run", null);
+        var context = new OperationContext(new PerfCounterStore(60), () -> "admin", operation -> {
+            assertThat(operation.getOrigin()).isEqualTo(origin);
+            assertThat(MDC.getCopyOfContextMap()).isEqualTo(external);
+            throw new IllegalStateException("sink");
+        }, 500, origin);
+
+        var root = context.beginFrame("root");
+        assertThat(MDC.get(MdcKeys.BUILD)).isNull();
+        assertThat(MDC.get(MdcKeys.RUN_ID)).isEqualTo("test-run");
+        assertThatThrownBy(() -> context.endFrame(root, 1_000_000, null)).hasMessage("sink");
+        assertThat(MDC.getCopyOfContextMap()).isEqualTo(external);
     }
 
     @Test
@@ -120,7 +144,7 @@ class OperationContextTest {
     }
 
     @Test
-    void completionFailureDoesNotLeakOperationOrMdc() {
+    void completionFailureDoesNotLeakOperationOrMdc() throws InterruptedException {
         MDC.put(MdcKeys.USER, "caller");
         OperationContext context = context(operation -> { throw new IllegalStateException("sink"); }, 500);
         Operation root = (Operation) context.beginFrame("root");
@@ -131,6 +155,7 @@ class OperationContextTest {
         assertThat(context.currentFrame()).isNull();
         assertThat(MDC.get(MdcKeys.USER)).isEqualTo("caller");
         assertThat(MDC.get(MdcKeys.OPERATION_ID)).isNull();
+        assertThat(context.stopAcceptingAndWait(java.time.Duration.ZERO)).isZero();
     }
 
     @Test

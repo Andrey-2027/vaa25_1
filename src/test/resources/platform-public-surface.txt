@@ -106,8 +106,9 @@ API org.ipro.data.SearchFields
 API org.ipro.data.SearchRead
 API org.ipro.fetch.instance.InstanceName
 API org.ipro.fetch.plan.FetchScenario
-API org.ipro.filtergrid.ComboBoxFilter
 API org.ipro.filtergrid.FilterGrid
+API org.ipro.filtergrid.FieldFilter
+API org.ipro.filtergrid.FilterSpecification
 API org.ipro.filtergrid.TextFilter
 API org.ipro.filtergrid.inmemory.InMemoryFilterGrid
 API org.ipro.filtergrid.jpa.JpaFilterGrid
@@ -143,6 +144,7 @@ API org.ipro.form.builder.layout.ItemFormLayout
 API org.ipro.form.builder.layout.Layout
 API org.ipro.form.builtin.ItemTable
 API org.ipro.form.builtin.ListForm
+API org.ipro.vaadin.telemetry.VaadinPresence
 API org.ipro.form.coordinator.FormNavigator
 SPI org.ipro.form.coordinator.FormOpenObserver
 API org.ipro.form.coordinator.FormOpenEvent
@@ -244,14 +246,21 @@ API org.ipro.settings.SettingsRegistry.GroupInfo
 API org.ipro.settings.SettingsService
 API org.ipro.settings.setting.Setting
 API org.ipro.settings.setting.SettingsGroup
+API org.ipro.telemetry.api.AccessDenial
 API org.ipro.telemetry.api.ErrorDetails
-API org.ipro.telemetry.api.EventType
 API org.ipro.telemetry.api.Measured
 API org.ipro.telemetry.api.OperationDetails
+API org.ipro.telemetry.api.OperationJournal
+API org.ipro.telemetry.api.FieldHistory
+API org.ipro.form.DialogForm
+API org.ipro.telemetry.api.RegistryHealth
+API org.ipro.telemetry.api.SessionKeys
 API org.ipro.telemetry.api.OperationDetailsReader
 API org.ipro.telemetry.api.OperationTimeline
 API org.ipro.telemetry.api.ServiceTimeline
 API org.ipro.telemetry.api.TraceService
+API org.ipro.telemetry.api.TraceService.StartAvailability
+API org.ipro.telemetry.api.TraceService.StartUnavailableException
 API org.ipro.telemetry.api.UserContext
 # C5.8e: шов владельца свойства, которое generic-запись не переносит. Приложение его реализует
 # (`UserPasswordChangePolicy`), поэтому роль SPI, а не API: платформа определяет форму вопроса,
@@ -302,10 +311,10 @@ API org.ipro.register.RegisterKeyChangeScope
 legacy-internal org.ipro.telemetry.core.FieldAuditQueryService org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/HistoryPanel.java
 legacy-internal org.ipro.telemetry.core.FieldAuditQueryService.ChangeFilter org/ip/views/admin/HistoryPanel.java
 legacy-internal org.ipro.telemetry.core.FieldAuditQueryService.ChangeRow org/ip/views/admin/HistoryPanel.java
-legacy-internal org.ipro.telemetry.core.JournalQueryService org/ip/views/admin/AggregatesPanel.java org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/JournalPanel.java org/ip/views/admin/PayloadDialog.java org/ip/views/admin/TelemetryUi.java org/ip/views/admin/TracePanel.java
+legacy-internal org.ipro.telemetry.core.JournalQueryService org/ip/views/admin/AggregatesPanel.java org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/PayloadDialog.java org/ip/views/admin/TelemetryUi.java org/ip/views/admin/TracePanel.java
 legacy-internal org.ipro.telemetry.core.JournalQueryService.AggRow org/ip/views/admin/AggregatesPanel.java
-legacy-internal org.ipro.telemetry.core.JournalSearchService org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/JournalPanel.java org/ip/views/admin/TracePanel.java
-legacy-internal org.ipro.telemetry.model.OperationLogEntity org/ip/views/admin/JournalPanel.java org/ip/views/admin/TracePanel.java
+legacy-internal org.ipro.telemetry.core.JournalSearchService org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/TracePanel.java
+legacy-internal org.ipro.telemetry.model.OperationLogEntity org/ip/views/admin/TracePanel.java
 # Р6: supported directory + latest-register report recipe; AST/compiler stay inside reportstudio.
 # D-R S4 (2026-10-14): шестнадцать записей реестра сняты вместе с переездом стандартного
 # интерфейса регистра в platform-register-vaadin. До среза эти типы называл прикладной main —

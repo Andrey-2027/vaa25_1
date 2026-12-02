@@ -4,9 +4,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 
-import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.UI;
-import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.notification.Notification;
 import org.ipro.telemetry.core.JournalQueryService;
 
@@ -58,24 +56,10 @@ final class TelemetryUi {
 
     /** Диалог с деревом операции (переиспользует PayloadTreeView журнала). */
     static void openPayloadDialog(JournalQueryService journal, long id) {
-        String payload = journal.payloadById(id);
-        Dialog dialog = new Dialog();
-        dialog.setHeaderTitle("Подробности операции · №" + id);
-        dialog.setWidth("1200px");
-        dialog.setMaxWidth("calc(100vw - 24px)");
-        dialog.setHeight("min(760px, calc(100dvh - 24px))");
-        dialog.setCloseOnEsc(true);
-        dialog.setCloseOnOutsideClick(false);
-        dialog.addClassName("tl-operation-dialog");
-        dialog.add(PayloadTreeView.build(payload));
-        Button maximize = new Button("На весь экран", event -> {
-            boolean full = dialog.getElement().getClassList().contains("tl-fullscreen");
-            dialog.getElement().getClassList().set("tl-fullscreen", !full);
-            dialog.setWidth(full ? "1200px" : "calc(100vw - 24px)");
-            dialog.setHeight(full ? "min(760px, calc(100dvh - 24px))" : "calc(100dvh - 24px)");
-            ((Button) event.getSource()).setText(full ? "На весь экран" : "Обычный размер");
-        });
-        dialog.getFooter().add(maximize, new Button("Закрыть", event -> dialog.close()));
-        dialog.open();
+        openPayloadDialog(journal.payloadById(id), id);
+    }
+
+    static void openPayloadDialog(String payload, long id) {
+        new OperationDetailsView(payload, id).open();
     }
 }

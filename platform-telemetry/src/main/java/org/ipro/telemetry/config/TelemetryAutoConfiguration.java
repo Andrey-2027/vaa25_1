@@ -2,49 +2,70 @@ package org.ipro.telemetry.config;
 
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.Telemetry;
+import org.ipro.telemetry.api.TelemetryShutdownPublisher;
 import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.UserContext;
-import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.ipro.telemetry.core.AppLifecycleLogger;
 import org.ipro.telemetry.core.AsyncEventSink;
 import org.ipro.telemetry.core.CompositeOperationHandler;
+import org.ipro.telemetry.core.DbClock;
 import org.ipro.telemetry.core.ExecutionTimeAspect;
 import org.ipro.telemetry.core.FieldAuditBridge;
 import org.ipro.telemetry.core.FieldAuditOperationHandler;
 import org.ipro.telemetry.core.FieldAuditQueryService;
+import org.ipro.telemetry.core.HttpSessionPresenceListener;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.JournalSearchService;
+import org.ipro.telemetry.core.LocalPresenceRegistry;
 import org.ipro.telemetry.core.NoopEventSink;
 import org.ipro.telemetry.core.OperationCompletionHandler;
 import org.ipro.telemetry.core.OperationContext;
 import org.ipro.telemetry.core.PerfCounterStore;
 import org.ipro.telemetry.core.RetentionPurgeJob;
+import org.ipro.telemetry.core.RegistryPublication;
 import org.ipro.telemetry.core.SecurityEventLogger;
 import org.ipro.telemetry.core.SlowOperationHandler;
 import org.ipro.telemetry.core.SqlTimingBridge;
 import org.ipro.telemetry.core.TelemetryBridge;
 import org.ipro.telemetry.core.TelemetryGuard;
+import org.ipro.telemetry.core.TelemetryRunIdentity;
+import org.ipro.telemetry.core.TelemetryShutdownLifecycle;
 import org.ipro.telemetry.core.TelemetryService;
 import org.ipro.telemetry.core.TraceDumpHandler;
 import org.ipro.telemetry.core.TraceRequestFilter;
 import org.ipro.telemetry.core.TraceServiceImpl;
 import org.ipro.telemetry.core.WindowReporter;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.boot.convert.DurationStyle;
+import org.springframework.boot.info.BuildProperties;
 import org.springframework.boot.persistence.autoconfigure.EntityScan;
+import org.springframework.boot.web.server.context.WebServerInitializedEvent;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.boot.web.servlet.ServletListenerRegistrationBean;
+import org.springframework.context.ApplicationContext;
+import org.springframework.context.ApplicationListener;
 import org.springframework.context.annotation.Bean;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import java.time.Duration;
 import java.util.List;
-import java.util.UUID;
+import java.util.Optional;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Auto-Configuration подсистемы телеметрии. Пакеты org.ipro.telemetry.*
@@ -106,24 +127,84 @@ public class TelemetryAutoConfiguration {
     }
 
     @Bean
+    TelemetryRunIdentity telemetryRunIdentity(ObjectProvider<BuildProperties> buildProperties) {
+        return runIdentity(buildProperties.getIfAvailable());
+    }
+
+    @Bean
+    DbClock dbClock(JdbcTemplate jdbc,
+                    @Value("${ipro.telemetry.db-clock.stale-after:60s}") String staleAfter,
+                    @Value("${ipro.telemetry.db-clock.max-round-trip:2s}") String maxRoundTrip,
+                    @Value("${ipro.telemetry.db-clock.query-timeout-seconds:2}") int queryTimeoutSeconds) {
+        return new DbClock(jdbc.getDataSource(), DurationStyle.detectAndParse(staleAfter),
+                DurationStyle.detectAndParse(maxRoundTrip), queryTimeoutSeconds);
+    }
+
+    private TelemetryRunIdentity runIdentity(BuildProperties buildProperties) {
+        String build = properties.getBuild();
+        if (build == null || build.isBlank()) {
+            build = buildProperties == null || buildProperties.getTime() == null
+                    ? null : buildProperties.getVersion() + "@" + buildProperties.getTime();
+        }
+        return new TelemetryRunIdentity(properties.getInstanceId(), properties.getKind(), build);
+    }
+
+    @Bean
+    ApplicationListener<WebServerInitializedEvent> telemetryWebServerListener(
+            ApplicationContext context, TelemetryRunIdentity identity) {
+        return new ApplicationListener<>() {
+            @Override
+            public void onApplicationEvent(WebServerInitializedEvent event) {
+                if (event.getApplicationContext() == context) {
+                    identity.webServerStarted(event.getWebServer().getPort());
+                }
+            }
+        };
+    }
+
     public OperationContext operationContext(PerfCounterStore perfCounterStore,
                                              UserContext userContext,
                                              OperationCompletionHandler completionHandler) {
+        return operationContext(perfCounterStore, userContext, completionHandler, runIdentity(null));
+    }
+
+    OperationContext operationContext(PerfCounterStore perfCounterStore, UserContext userContext,
+                                      OperationCompletionHandler completionHandler, TelemetryRunIdentity identity) {
+        return createOperationContext(perfCounterStore, userContext, completionHandler, identity, null);
+    }
+
+    @Bean
+    OperationContext operationContext(PerfCounterStore perfCounterStore, UserContext userContext,
+                                      OperationCompletionHandler completionHandler, TelemetryRunIdentity identity,
+                                      ObjectProvider<LocalPresenceRegistry> presence) {
+        return createOperationContext(perfCounterStore, userContext, completionHandler, identity,
+                presence.getIfAvailable());
+    }
+
+    private OperationContext createOperationContext(PerfCounterStore perfCounterStore, UserContext userContext,
+                                                     OperationCompletionHandler completionHandler,
+                                                     TelemetryRunIdentity identity, LocalPresenceRegistry presence) {
         TelemetryGuard.setEnabled(properties.isEnabled());
         FieldAuditBridge.configure(csvSet(properties.getFieldAudit().getEntities()),
                 csvSet(properties.getFieldAudit().getRedactFields()));
-        String instanceId = properties.getInstanceId();
-        if (instanceId == null || instanceId.isBlank()) {
-            instanceId = properties.getAppName();
-        }
-        String build = properties.getBuild();
-        Origin origin = new Origin(instanceId, UUID.randomUUID().toString(),
-                build == null || build.isBlank() ? null : build);
-        OperationContext operationContext = new OperationContext(perfCounterStore, userContext,
-                completionHandler, properties.getFrameLimit(), origin, new org.ipro.telemetry.api.TraceLimits(
-                    properties.getTraceSqlLimit(), properties.getTraceSqlMaxLength(), properties.getTracePayloadMaxBytes()));
+        OperationContext operationContext = new OperationContext(identity, perfCounterStore, userContext,
+                completionHandler, properties.getFrameLimit(), new org.ipro.telemetry.api.TraceLimits(
+                    properties.getTraceSqlLimit(), properties.getTraceSqlMaxLength(), properties.getTracePayloadMaxBytes()),
+                properties.getSql().isSummaryEnabled(), presence);
         SqlTimingBridge.setOperationContext(operationContext);
         return operationContext;
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
+    LocalPresenceRegistry localPresenceRegistry() {
+        return new LocalPresenceRegistry();
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
+    ServletListenerRegistrationBean<HttpSessionPresenceListener> httpSessionPresenceListener(LocalPresenceRegistry registry) {
+        return new ServletListenerRegistrationBean<>(new HttpSessionPresenceListener(registry));
     }
 
     @Bean
@@ -158,14 +239,57 @@ public class TelemetryAutoConfiguration {
         return registration;
     }
 
-    @Bean
+    @Bean("traceService")
+    TraceServiceImpl createTraceService(JdbcTemplate jdbcTemplate, EventSink eventSink, DbClock clock,
+            @Value("${ipro.telemetry.registry.enabled:false}") String registryEnabled,
+            @Value("${ipro.telemetry.registry.trace-sync.enabled:false}") boolean traceSyncEnabled) {
+        return new TraceServiceImpl(jdbcTemplate, () -> eventSink, properties.isDbJournal(), clock,
+                "true".equalsIgnoreCase(registryEnabled) && traceSyncEnabled);
+    }
+
     public TraceService traceService(JdbcTemplate jdbcTemplate) {
-        return new TraceServiceImpl(jdbcTemplate);
+        return new TraceServiceImpl(jdbcTemplate, TelemetryBridge::getSink, properties.isDbJournal());
+    }
+
+    public JournalQueryService journalQueryService(JdbcTemplate jdbcTemplate) {
+        return new JournalQueryService(jdbcTemplate);
     }
 
     @Bean
-    public JournalQueryService journalQueryService(JdbcTemplate jdbcTemplate) {
-        return new JournalQueryService(jdbcTemplate);
+    public org.ipro.telemetry.api.OperationJournal operationJournal(JdbcTemplate jdbcTemplate) {
+        return new org.ipro.telemetry.core.OperationJournalService(jdbcTemplate);
+    }
+
+    public JournalQueryService journalQueryService(JdbcTemplate jdbcTemplate,
+            org.springframework.beans.factory.ObjectProvider<RetentionPurgeJob> retention) {
+        return new JournalQueryService(jdbcTemplate, retention.getIfAvailable());
+    }
+
+    @Bean("journalQueryService")
+    JournalQueryService createJournalQueryService(JdbcTemplate jdbcTemplate,
+            ObjectProvider<RetentionPurgeJob> retention, EventSink sink, TelemetryRunIdentity identity,
+            ObjectProvider<RegistryPublication> registry) {
+        return new JournalQueryService(jdbcTemplate, retention.getIfAvailable(), () -> sink, identity,
+                () -> {
+                    var publisher = registry.getIfAvailable();
+                    return publisher == null ? null : publisher.health();
+                });
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
+    RegistryPublication registryPublication(JdbcTemplate jdbc, DbClock clock, TelemetryRunIdentity identity, EventSink sink,
+            TraceServiceImpl trace, LocalPresenceRegistry presence,
+            @Value("${ipro.telemetry.registry.poll-interval:15s}") String interval,
+            @Value("${ipro.telemetry.registry.stale-after:60s}") String staleAfter,
+            @Value("${ipro.telemetry.registry.max-backoff:60s}") String maxBackoff,
+            @Value("${ipro.telemetry.registry.query-timeout-seconds:2}") int querySeconds,
+            @Value("${ipro.telemetry.registry.lock-timeout-millis:500}") int lockMillis,
+            @Value("${ipro.telemetry.registry.transaction-timeout-seconds:5}") int transactionSeconds,
+            @Value("${ipro.telemetry.registry.delete-after:7d}") String deleteAfter) {
+        return new RegistryPublication(jdbc.getDataSource(), clock, identity, sink, DurationStyle.detectAndParse(interval),
+                DurationStyle.detectAndParse(staleAfter), DurationStyle.detectAndParse(maxBackoff),
+                querySeconds, lockMillis, transactionSeconds, trace, DurationStyle.detectAndParse(deleteAfter), presence);
     }
 
     @Bean
@@ -192,20 +316,95 @@ public class TelemetryAutoConfiguration {
     }
 
     @Bean(destroyMethod = "close")
+    public WindowReporter windowReporter(PerfCounterStore perfCounterStore, EventSink eventSink,
+            OperationContext operationContext,
+            @org.springframework.beans.factory.annotation.Value("${spring.lifecycle.timeout-per-shutdown-phase:30s}") String timeout) {
+        return new WindowReporter(operationContext, perfCounterStore, properties.getL0WindowSeconds(), eventSink,
+                org.springframework.boot.convert.DurationStyle.detectAndParse(timeout));
+    }
+
     public WindowReporter windowReporter(PerfCounterStore perfCounterStore,
                                          EventSink eventSink, OperationContext operationContext) {
-        return new WindowReporter(perfCounterStore, properties.getL0WindowSeconds(), eventSink, operationContext.origin());
+        return windowReporter(perfCounterStore, eventSink, operationContext, "30s");
     }
 
     @Bean
-    @ConditionalOnProperty(prefix = "ipro.telemetry.retention", name = "purge-enabled",
-            havingValue = "true", matchIfMissing = true)
+    public TelemetryShutdownLifecycle telemetryShutdownLifecycle(OperationContext context,
+            @org.springframework.beans.factory.annotation.Value("${spring.lifecycle.timeout-per-shutdown-phase:30s}") String timeout) {
+        return new TelemetryShutdownLifecycle(context, org.springframework.boot.convert.DurationStyle.detectAndParse(timeout));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class ShutdownConfiguration {
+
+        private static final Logger log = LoggerFactory.getLogger(ShutdownConfiguration.class);
+
+        @Bean
+        DisposableBean telemetryShutdownPublication(WindowReporter reporter, Optional<TelemetryShutdownPublisher> publisher,
+                Optional<RegistryPublication> registry,
+                @Value("${ipro.telemetry.shutdown-publication-timeout:5s}") String timeout) {
+            long timeoutNanos = DurationStyle.detectAndParse(timeout).toNanos();
+            if (timeoutNanos <= 0) {
+                throw new IllegalArgumentException("ipro.telemetry.shutdown-publication-timeout must be positive");
+            }
+            // The shutdown callback runs before destruction of both the reporter and the publisher's dependencies.
+            return () -> {
+                reporter.shutdown();
+                if (registry.isPresent() || publisher.isPresent()) {
+                    publish(() -> {
+                        try {
+                            registry.ifPresent(RegistryPublication::publishOnShutdown);
+                        } finally {
+                            publisher.ifPresent(TelemetryShutdownPublisher::publishOnShutdown);
+                        }
+                    }, timeoutNanos);
+                }
+            };
+        }
+
+        private static void publish(TelemetryShutdownPublisher publisher, long timeoutNanos) {
+            var task = new FutureTask<Void>(publisher::publishOnShutdown, null);
+            Thread.ofVirtual().name("telemetry-shutdown-publisher").start(task);
+            try {
+                task.get(timeoutNanos, TimeUnit.NANOSECONDS);
+            } catch (TimeoutException e) {
+                task.cancel(true);
+                log.warn("Telemetry shutdown publication timed out after {}. Continuing shutdown.",
+                        Duration.ofNanos(timeoutNanos));
+            } catch (InterruptedException e) {
+                task.cancel(true);
+                Thread.currentThread().interrupt();
+                log.warn("Wait for telemetry shutdown publication was interrupted");
+            } catch (ExecutionException e) {
+                log.warn("Telemetry shutdown publication failed", e.getCause());
+            }
+        }
+    }
+
     public RetentionPurgeJob retentionPurgeJob(JdbcTemplate jdbcTemplate) {
         TelemetryProperties.Retention retention = properties.getRetention();
         return new RetentionPurgeJob(jdbcTemplate,
                 retention.getEventsDays(), retention.getSecurityDays(),
                 retention.getStatsDays(),
-                retention.getFieldAuditDays());
+                retention.getFieldAuditDays(), retention.getTraceHours());
+    }
+
+    public RetentionPurgeJob retentionPurgeJob(JdbcTemplate jdbcTemplate, OperationContext context,
+                                               String cron) {
+        TelemetryProperties.Retention retention = properties.getRetention();
+        return new RetentionPurgeJob(jdbcTemplate, retention.getEventsDays(), retention.getSecurityDays(),
+                retention.getStatsDays(), retention.getFieldAuditDays(), retention.getTraceHours(), context.origin().runId(), cron);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ipro.telemetry.retention", name = "purge-enabled",
+            havingValue = "true", matchIfMissing = true)
+    RetentionPurgeJob retentionPurgeJob(JdbcTemplate jdbcTemplate, OperationContext context, DbClock clock,
+            @org.springframework.beans.factory.annotation.Value("${ipro.telemetry.retention.cron:0 0 3 * * *}") String cron) {
+        TelemetryProperties.Retention retention = properties.getRetention();
+        return new RetentionPurgeJob(jdbcTemplate, retention.getEventsDays(), retention.getSecurityDays(),
+                retention.getStatsDays(), retention.getFieldAuditDays(), retention.getTraceHours(),
+                context.origin().runId(), cron, clock);
     }
 
     @Bean

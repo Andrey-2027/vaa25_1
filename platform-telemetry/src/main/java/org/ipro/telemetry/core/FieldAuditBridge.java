@@ -14,6 +14,8 @@ import org.ipro.telemetry.api.FieldAudit;
  * Механизм включения сущности: {@code @FieldAudit} на классе ИЛИ имя
  * в whitelist {@code ipro.telemetry.field-audit.entities} (основной механизм —
  * whitelist, по умолчанию — сущности, ранее покрытые Envers).
+ * Строки {@code @TableSectionMetadata} наследуют это решение от родителя:
+ * их собственная аннотация/запись в whitelist не включает независимый аудит.
  */
 public final class FieldAuditBridge {
 

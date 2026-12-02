@@ -6,9 +6,12 @@ import java.util.List;
 import java.util.Map;
 
 import org.ipro.telemetry.api.ErrorDetails;
+import org.ipro.telemetry.api.ErrorFingerprint;
 import org.ipro.telemetry.api.ErrorOccurrences;
 import org.ipro.telemetry.api.OperationDetails;
 import org.ipro.telemetry.api.OperationDetails.Node;
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.StreamWriteConstraints;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
@@ -25,7 +28,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 public final class TreeJsonRenderer {
 
-    private static final ObjectMapper mapper = new ObjectMapper();
+    // Each frame occupies an object and a children array. Leave room for nested SQL
+    // and its limitations at the bottom of a 500-frame trace.
+    private static final ObjectMapper mapper = new ObjectMapper(JsonFactory.builder()
+            .streamWriteConstraints(StreamWriteConstraints.builder().maxNestingDepth(1100).build())
+            .build());
 
     private TreeJsonRenderer() {
     }
@@ -35,32 +42,40 @@ public final class TreeJsonRenderer {
     }
 
     public static String render(Operation operation, boolean includeSql) {
-        return render(OperationDetailsCalculator.calculate(operation), includeSql, operation.errorDetails(), operation.occurrence());
+        return render(OperationDetailsCalculator.calculate(operation), includeSql, operation);
     }
 
-    static String render(OperationDetails details, boolean includeSql, ErrorDetails error,
-                         ErrorOccurrences.Reference occurrence) {
+    static String render(OperationDetails details, boolean includeSql, Operation operation) {
         try {
-            int limit = details.sqlCapture() == null ? org.ipro.telemetry.api.TraceLimits.DEFAULT.payloadBytes()
-                    : details.sqlCapture().maxPayloadBytes();
+            int limit = operation.sqlBudget().limits.payloadBytes();
             boolean[] shortened = {false};
-            Map<String, Object> map = toMap(details.root(), includeSql, limit, shortened);
+            Map<String, Object> map = new LinkedHashMap<>();
             map.put("schemaVersion", details.schemaVersion());
             map.put("operationId", details.operationId());
             map.put("traceId", details.traceId());
+            ErrorOccurrences.Reference occurrence = operation.occurrence();
             if (occurrence != null) {
                 map.put("occurrenceId", occurrence.occurrenceId());
                 map.put("occurredAt", occurrence.occurredAt().toString());
             }
+            ErrorFingerprint fingerprint = operation.errorFingerprint();
+            if (fingerprint != null) map.put("errorFingerprint", fingerprint);
             map.put("user", bounded(details.user(), 256, shortened));
-            map.put("sessionId", bounded(details.sessionId(), 256, shortened));
+            if (details.sessionKey() != null) {
+                map.put("sessionKey", details.sessionKey());
+            } else if (details.sessionId() != null) {
+                // Only the compatibility Operation constructors accept an explicit historical value.
+                map.put("sessionId", bounded(details.sessionId(), 256, shortened));
+            }
             map.put("errorMessage", bounded(details.errorMessage(), 4000, shortened));
+            ErrorDetails error = operation.errorDetails();
             if (error != null) map.put("errorDetails", error);
             map.put("startedAt", details.startedAt() == null ? null : details.startedAt().toString());
             map.put("instanceId", bounded(details.origin().instanceId(), 256, shortened));
             map.put("runId", bounded(details.origin().runId(), 256, shortened));
             map.put("build", bounded(details.origin().build(), 256, shortened));
             map.put("droppedFrames", details.droppedFrames());
+            map.putAll(toMap(details.root(), includeSql, limit, shortened));
             map.put("complete", details.complete());
             map.put("limitations", details.limitations());
             if (includeSql && details.sqlCapture() != null) {
@@ -74,10 +89,51 @@ public final class TreeJsonRenderer {
                 saved.put("payloadTruncated", capture.payloadTruncated());
                 saved.put("maxPayloadBytes", limit); map.put("sqlCapture", saved);
             }
+            if (!includeSql && !operation.isTraceActive()) {
+                var summary = operation.jdbcSqlSummarySnapshot();
+                if (summary != null) map.put("sqlSummary", sqlSummary(summary));
+            }
             return TracePayloadWriter.write(mapper, map, limit, shortened[0]);
         } catch (Exception e) {
             return "{\"error\":\"tree json failed\"}";
         }
+    }
+
+    private static Map<String, Object> sqlSummary(JdbcSqlSummary.Snapshot summary) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("examplesEnabled", summary.examplesEnabled());
+        map.put("measuredExecutions", summary.measured());
+        map.put("executionsWithoutText", summary.withoutText());
+        map.put("executionsWithoutTemplateBudget", summary.withoutTemplateBudget());
+        map.put("trackedTemplates", summary.trackedTemplates());
+        map.put("slowSql", summary.slowest().stream().map(TreeJsonRenderer::sqlExample).toList());
+        var repeated = summary.repeated();
+        if (repeated != null) {
+            Map<String, Object> saved = new LinkedHashMap<>();
+            var example = repeated.example();
+            saved.put("templateKey", example.templateKey());
+            saved.put("count", repeated.count());
+            saved.put("totalMs", repeated.totalNanos() / 1_000_000.0);
+            saved.put("maxMs", repeated.maxNanos() / 1_000_000.0);
+            saved.put("multipleSpans", repeated.multipleSpans());
+            if (summary.slowest().contains(example)) saved.put("exampleOrdinal", example.ordinal());
+            else saved.put("example", sqlExample(example));
+            map.put("repeatedSql", saved);
+        }
+        return map;
+    }
+
+    private static Map<String, Object> sqlExample(JdbcSqlSummary.Sample sample) {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("ordinal", sample.ordinal());
+        map.put("spanId", sample.spanId());
+        map.put("ms", sample.durationNanos() / 1_000_000.0);
+        map.put("batch", sample.batch());
+        map.put("text", sample.text());
+        map.put("textTruncated", sample.textTruncated());
+        if (sample.templateKey() != null) map.put("templateKey", sample.templateKey());
+        if (sample.text() != null) map.put("label", SqlCaptureBudget.truncate(sample.text(), 240, 242));
+        return map;
     }
 
     private static Map<String, Object> toMap(Node node, boolean includeSql, int limit, boolean[] shortened) {
@@ -86,12 +142,7 @@ public final class TreeJsonRenderer {
         map.put("parentSpanId", node.parentSpanId());
         map.put("name", bounded(node.name(), 256, shortened));
         if (!node.context().isEmpty()) {
-            Map<String, String> context = new LinkedHashMap<>();
-            node.context().forEach((key, value) -> {
-                if (context.size() >= 32 || key.length() > 128) { shortened[0] = true; return; }
-                context.put(key, bounded(value, 1024, shortened));
-            });
-            map.put("context", context);
+            map.put("context", node.context());
         }
         map.put("startMs", node.startMs());
         map.put("durationMs", node.durationMs());

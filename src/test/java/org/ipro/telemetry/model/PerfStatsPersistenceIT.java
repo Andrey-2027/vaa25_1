@@ -2,17 +2,19 @@ package org.ipro.telemetry.model;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.hibernate.boot.MetadataSources;
 import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
-import org.ipro.telemetry.api.OperationDetails.Origin;
+import org.ipro.telemetry.api.TraceLimits;
 import org.ipro.telemetry.core.AsyncEventSink;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.OperationContext;
 import org.ipro.telemetry.core.PerfCounterStore;
+import org.ipro.telemetry.core.TelemetryRunIdentity;
 import org.ipro.telemetry.core.WindowReporter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -63,11 +65,13 @@ class PerfStatsPersistenceIT {
                     "admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
             SecurityContextHolder.setContext(security);
 
-            var origin = new Origin("node-test", "run-test", "test-build");
+            var identity = new TelemetryRunIdentity("node-test", TelemetryRunIdentity.Kind.DEV, "test-build");
+            var origin = identity.origin();
             var store = new PerfCounterStore(60, 200, 500, 100);
-            var context = new OperationContext(store, () -> "tester", operation -> {}, 500, origin);
+            var context = new OperationContext(identity, store, () -> "tester", operation -> {}, 500,
+                    TraceLimits.DEFAULT, true);
             try (var sink = new AsyncEventSink(jdbc, new DataSourceTransactionManager(source), 64)) {
-                var reporter = new WindowReporter(store, 60, sink, origin);
+                var reporter = new WindowReporter(context, store, 60, sink, Duration.ofSeconds(30));
                 for (int index = 0; index < 100; index++) {
                     var frame = context.beginFrame("listPage:Nomenclature");
                     context.endFrame(frame, index < 12 ? 600_000_000 : 100_000_000,
@@ -92,7 +96,7 @@ class PerfStatsPersistenceIT {
                 assertThat(row.partialWindow()).isTrue();
                 assertThat(row.windowEnd()).isAfterOrEqualTo(row.windowStart());
                 assertThat(row.instanceId()).isEqualTo("node-test");
-                assertThat(row.runId()).isEqualTo("run-test");
+                assertThat(row.runId()).isEqualTo(origin.runId());
                 assertThat(row.build()).isEqualTo("test-build");
             });
             assertThat(journal.aggregates("method", null, 10)).singleElement().satisfies(row -> {

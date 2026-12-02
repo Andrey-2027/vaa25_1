@@ -1,5 +1,6 @@
 package org.ipro.report.task;
 
+import org.ipro.telemetry.api.SessionKeys;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContext;
@@ -45,6 +46,8 @@ public final class ReportTaskExecutor implements AutoCloseable {
 
     public void execute(Authentication source, RequestAttributes requestAttributes, Runnable task) {
         Authentication authentication = immutableSnapshot(source);
+        var sessionKey = SecurityContextHolder.getContext().getAuthentication() == source
+                ? SessionKeys.current() : null;
         Objects.requireNonNull(task, "task");
         executor.execute(() -> {
             SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -53,7 +56,7 @@ public final class ReportTaskExecutor implements AutoCloseable {
             if (requestAttributes != null) {
                 RequestContextHolder.setRequestAttributes(requestAttributes);
             }
-            try {
+            try (var sessionScope = SessionKeys.bind(sessionKey)) {
                 task.run();
             } finally {
                 RequestContextHolder.resetRequestAttributes();

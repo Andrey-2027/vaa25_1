@@ -168,6 +168,7 @@ class public final org.ipro.fetch.ManagedEntityTypes
 
 class public final org.ipro.fetch.instance.InstanceNameBridge
   method public static boolean hasDeclaration(java.lang.Class<?>)
+  method public static java.lang.String declaredName(java.lang.Class<?>, java.util.Map<java.lang.String, ?>)
   method public static java.lang.String declaredName(java.lang.Object)
   method public static java.lang.String displayName(java.lang.Object)
   method public static java.util.List<java.lang.String> instanceNameFetchPaths(java.lang.Class<?>)
@@ -191,6 +192,7 @@ class public final org.ipro.fetch.instance.InstanceNameResolver
   ctor public(java.util.Collection<java.lang.Class<?>>, org.ipro.metadata.MetadataResolver)
   method public boolean canResolve(java.lang.Class<?>)
   method public boolean hasDeclaration(java.lang.Class<?>)
+  method public java.lang.String declaredName(java.lang.Class<?>, java.util.Map<java.lang.String, ?>)
   method public java.lang.String declaredName(java.lang.Object)
   method public java.lang.String resolve(java.lang.Object)
   method public java.util.List<java.lang.String> instanceNameFetchPaths(java.lang.Class<?>)

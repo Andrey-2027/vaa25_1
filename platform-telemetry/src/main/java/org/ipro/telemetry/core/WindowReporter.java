@@ -1,7 +1,12 @@
 package org.ipro.telemetry.core;
 
+import java.time.Duration;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
 
 import org.ipro.telemetry.api.AggregateStats;
 import org.ipro.telemetry.api.EventSink;
@@ -12,7 +17,7 @@ import org.slf4j.LoggerFactory;
 /**
  * Периодически (раз в окно L0) снимает агрегаты из PerfCounterStore,
  * логирует сводку по суммарному времени и персистит агрегаты в perf_stats
- * через {@link EventSink#acceptStats}.
+ * через {@link EventSink}.
  */
 public final class WindowReporter implements Runnable, AutoCloseable {
 
@@ -22,43 +27,69 @@ public final class WindowReporter implements Runnable, AutoCloseable {
     private final PerfCounterStore store;
     private final long windowSeconds;
     private final EventSink sink;
-    private final Origin origin;
-    private final Thread thread;
-    private final Object publication = new Object();
-    private volatile boolean running = true;
+    private final Supplier<Origin> origin;
+    private final Duration shutdownTimeout;
+    private final CountDownLatch stopRequested = new CountDownLatch(1);
+    private final CountDownLatch stopped = new CountDownLatch(1);
+    private final AtomicBoolean closing = new AtomicBoolean();
 
     public WindowReporter(PerfCounterStore store, long windowSeconds, EventSink sink) {
         this(store, windowSeconds, sink, Operation.defaultOrigin());
     }
 
     public WindowReporter(PerfCounterStore store, long windowSeconds, EventSink sink, Origin origin) {
+        this(store, windowSeconds, sink, origin, AsyncEventSink.DEFAULT_DRAIN_TIMEOUT);
+    }
+
+    public WindowReporter(PerfCounterStore store, long windowSeconds, EventSink sink, Origin origin,
+                          Duration shutdownTimeout) {
+        this(() -> origin, store, windowSeconds, sink, shutdownTimeout);
+    }
+
+    public WindowReporter(OperationContext context, PerfCounterStore store, long windowSeconds, EventSink sink,
+                          Duration shutdownTimeout) {
+        this(context::origin, store, windowSeconds, sink, shutdownTimeout);
+    }
+
+    private WindowReporter(Supplier<Origin> origin, PerfCounterStore store, long windowSeconds, EventSink sink,
+                           Duration shutdownTimeout) {
+        if (shutdownTimeout.isNegative()) {
+            throw new IllegalArgumentException("Shutdown timeout must be non-negative");
+        }
         this.store = store;
         this.windowSeconds = Math.max(5, windowSeconds);
         this.sink = sink;
         this.origin = origin;
-        this.thread = new Thread(this, "telemetry-window-reporter");
-        this.thread.setDaemon(true);
-        this.thread.start();
+        this.shutdownTimeout = shutdownTimeout;
+        Thread reporter = new Thread(this, "telemetry-window-reporter");
+        reporter.setDaemon(true);
+        reporter.start();
     }
 
     @Override
     public void run() {
-        while (running) {
-            try {
-                Thread.sleep(windowSeconds * 1000L);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
-            }
-            synchronized (publication) {
-                if (running) {
-                    try {
-                        publish(store.rollWindow());
-                    } catch (RuntimeException e) {
-                        log.warn("failed to publish telemetry window", e);
-                    }
+        try {
+            while (!stopRequested.await(windowSeconds, TimeUnit.SECONDS)) {
+                try {
+                    publish(store.rollWindow());
+                } catch (RuntimeException e) {
+                    log.warn("failed to publish telemetry window", e);
                 }
             }
+            try {
+                publish(store.flushWindow());
+            } finally {
+                if (sink != null && !(sink instanceof AsyncEventSink)) {
+                    sink.flush();
+                }
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Final telemetry window publication interrupted");
+        } catch (RuntimeException e) {
+            log.warn("Failed to publish or flush the final telemetry window", e);
+        } finally {
+            stopped.countDown();
         }
     }
 
@@ -70,10 +101,12 @@ public final class WindowReporter implements Runnable, AutoCloseable {
         if (sink == null || sink.isNoop()) {
             return;
         }
+        Origin windowOrigin = origin.get();
         List<AggregateStats> rows = window.snapshots().stream().map(s -> new AggregateStats(
                 s.key(), s.count(), s.totalMs(), s.avgMs(), s.minMs(), s.maxMs(), s.p95Ms(), window.windowStart(),
                 s.scope() == null ? null : METRICS_VERSION, s.scope(), s.thresholdMs(), s.slowCount(), s.errorCount(),
-                s.ownTotalMs(), window.windowEnd(), window.partial(), origin.instanceId(), origin.runId(), origin.build()
+                s.ownTotalMs(), window.windowEnd(), window.partial(),
+                windowOrigin.instanceId(), windowOrigin.runId(), windowOrigin.build()
         )).toList();
         if (sink instanceof AsyncEventSink async) {
             async.writeStatsWindow(rows);
@@ -97,17 +130,33 @@ public final class WindowReporter implements Runnable, AutoCloseable {
 
     @Override
     public void close() {
-        synchronized (publication) {
-            if (!running) {
-                return;
+        stop(false);
+    }
+
+    /** Spring destruction callback. The reporter and JDBC sink share a single wait budget. */
+    public void shutdown() {
+        stop(true);
+    }
+
+    private void stop(boolean closeSink) {
+        if (!closing.compareAndSet(false, true) && !closeSink) {
+            return;
+        }
+        long deadline = System.nanoTime() + shutdownTimeout.toNanos();
+        stopRequested.countDown();
+        try {
+            if (!stopped.await(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS)) {
+                log.warn("Final telemetry window could not be confirmed within {}", shutdownTimeout);
             }
-            running = false;
-            thread.interrupt();
-            try {
-                publish(store.flushWindow());
-            } finally {
-                if (sink != null) {
-                    sink.flush();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Wait for the final telemetry window was interrupted");
+        } finally {
+            if (sink instanceof AsyncEventSink async) {
+                if (closeSink) {
+                    async.shutdownBefore(deadline);
+                } else {
+                    async.flushBefore(deadline);
                 }
             }
         }

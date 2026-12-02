@@ -10,6 +10,7 @@ import com.vaadin.flow.server.SessionInitEvent;
 import com.vaadin.flow.server.VaadinService;
 import com.vaadin.flow.server.VaadinServiceInitListener;
 import com.vaadin.flow.server.VaadinSession;
+import org.ipro.telemetry.core.LocalPresenceRegistry;
 
 /**
  * В Vaadin 25 ErrorHandler — свойство сессии ({@link VaadinSession#setErrorHandler}),
@@ -18,8 +19,7 @@ import com.vaadin.flow.server.VaadinSession;
  * {@link TelemetryErrorHandler} ПЕРЕД существующим (цепочка: сначала телеметрия,
  * затем стандартная обработка Vaadin).
  *
- * <p>D3.5.6: слушатель отвечает <b>только</b> за обработку ошибок UI. Конструктор больше
- * не пишет в {@code TelemetryBridge}: установка и снятие sink'а — lifecycle подсистемы
+ * <p>Конструктор не пишет в {@code TelemetryBridge}: установка и снятие sink'а — lifecycle подсистемы
  * наблюдения ({@code TelemetryAutoConfiguration.SinkConfiguration}), а создание UI-бина не
  * имеет права быть условием её работоспособности. Гейт применимости — на конфигурации
  * ({@code @ConditionalOnBean(EventSink)}); здесь остаётся рантайм-проверка в самом
@@ -28,8 +28,14 @@ import com.vaadin.flow.server.VaadinSession;
 public final class TelemetryVaadinInitListener implements VaadinServiceInitListener, Serializable {
 
     private static final long serialVersionUID = 1L;
+    private final transient LocalPresenceRegistry presence;
 
     public TelemetryVaadinInitListener() {
+        this(null);
+    }
+
+    TelemetryVaadinInitListener(LocalPresenceRegistry presence) {
+        this.presence = presence;
     }
 
     @Override
@@ -39,6 +45,7 @@ public final class TelemetryVaadinInitListener implements VaadinServiceInitListe
             return;
         }
         service.addSessionInitListener(this::onSessionInit);
+        if (presence != null) service.addUIInitListener(init -> VaadinPresence.attach(init.getUI(), presence));
     }
 
     private void onSessionInit(SessionInitEvent event) {
@@ -48,14 +55,14 @@ public final class TelemetryVaadinInitListener implements VaadinServiceInitListe
         }
         ErrorHandler existing = session.getErrorHandler();
         if (existing == null) {
-            session.setErrorHandler(new TelemetryErrorHandler());
+            session.setErrorHandler(new TelemetryErrorHandler(presence));
             return;
         }
         if (containsTelemetryHandler(existing)) {
             // уже обёрнуто: повторная инициализация сессии не должна давать вторую запись
             return;
         }
-        session.setErrorHandler(new ChainedErrorHandler(new TelemetryErrorHandler(), existing));
+        session.setErrorHandler(new ChainedErrorHandler(new TelemetryErrorHandler(presence), existing));
     }
 
     /**

@@ -97,6 +97,7 @@ class JdbcIntervalsPersistenceIT {
                 assertThat(saved.root().sql().count()).isEqualTo(5);
                 assertThat(saved.sqlCapture().capturedExecutions()).isEqualTo(5);
                 assertThat(saved.sqlCapture().partial()).isFalse();
+                assertThat(saved.sqlSummary()).isNull();
                 assertThat(all(saved.root())).extracting(OperationDetails.Statement::executionId).doesNotHaveDuplicates();
                 assertThat(jdbc.queryForObject("select count(*) from jdbc_interval_probe", Integer.class)).isEqualTo(4);
 
@@ -117,6 +118,40 @@ class JdbcIntervalsPersistenceIT {
                 finish(context, next);
                 assertThat(next.getTraceSqls()).hasSize(1);
                 assertThat(next.getTraceSqls().getFirst().sql()).isEqualTo("select 43");
+
+                MDC.remove(org.ipro.telemetry.core.MdcKeys.TRACE);
+                var ordinary = (Operation) context.beginFrame("jdbc without trace");
+                try (var session = factory.openSession()) {
+                    var tx = session.beginTransaction();
+                    var load = context.beginFrame("ordinary load");
+                    for (int i = 0; i < 3; i++) assertThat(session.createNativeQuery("select 44", Integer.class)
+                            .getSingleResult()).isEqualTo(44);
+                    finish(context, load);
+                    session.persist(new Probe(5));
+                    session.persist(new Probe(6));
+                    session.flush();
+                    tx.commit();
+                }
+                finish(context, ordinary);
+                assertThat(ordinary.isTraceActive()).isFalse();
+                assertThat(ordinary.getTraceSqls()).isEmpty();
+                assertThat(ordinary.getChildren().getFirst().getTraceSqls()).isEmpty();
+                assertThat(ordinary.getChildren().getFirst().getSqlCount()).isEqualTo(3);
+                assertThat(ordinary.getSqlCount()).isEqualTo(1);
+                assertThat(ordinary.isN1(3)).isTrue();
+                assertThat(ordinary.isN1(4)).isFalse();
+
+                jdbc.update("insert into jdbc_interval_payload(payload) values (?)", TreeJsonRenderer.render(ordinary));
+                var l1 = OperationDetailsReader.read(jdbc.queryForObject(
+                        "select payload from jdbc_interval_payload where payload like '%jdbc without trace%'", String.class));
+                assertThat(l1.root().sql().count()).isEqualTo(4);
+                assertThat(l1.sqlCapture()).isNull();
+                assertThat(l1.sqlSummary().measuredExecutions()).isEqualTo(4);
+                assertThat(l1.sqlSummary().partial()).isFalse();
+                assertThat(l1.sqlSummary().slowSql()).hasSize(3);
+                assertThat(l1.sqlSummary().repeatedSql().count()).isEqualTo(3);
+                assertThat(l1.sqlSummary().repeatedSql().example().text()).isEqualTo("select 44");
+                assertThat(l1.sqlSummary().repeatedSql().example().spanId()).isEqualTo(l1.root().children().getFirst().spanId());
             } finally { StandardServiceRegistryBuilder.destroy(registry); }
         } finally {
             SqlTimingBridge.setOperationContext(previousContext); source.destroy();

@@ -139,6 +139,11 @@ public final class InstanceNameBridge {
         return active == null ? null : active.analysis().declaredName(entity);
     }
 
+    public static String declaredName(Class<?> entityType, java.util.Map<String, ?> state) {
+        Registration active=currentFor(entityType);
+        return active==null?null:active.analysis().declaredName(entityType,state);
+    }
+
     /** Состав имени мигрированной сущности; пустой список, если декларации/анализатора нет. */
     public static List<String> instanceNamePaths(Class<?> entityClass) {
         Registration active = currentFor(entityClass);

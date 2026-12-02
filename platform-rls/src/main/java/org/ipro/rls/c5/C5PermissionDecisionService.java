@@ -3,6 +3,9 @@ package org.ipro.rls.c5;
 import org.ipro.rls.AccessGrant;
 import org.ipro.rls.AccessGrantRepository;
 import org.ipro.rls.RlsRoleResolver;
+import org.ipro.telemetry.core.MdcKeys;
+import org.ipro.telemetry.core.SecurityEventLogger;
+import org.slf4j.MDC;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -42,17 +45,27 @@ public class C5PermissionDecisionService {
     private final RlsRoleResolver roleResolver;
     private final C5OperationPermissionRegistry operationRegistry;
     private final C5ReadDecisionService readDecisionService;
+    private final SecurityEventLogger securityEventLogger;
 
     public C5PermissionDecisionService(AccessGrantRepository grantRepository,
                                        RlsRoleResolver roleResolver,
                                        C5OperationPermissionRegistry operationRegistry,
                                        C5ReadDecisionService readDecisionService) {
+        this(grantRepository, roleResolver, operationRegistry, readDecisionService, null);
+    }
+
+    public C5PermissionDecisionService(AccessGrantRepository grantRepository,
+                                       RlsRoleResolver roleResolver,
+                                       C5OperationPermissionRegistry operationRegistry,
+                                       C5ReadDecisionService readDecisionService,
+                                       SecurityEventLogger securityEventLogger) {
         this.grantRepository = Objects.requireNonNull(grantRepository, "grantRepository must not be null");
         this.roleResolver = Objects.requireNonNull(roleResolver, "roleResolver must not be null");
         this.operationRegistry = Objects.requireNonNull(operationRegistry,
             "operationRegistry must not be null");
         this.readDecisionService = Objects.requireNonNull(readDecisionService,
             "readDecisionService must not be null");
+        this.securityEventLogger = securityEventLogger;
     }
 
     /** Decides one key/operation pair for a subject. */
@@ -153,7 +166,7 @@ public class C5PermissionDecisionService {
     public void require(String username, String key, C5Operation operation) {
         C5PermissionDecision decision = decide(username, key, operation);
         if (!decision.allowed()) {
-            throw denied(decision);
+            throw denied(decision, null, username);
         }
     }
 
@@ -161,7 +174,7 @@ public class C5PermissionDecisionService {
     public void requireEntity(String username, Class<?> entityType, C5Operation operation) {
         C5PermissionDecision decision = decideEntity(username, entityType, operation);
         if (!decision.allowed()) {
-            throw new C5AccessDeniedException(decision, entityType);
+            throw denied(decision, entityType, username);
         }
     }
 
@@ -169,7 +182,7 @@ public class C5PermissionDecisionService {
     public void requireAction(String username, String permissionId) {
         C5PermissionDecision decision = decideAction(username, permissionId);
         if (!decision.allowed()) {
-            throw denied(decision);
+            throw denied(decision, null, username);
         }
     }
 
@@ -243,7 +256,11 @@ public class C5PermissionDecisionService {
         return C5DecisionReason.ENTITY_PERMISSION_DENIED;
     }
 
-    private static C5AccessDeniedException denied(C5PermissionDecision decision) {
-        return new C5AccessDeniedException(decision);
+    private C5AccessDeniedException denied(C5PermissionDecision decision, Class<?> entityType, String username) {
+        var failure = new C5AccessDeniedException(decision, entityType);
+        if (securityEventLogger != null) {
+            securityEventLogger.recordDenial(failure, null, username, MDC.get(MdcKeys.TRACE_ID));
+        }
+        return failure;
     }
 }

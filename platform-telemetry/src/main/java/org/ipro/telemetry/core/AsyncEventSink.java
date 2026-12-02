@@ -3,23 +3,26 @@ package org.ipro.telemetry.core;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 import javax.sql.DataSource;
 
+import org.ipro.telemetry.api.AccessDenial;
 import org.ipro.telemetry.api.AggregateStats;
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.EventType;
 import org.ipro.telemetry.api.FieldChangeRecord;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.event.Level;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -39,13 +42,16 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger("ipro.telemetry.sink");
     private static final int BATCH_SIZE = 100;
+    static final Duration DEFAULT_DRAIN_TIMEOUT = Duration.ofSeconds(5);
     private static final long DROP_WARN_INTERVAL_MS = 30_000;
 
     private static final String EVENT_SQL = """
             INSERT INTO operation_log
                 (event_type, level, started_at, duration_ms, trace_id, user_id, session_id,
-                 operation, entity, entity_id, sql_count, sql_total_ms, n1, error_message, payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 operation, entity, entity_id, sql_count, sql_total_ms, n1, error_message, payload, diagnostic_code,
+                 operation_id, occurrence_id, occurred_at, instance_id, run_id, build,
+                 fingerprint_version, fingerprint, fingerprint_limited)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
     private static final String STATS_SQL = """
@@ -58,14 +64,14 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
 
     private static final String POSTGRES_CHANGE_SQL = """
             INSERT INTO entity_change_log
-                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb))
+                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?)
             """;
 
     private static final String H2_CHANGE_SQL = """
             INSERT INTO entity_change_log
-                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ? FORMAT JSON)
+                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ? FORMAT JSON, ?, ?, ?)
             """;
 
     private sealed interface Entry permits EventEntry, StatsEntry, FieldAuditEntry {
@@ -80,12 +86,20 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
     private record FieldAuditEntry(FieldChangeRecord change) implements Entry {
     }
 
-    private final BlockingQueue<Entry> queue;
+    private final Object progress = new Object();
+    private final ArrayDeque<Entry> queue = new ArrayDeque<>();
+    private final int capacity;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final String changeSql;
-    private final Thread thread;
-    private volatile boolean running = true;
+    // Guarded by progress. A batch stays unsettled until its transaction returns.
+    private long accepted;
+    private long settled;
+    private int directWrites;
+    private boolean sealed;
+    private boolean aborted;
+    private long shutdownDeadline;
+    private boolean shutdownReported;
 
     private final LongAdder writtenEvents = new LongAdder();
     private final LongAdder writtenStats = new LongAdder();
@@ -96,16 +110,16 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
     private volatile String lastError;
 
     public AsyncEventSink(JdbcTemplate jdbc, PlatformTransactionManager txManager, int queueSize) {
-        this.queue = new LinkedBlockingQueue<>(Math.max(64, queueSize));
+        this.capacity = Math.max(64, queueSize);
         this.jdbc = jdbc;
         this.tx = new TransactionTemplate(txManager);
         // Security audit may run during a read-only query. Its INSERT must never join
         // or poison the caller's transaction (PostgreSQL aborts it on a failed write).
         this.tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         this.changeSql = resolveChangeSql(jdbc);
-        this.thread = new Thread(this::run, "telemetry-event-sink");
-        this.thread.setDaemon(true);
-        this.thread.start();
+        Thread writer = new Thread(this::run, "telemetry-event-sink");
+        writer.setDaemon(true);
+        writer.start();
     }
 
     @Override
@@ -113,10 +127,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (event == null) {
             return;
         }
-        if (!queue.offer(new EventEntry(event))) {
-            dropped.increment();
-            warnAboutDrops();
-        }
+        enqueue(new EventEntry(event));
     }
 
     @Override
@@ -124,16 +135,10 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (event == null) {
             return;
         }
-        TelemetryGuard.insideLogging(() -> {
-            try {
-                tx.executeWithoutResult(status -> jdbc.update(EVENT_SQL, eventArgs(event)));
-                writtenEvents.increment();
-            } catch (RuntimeException e) {
-                failedBatches.increment();
-                lastError = e.toString();
-                log.error("durable telemetry event write failed: {}", e.toString());
-            }
-        });
+        writeDirect(1, () -> {
+            tx.executeWithoutResult(status -> jdbc.update(EVENT_SQL, eventArgs(event)));
+            writtenEvents.increment();
+        }, "durable telemetry event write", Level.ERROR);
     }
 
     @Override
@@ -141,25 +146,16 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (stats == null) {
             return;
         }
-        if (!queue.offer(new StatsEntry(stats))) {
-            dropped.increment();
-            warnAboutDrops();
-        }
+        enqueue(new StatsEntry(stats));
     }
 
     /** A completed window does not compete with detailed events for queue capacity. */
     void writeStatsWindow(List<AggregateStats> stats) {
-        TelemetryGuard.insideLogging(() -> {
-            try {
-                List<Object[]> rows = stats.stream().map(this::statsArgs).toList();
-                tx.executeWithoutResult(status -> jdbc.batchUpdate(STATS_SQL, rows));
-                writtenStats.add(rows.size());
-            } catch (RuntimeException e) {
-                failedBatches.increment();
-                lastError = e.toString();
-                log.warn("telemetry aggregate window write failed ({} rows): {}", stats.size(), e.toString());
-            }
-        });
+        writeDirect(stats.size(), () -> {
+            List<Object[]> rows = stats.stream().map(this::statsArgs).toList();
+            tx.executeWithoutResult(status -> jdbc.batchUpdate(STATS_SQL, rows));
+            writtenStats.add(rows.size());
+        }, "telemetry aggregate window write", Level.WARN);
     }
 
     @Override
@@ -167,10 +163,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (change == null) {
             return;
         }
-        if (!queue.offer(new FieldAuditEntry(change))) {
-            dropped.increment();
-            warnAboutDrops();
-        }
+        enqueue(new FieldAuditEntry(change));
     }
 
     @Override
@@ -178,43 +171,129 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (change == null) {
             return;
         }
-        TelemetryGuard.insideLogging(() -> {
-            try {
-                tx.executeWithoutResult(status -> jdbc.update(changeSql, changeArgs(change)));
-                writtenFieldChanges.increment();
-            } catch (RuntimeException e) {
-                failedBatches.increment();
-                lastError = e.toString();
-                log.error("durable field audit write failed: {}", e.toString());
+        writeDirect(1, () -> {
+            tx.executeWithoutResult(status -> jdbc.update(changeSql, changeArgs(change)));
+            writtenFieldChanges.increment();
+        }, "durable field audit write", Level.ERROR);
+    }
+
+    private void enqueue(Entry entry) {
+        synchronized (progress) {
+            if (!sealed && queue.size() < capacity) {
+                queue.addLast(entry);
+                accepted++;
+                if (queue.size() == 1) {
+                    progress.notifyAll();
+                }
+                return;
             }
-        });
+            dropped.increment();
+            if (sealed) {
+                return;
+            }
+        }
+        warnAboutDrops();
+    }
+
+    private void writeDirect(int rows, Runnable write, String description, Level level) {
+        synchronized (progress) {
+            if (sealed) {
+                dropped.add(rows);
+                return;
+            }
+            directWrites++;
+        }
+        try {
+            TelemetryGuard.insideLogging(() -> {
+                try {
+                    write.run();
+                } catch (RuntimeException e) {
+                    recordFailure(description, rows, e, level);
+                }
+            });
+        } finally {
+            synchronized (progress) {
+                directWrites--;
+                progress.notifyAll();
+            }
+        }
     }
 
     @Override
     public void flush() {
-        List<Entry> pending = new ArrayList<>();
-        queue.drainTo(pending);
-        if (!pending.isEmpty()) {
-            writeEntries(pending);
+        flushBefore(System.nanoTime() + DEFAULT_DRAIN_TIMEOUT.toNanos());
+    }
+
+    void flushBefore(long deadline) {
+        synchronized (progress) {
+            if (awaitWrites(deadline, false)) {
+                return;
+            }
         }
+        log.warn("Telemetry flush ended before the accepted queue was drained");
     }
 
     @Override
     public void close() {
-        running = false;
-        thread.interrupt();
+        shutdownBefore(System.nanoTime() + DEFAULT_DRAIN_TIMEOUT.toNanos());
+    }
+
+    void shutdownBefore(long deadline) {
+        String warning = null;
+        synchronized (progress) {
+            if (!sealed) {
+                sealed = true;
+                shutdownDeadline = deadline;
+                progress.notifyAll();
+            }
+            boolean drained = awaitWrites(shutdownDeadline, true);
+            if (shutdownReported) {
+                return;
+            }
+            shutdownReported = true;
+            if (!drained) {
+                aborted = true;
+                int discarded = queue.size();
+                long unconfirmed = accepted - settled - discarded;
+                queue.clear();
+                dropped.add(discarded);
+                lastError = ("Telemetry shutdown ended before all writes were confirmed "
+                        + "(%d events discarded, %d events and %d direct writes in flight)")
+                        .formatted(discarded, unconfirmed, directWrites);
+                warning = lastError;
+                progress.notifyAll();
+            } else if (failedBatches.sum() != 0) {
+                warning = "Telemetry writer stopped with %d failed writes during this run".formatted(failedBatches.sum());
+            }
+        }
+        if (warning != null) {
+            log.warn("{}", warning);
+        }
+    }
+
+    private boolean awaitWrites(long deadline, boolean includeDirectWrites) {
+        long target = accepted;
         try {
-            thread.join(5_000);
+            while (!aborted && (settled < target || (includeDirectWrites && directWrites != 0))) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    return false;
+                }
+                TimeUnit.NANOSECONDS.timedWait(progress, remaining);
+            }
+            return !aborted;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
-        flush();
     }
 
     /** Состояние sink для self-observation (UI журнала, этап 9). */
     public SinkState getState() {
-        return new SinkState(queue.size(), writtenEvents.sum(), writtenStats.sum(),
-                writtenFieldChanges.sum(), dropped.sum(), failedBatches.sum(), lastError);
+        synchronized (progress) {
+            return new SinkState(queue.size(), writtenEvents.sum(), writtenStats.sum(),
+                    writtenFieldChanges.sum(), dropped.sum(), failedBatches.sum(), lastError);
+        }
     }
 
     public record SinkState(int queueSize, long writtenEvents, long writtenStats,
@@ -223,61 +302,81 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
     }
 
     private void run() {
-        while (running) {
-            Entry first;
-            try {
-                first = queue.poll(200, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                break;
+        try {
+            while (true) {
+                List<Entry> batch;
+                synchronized (progress) {
+                    while (queue.isEmpty() && !sealed) {
+                        progress.wait();
+                    }
+                    if (queue.isEmpty()) {
+                        return;
+                    }
+                    batch = new ArrayList<>(Math.min(queue.size(), BATCH_SIZE));
+                    while (!queue.isEmpty() && batch.size() < BATCH_SIZE) {
+                        batch.add(queue.removeFirst());
+                    }
+                }
+                writeEntries(batch);
+                synchronized (progress) {
+                    settled += batch.size();
+                    progress.notifyAll();
+                }
             }
-            if (first == null) {
-                continue;
-            }
-            List<Entry> batch = new ArrayList<>(BATCH_SIZE);
-            batch.add(first);
-            queue.drainTo(batch, BATCH_SIZE - 1);
-            writeEntries(batch);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
     private void writeEntries(List<Entry> batch) {
         TelemetryGuard.insideLogging(() -> {
             try {
-                tx.executeWithoutResult(status -> {
-                    List<Object[]> eventRows = new ArrayList<>();
-                    List<Object[]> statsRows = new ArrayList<>();
-                    List<Object[]> changeRows = new ArrayList<>();
-                    for (Entry entry : batch) {
-                        switch (entry) {
-                            case EventEntry e -> eventRows.add(eventArgs(e.event()));
-                            case StatsEntry s -> statsRows.add(statsArgs(s.stats()));
-                            case FieldAuditEntry c -> changeRows.add(changeArgs(c.change()));
-                        }
+                List<Object[]> eventRows = new ArrayList<>();
+                List<Object[]> statsRows = new ArrayList<>();
+                List<Object[]> changeRows = new ArrayList<>();
+                for (Entry entry : batch) {
+                    switch (entry) {
+                        case EventEntry e -> eventRows.add(eventArgs(e.event()));
+                        case StatsEntry s -> statsRows.add(statsArgs(s.stats()));
+                        case FieldAuditEntry c -> changeRows.add(changeArgs(c.change()));
                     }
+                }
+                tx.executeWithoutResult(status -> {
                     if (!eventRows.isEmpty()) {
-                        int[] counts = jdbc.batchUpdate(EVENT_SQL, eventRows);
-                        writtenEvents.add(counts.length);
+                        jdbc.batchUpdate(EVENT_SQL, eventRows);
                     }
                     if (!statsRows.isEmpty()) {
-                        int[] counts = jdbc.batchUpdate(STATS_SQL, statsRows);
-                        writtenStats.add(counts.length);
+                        jdbc.batchUpdate(STATS_SQL, statsRows);
                     }
                     if (!changeRows.isEmpty()) {
-                        int[] counts = jdbc.batchUpdate(changeSql, changeRows);
-                        writtenFieldChanges.add(counts.length);
+                        jdbc.batchUpdate(changeSql, changeRows);
                     }
                 });
+                writtenEvents.add(eventRows.size());
+                writtenStats.add(statsRows.size());
+                writtenFieldChanges.add(changeRows.size());
             } catch (RuntimeException e) {
-                failedBatches.increment();
-                lastError = e.toString();
-                log.warn("telemetry batch write failed ({} events dropped): {}",
-                        batch.size(), e.toString());
+                recordFailure("telemetry batch write", batch.size(), e, Level.WARN);
             }
         });
     }
 
+    private void recordFailure(String description, int rows, RuntimeException error, Level level) {
+        failedBatches.increment();
+        lastError = error.toString();
+        log.atLevel(level).log("{} failed ({} rows unconfirmed): {}", description, rows, error.toString());
+    }
+
     private Object[] eventArgs(TelemetryEvent event) {
+        var denial = event.type() == EventType.SECURITY && "WARN".equals(event.level())
+                ? AccessDenial.read(event.payload()) : null;
+        boolean technical = switch (event.type()) {
+            case TRACE -> true;
+            case ACTION, PERF_METHOD, ERROR -> "ERROR".equals(event.level());
+            default -> false;
+        };
+        var metadata = OperationLogMetadata.read(event.payload(), technical);
+        var fingerprint = metadata.fingerprint();
         return new Object[]{
                 event.type().name(),
                 event.level(),
@@ -285,7 +384,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 event.durationMs(),
                 event.traceId(),
                 event.userId(),
-                event.sessionId(),
+                event.sessionKey() == null ? null : event.sessionKey().toString(),
                 event.operation(),
                 event.entity(),
                 event.entityId(),
@@ -293,7 +392,17 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 event.sqlTotalMs() == null ? null : event.sqlTotalMs().doubleValue(),
                 event.n1(),
                 event.errorMessage(),
-                event.payload()
+                event.payload(),
+                denial == null ? null : denial.reference(),
+                metadata.operationId(),
+                metadata.occurrenceId(),
+                metadata.occurredAt() == null ? null : Timestamp.from(metadata.occurredAt()),
+                metadata.instanceId(),
+                metadata.runId(),
+                metadata.build(),
+                fingerprint == null ? null : fingerprint.version(),
+                fingerprint == null ? null : fingerprint.value(),
+                fingerprint == null ? null : fingerprint.limited()
         };
     }
 
@@ -358,7 +467,10 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 change.userId(),
                 change.traceId(),
                 change.fieldCount(),
-                change.payload()
+                change.payload(),
+                change.recordCode(),
+                change.recordName(),
+                change.payloadVersion()
         };
     }
 
@@ -368,7 +480,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         if (now - last >= DROP_WARN_INTERVAL_MS
                 && lastDropWarnAt.compareAndSet(last, now)) {
             log.warn("telemetry queue full ({}), dropped {} events total",
-                    queue.size(), dropped.sum());
+                    capacity, dropped.sum());
         }
     }
 }

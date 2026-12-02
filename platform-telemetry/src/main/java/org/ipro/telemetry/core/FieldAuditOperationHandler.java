@@ -9,13 +9,12 @@ import org.slf4j.LoggerFactory;
 /**
  * Персист field-level аудита при завершении операции (корневого фрейма).
  * <p>
- * Вызывается до фиксации бизнес-транзакции (аспект @Order(1) выполняется
- * внутри tx-advice): durable-запись с REQUIRED присоединяется к текущей
- * транзакции — строка аудита коммитится/откатывается атомарно с изменением,
- * журнал всегда соответствует реальному состоянию БД.
+ * Транзакционные изменения listener передаёт издателю при захвате, независимо
+ * от срока жизни операции. Оставшиеся накопители передаются тому же издателю:
+ * активная Spring-транзакция публикует их после commit, без транзакции — сразу.
  * <p>
- * При неудачной операции (isFailed) накопленные изменения отбрасываются:
- * незакоммиченные изменения в журнал не пишутся.
+ * При неудачной операции (isFailed) оставшиеся накопители операции отбрасываются.
+ * Снимки, захваченные listener в транзакции, определяются её фактическим исходом.
  */
 public final class FieldAuditOperationHandler implements OperationCompletionHandler {
 
@@ -41,7 +40,7 @@ public final class FieldAuditOperationHandler implements OperationCompletionHand
                 continue;
             }
             try {
-                sink.acceptFieldChangeDurable(acc.toRecord());
+                FieldAuditPublisher.publish(acc.toRecord(), sink);
             } catch (RuntimeException e) {
                 // падение записи аудита не роняет бизнес-операцию
                 log.warn("field audit write failed: {}", e.toString());

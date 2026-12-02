@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ServiceLoader;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.hibernate.event.monitor.spi.EventMonitor;
+import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.OperationDetails;
 import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.ipro.telemetry.api.OperationDetailsReader;
@@ -14,7 +15,11 @@ import org.ipro.telemetry.api.ServiceTimeline;
 import org.ipro.telemetry.api.TraceLimits;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 class JdbcIntervalsTest {
     private final SqlStatementListener listener = new SqlStatementListener();
@@ -26,8 +31,12 @@ class JdbcIntervalsTest {
     }
 
     private OperationContext context(TraceLimits limits) {
+        return context(limits, true);
+    }
+
+    private OperationContext context(TraceLimits limits, boolean examplesEnabled) {
         var context = new OperationContext(new PerfCounterStore(60), () -> "admin", op -> {}, 500,
-                new Origin("test", "run", "15-2"), limits);
+                new Origin("test", "run", "15-2"), limits, examplesEnabled);
         SqlTimingBridge.setOperationContext(context); return context;
     }
     private Operation start(OperationContext context, boolean trace) {
@@ -42,6 +51,14 @@ class JdbcIntervalsTest {
         if (batch) monitor.completeJdbcBatchExecutionEvent(event, sql);
         else monitor.completeJdbcPreparedStatementExecutionEvent(event, sql);
         if (batch) listener.jdbcExecuteBatchEnd(); else listener.jdbcExecuteStatementEnd();
+    }
+
+    private void execute(String sql, boolean batch, long durationNanos) {
+        var event = batch ? monitor.beginJdbcBatchExecutionEvent() : monitor.beginJdbcPreparedStatementExecutionEvent();
+        long start = System.nanoTime();
+        SqlTimingBridge.executionStart(batch, start).end(start + durationNanos);
+        if (batch) monitor.completeJdbcBatchExecutionEvent(event, sql);
+        else monitor.completeJdbcPreparedStatementExecutionEvent(event, sql);
     }
 
     @Test void providerIsRegisteredThroughHibernateSpi() {
@@ -99,14 +116,199 @@ class JdbcIntervalsTest {
         assertThat(root.getTraceSqls()).extracting(SqlRecord::sql).containsExactly("outer");
     }
 
-    @Test void noTraceRetainsOnlyCountersAndNextOperationDoesNotInheritPendingToken() {
+    @Test void noTraceRetainsOnlyBoundedExamplesAndNextOperationDoesNotInheritPendingToken() {
         var context = context(TraceLimits.DEFAULT); var root = start(context, false);
         for (int i = 0; i < 2_100; i++) execute("select not retained", false);
         finish(context, root);
         assertThat(root.getSqlCount()).isEqualTo(2_100); assertThat(root.getTraceSqls()).isEmpty();
+        assertThat(root.jdbcSqlSummary().snapshot().slowest()).hasSize(3);
+        assertThat(root.jdbcSqlSummary().snapshot().repeated().count()).isEqualTo(2_100);
         var abandoned = start(context, true); monitor.beginJdbcPreparedStatementExecutionEvent(); finish(context, abandoned);
         var next = start(context, true); listener.jdbcExecuteStatementStart(); listener.jdbcExecuteStatementEnd(); finish(context, next);
         assertThat(next.getTraceSqls()).hasSize(1); assertThat(next.getTraceSqls().getFirst().sql()).isNull();
+    }
+
+    @Test void actualExecutionsProduceWarnAndPreparationsAloneDoNot() throws Exception {
+        var context = context(TraceLimits.DEFAULT);
+        String sql = "select id from example where id = ?";
+        var inspector = new SqlStatementInspector();
+        var sink = mock(EventSink.class);
+        var handler = new SlowOperationHandler(Long.MAX_VALUE, 2, sink);
+        var prepared = start(context, false);
+        inspector.inspect(sql);
+        inspector.inspect(sql);
+        finish(context, prepared);
+        assertThat(prepared.isN1(2)).isFalse();
+        handler.onOperationComplete(prepared);
+        verifyNoInteractions(sink);
+
+        var executed = start(context, false);
+        inspector.inspect(sql);
+        execute(sql, false, 3_000);
+        var child = context.beginFrame("nested");
+        execute(sql, false, 11_000);
+        finish(context, child);
+        execute("insert into example values (?)", true, 6_000);
+        execute(null, false, 1_000);
+        finish(context, executed);
+
+        assertThat(executed.getSqlCount()).isEqualTo(3);
+        assertThat(child.getSqlCount()).isEqualTo(1);
+        assertThat(executed.isN1(2)).isTrue();
+        assertThat(executed.isN1(3)).isFalse();
+        var summary = executed.jdbcSqlSummary().snapshot();
+        assertThat(summary.measured()).isEqualTo(4);
+        assertThat(summary.withoutText()).isEqualTo(1);
+        assertThat(summary.slowest()).extracting(JdbcSqlSummary.Sample::durationNanos)
+                .containsExactly(11_000L, 6_000L, 3_000L);
+        assertThat(summary.slowest().get(1).batch()).isTrue();
+        assertThat(summary.repeated().count()).isEqualTo(2);
+        assertThat(summary.repeated().totalNanos()).isEqualTo(14_000);
+        assertThat(summary.repeated().maxNanos()).isEqualTo(11_000);
+        assertThat(summary.repeated().multipleSpans()).isTrue();
+        assertThat(summary.repeated().example()).isSameAs(summary.slowest().getFirst());
+        assertThat(summary.repeated().example().spanId()).isEqualTo(child.getSpanId());
+
+        handler.onOperationComplete(executed);
+        var event = ArgumentCaptor.forClass(org.ipro.telemetry.api.TelemetryEvent.class);
+        verify(sink).accept(event.capture());
+        assertThat(event.getValue().level()).isEqualTo("WARN");
+        assertThat(event.getValue().n1()).isTrue();
+        String payload = event.getValue().payload();
+        var saved = OperationDetailsReader.read(payload);
+        assertThat(saved.root().statements()).isEmpty();
+        assertThat(saved.root().children().getFirst().statements()).isEmpty();
+        assertThat(saved.sqlCapture()).isNull();
+        var l1 = saved.sqlSummary();
+        assertThat(l1.measuredExecutions()).isEqualTo(4);
+        assertThat(l1.executionsWithoutText()).isEqualTo(1);
+        assertThat(l1.partial()).isTrue();
+        assertThat(l1.slowSql()).extracting(OperationDetails.SqlExample::durationMs).containsExactly(0.011, 0.006, 0.003);
+        assertThat(l1.slowSql().get(1).batch()).isTrue();
+        assertThat(l1.repeatedSql().count()).isEqualTo(2);
+        assertThat(l1.repeatedSql().totalMs()).isEqualTo(0.014);
+        assertThat(l1.repeatedSql().maxMs()).isEqualTo(0.011);
+        assertThat(l1.repeatedSql().example()).isSameAs(l1.slowSql().getFirst());
+        assertThat(l1.repeatedSql().example().spanId()).isEqualTo(saved.root().children().getFirst().spanId());
+        assertThat(l1.repeatedSql().example().label()).isEqualTo(sql);
+        var json = new ObjectMapper().readTree(payload).path("sqlSummary").path("repeatedSql");
+        assertThat(json.has("example")).isFalse();
+        assertThat(json.path("exampleOrdinal").asInt()).isEqualTo(l1.slowSql().getFirst().ordinal());
+    }
+
+    @Test void summaryBudgetBoundsTemplatesAndExamplesWithoutDroppingJdbcCounters() {
+        var context = context(new TraceLimits(2000, 4000, 4608));
+        var root = start(context, false);
+        String prefix = "select '" + "😀".repeat(500) + "' from table_";
+        for (int i = 0; i < 1_000; i++) execute(prefix + i, false, i < 2 ? 12_000 + i : 1_000);
+        execute(prefix + 0, false, 14_000);
+        finish(context, root);
+
+        var summary = root.jdbcSqlSummary().snapshot();
+        assertThat(summary.measured()).isEqualTo(1_001);
+        assertThat(root.getSqlCount()).isEqualTo(1_001);
+        assertThat(summary.trackedTemplates()).isEqualTo(2);
+        assertThat(summary.withoutTemplateBudget()).isEqualTo(998);
+        assertThat(summary.repeated().count()).isEqualTo(2);
+        assertThat(summary.repeated().example()).isSameAs(summary.slowest().getFirst());
+        assertThat(summary.slowest().get(0).templateKey()).isNotEqualTo(summary.slowest().get(1).templateKey());
+        assertThat(summary.slowest()).hasSize(3).allSatisfy(sample -> {
+            assertThat(sample.textTruncated()).isTrue();
+            assertThat(SqlCaptureBudget.jsonBytes(sample.text())).isLessThanOrEqualTo(48);
+            assertThat(Character.isHighSurrogate(sample.text().charAt(sample.text().length() - 1))).isFalse();
+        });
+        var saved = OperationDetailsReader.read(TreeJsonRenderer.render(root)).sqlSummary();
+        assertThat(saved.executionsWithoutTemplateBudget()).isEqualTo(998);
+        assertThat(saved.measuredExecutions()).isEqualTo(1_001);
+        assertThat(saved.slowSql()).hasSize(3).allMatch(OperationDetails.SqlExample::textTruncated);
+        assertThat(saved.partial()).isTrue();
+    }
+
+    @Test void disablingExamplesPreservesActualRepeatDetection() {
+        var context = context(TraceLimits.DEFAULT, false);
+        var root = start(context, false);
+        execute("select item from example", false, 3_000);
+        execute("select item from example", false, 4_000);
+        finish(context, root);
+
+        var summary = root.jdbcSqlSummary().snapshot();
+        assertThat(root.isN1(2)).isTrue();
+        assertThat(summary.examplesEnabled()).isFalse();
+        assertThat(summary.measured()).isEqualTo(2);
+        assertThat(summary.slowest()).isEmpty();
+        assertThat(summary.repeated()).isNull();
+        var saved = OperationDetailsReader.read(TreeJsonRenderer.render(root)).sqlSummary();
+        assertThat(saved.examplesEnabled()).isFalse();
+        assertThat(saved.measuredExecutions()).isEqualTo(2);
+        assertThat(saved.slowSql()).isEmpty();
+        assertThat(saved.partial()).isTrue();
+    }
+
+    @Test void l1KeepsCountersAndRepeatStatsWhenExamplesExceedPayloadLimit() {
+        var context = context(new TraceLimits(2000, 4000, 4096));
+        var root = start(context, false);
+        for (int i = 0; i < 25; i++) {
+            var child = context.beginFrame("дочерний узел " + i);
+            execute("select name from example", false, 1_000);
+            finish(context, child);
+        }
+        finish(context, root);
+
+        String payload = TreeJsonRenderer.render(root);
+        assertThat(payload.getBytes(StandardCharsets.UTF_8).length).isLessThanOrEqualTo(4096);
+        var saved = OperationDetailsReader.read(payload);
+        assertThat(saved.limitations()).contains("PAYLOAD_LIMIT");
+        assertThat(saved.root().sql().count()).isEqualTo(25);
+        assertThat(saved.sqlSummary().measuredExecutions()).isEqualTo(25);
+        assertThat(saved.sqlSummary().examplesOmitted()).isTrue();
+        assertThat(saved.sqlSummary().slowSql()).isEmpty();
+        assertThat(saved.sqlSummary().repeatedSql().count()).isEqualTo(25);
+        assertThat(saved.sqlSummary().repeatedSql().totalMs()).isEqualTo(0.025);
+        assertThat(saved.sqlSummary().repeatedSql().maxMs()).isEqualTo(0.001);
+        assertThat(saved.sqlSummary().repeatedSql().example()).isNull();
+    }
+
+    @Test void l1ReadsStandaloneRepeatAndKeepsStatsIfExampleOwnerIsInvalid() throws Exception {
+        var context = context(TraceLimits.DEFAULT);
+        var root = start(context, false);
+        for (int i = 0; i < 3; i++) execute("select " + i, false, 20_000);
+        for (int i = 0; i < 2; i++) execute("select distinct name from example", false, 1_000);
+        finish(context, root);
+
+        String payload = TreeJsonRenderer.render(root);
+        var saved = OperationDetailsReader.read(payload).sqlSummary();
+        assertThat(saved.partial()).isFalse();
+        assertThat(saved.repeatedSql().example().text()).isEqualTo("select distinct name from example");
+        assertThat(saved.slowSql()).doesNotContain(saved.repeatedSql().example());
+
+        var json = (com.fasterxml.jackson.databind.node.ObjectNode) new ObjectMapper().readTree(payload);
+        json.withObject("/sqlSummary/repeatedSql/example").put("spanId", "foreign");
+        var damaged = OperationDetailsReader.read(json.toString());
+        assertThat(damaged.root().sql().count()).isEqualTo(5);
+        assertThat(damaged.sqlSummary().repeatedSql().count()).isEqualTo(2);
+        assertThat(damaged.sqlSummary().repeatedSql().example()).isNull();
+        assertThat(damaged.sqlSummary().partial()).isTrue();
+    }
+
+    @Test void lateTextDoesNotMoveAcrossCompletedOperations() {
+        var context = context(TraceLimits.DEFAULT);
+        var first = start(context, false);
+        var pending = monitor.beginJdbcPreparedStatementExecutionEvent();
+        listener.jdbcExecuteStatementStart();
+        listener.jdbcExecuteStatementEnd();
+        finish(context, first);
+        var next = start(context, false);
+        monitor.completeJdbcPreparedStatementExecutionEvent(pending, "select stale");
+        listener.jdbcExecuteStatementStart();
+        listener.jdbcExecuteStatementEnd();
+        finish(context, next);
+
+        assertThat(first.jdbcSqlSummary().snapshot().withoutText()).isEqualTo(1);
+        assertThat(next.jdbcSqlSummary().snapshot().withoutText()).isEqualTo(1);
+        assertThat(next.jdbcSqlSummary().snapshot().slowest()).singleElement().satisfies(sample ->
+                assertThat(sample.text()).isNull());
+        assertThat(first.isN1(1)).isFalse();
+        assertThat(next.isN1(1)).isFalse();
     }
 
     @Test void globalCountLimitPreservesCountersAndServiceMetrics() {

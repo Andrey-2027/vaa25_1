@@ -5,14 +5,14 @@
 Карта [`d1-platform-boundary-map.md`](d1-platform-boundary-map.md) — исторический снимок на baseline `3793165` / тег `c4.8-d1-baseline`: её числа описывают состояние на тот момент и намеренно не правятся задним числом. Актуальные замеры — ниже.
 
 ```text
-app-source-files=303
+app-source-files=314
 platform-tree-files=0
-platform-artifact-files=956
-named-platform-types=422
-api-types=333
+platform-artifact-files=988
+named-platform-types=438
+api-types=342
 spi-types=52
 legacy-internal-types=7
-legacy-internal-usage-links=18
+legacy-internal-usage-links=15
 ```
 
 Расшифровка:

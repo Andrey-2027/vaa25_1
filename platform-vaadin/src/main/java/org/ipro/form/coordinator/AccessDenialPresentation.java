@@ -11,25 +11,19 @@ import com.vaadin.flow.component.textfield.TextArea;
 import org.ipro.metadata.MetadataResolver;
 import org.ipro.rls.RlsAccessDeniedException;
 import org.ipro.rls.c5.C5AccessDeniedException;
-import org.ipro.telemetry.api.EventType;
-import org.ipro.telemetry.api.TelemetryEvent;
+import org.ipro.telemetry.api.AccessDenial;
+import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.core.MdcKeys;
+import org.ipro.telemetry.core.SecurityEventLogger;
 import org.ipro.telemetry.core.TelemetryBridge;
+import org.ipro.vaadin.telemetry.TelemetryErrorHandler;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.time.Instant;
-import java.util.Collections;
-import java.util.IdentityHashMap;
-import java.util.Set;
-import java.util.UUID;
-import java.util.WeakHashMap;
-
 /** Internal UI adapter. Never interprets exception text as permission data. */
 public final class AccessDenialPresentation {
-    private static final java.util.Map<Throwable, String> REFERENCES = new WeakHashMap<>();
     private static final String COPY_MESSAGE_JS = """
         if (!window.isSecureContext || !navigator.clipboard || !navigator.clipboard.writeText) {
           return false;
@@ -48,13 +42,7 @@ public final class AccessDenialPresentation {
     public record Report(String message, String administrativeDetails) { }
 
     public static AccessDeniedException find(Throwable error) {
-        Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Throwable cause = error; cause != null && seen.add(cause); cause = cause.getCause()) {
-            if (cause instanceof AccessDeniedException denied) {
-                return denied;
-            }
-        }
-        return null;
+        return AccessDenial.find(error);
     }
 
     public static boolean allowsDetails() {
@@ -69,17 +57,9 @@ public final class AccessDenialPresentation {
         if (denied == null) {
             throw new IllegalArgumentException("Expected an access denial");
         }
-        String reason = "ACCESS_DENIED";
-        String operation = "";
-        String key = "";
-        Class<?> entityType = null;
         String explanation = "Недостаточно прав для этого действия.";
         if (denied instanceof C5AccessDeniedException c5 && c5.decision() != null) {
             var decision = c5.decision();
-            reason = decision.reason().name();
-            operation = decision.operation().name();
-            key = decision.key();
-            entityType = c5.entityType();
             explanation = switch (decision.operation()) {
                 case READ -> "Нет права чтения";
                 case CREATE -> "Нет права создания";
@@ -87,53 +67,29 @@ public final class AccessDenialPresentation {
                 case DELETE -> "Нет права удаления";
                 case EXECUTE -> "Нет права выполнения действия";
             };
-            String label = label(entityType, metadataResolver);
+            String label = label(c5.entityType(), metadataResolver);
             explanation += label.isEmpty() ? "." : ": «" + label + "».";
             if (decision.reason() == org.ipro.rls.c5.C5DecisionReason.UNAUTHENTICATED) {
                 explanation = "Для этого действия необходимо войти в систему.";
             }
-        } else if (denied instanceof RlsAccessDeniedException rls) {
-            reason = "RLS_DENIED";
-            operation = rls.operation() == null ? "" : rls.operation();
-            key = rls.dimension() == null ? "" : "RLS:" + rls.dimension();
-            entityType = rls.entityType();
+        } else if (denied instanceof RlsAccessDeniedException) {
             explanation = "Действие запрещено ограничениями доступа к данным.";
         }
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         String user = authentication == null ? "не определён" : authentication.getName();
         String traceId = MDC.get(MdcKeys.TRACE_ID);
-        String reference;
-        boolean first;
-        synchronized (REFERENCES) {
-            reference = REFERENCES.get(denied);
-            first = reference == null;
-            if (first) {
-                reference = UUID.randomUUID().toString();
-                REFERENCES.put(denied, reference);
-            }
+        AccessDenial report;
+        try (var sessionScope = SessionKeys.bind(TelemetryErrorHandler.currentSessionKey())) {
+            report = new SecurityEventLogger(TelemetryBridge.getSink()).recordDenial(denied, action, user, traceId);
         }
-        String details = "Код диагностики: " + reference + "\nДействие: " + action
-            + "\nПричина: " + reason + "\nОперация: " + operation + "\nКлюч проверки: " + key
-            + "\nСущность: " + (entityType == null ? "не определена" : entityType.getName())
+        String details = "Код диагностики: " + report.reference() + "\nДействие: " + action
+            + "\nПричина: " + report.reason() + "\nОперация: " + java.util.Objects.toString(report.operation(), "")
+            + "\nКлюч проверки: " + java.util.Objects.toString(report.key(), "")
+            + "\nСущность: " + java.util.Objects.toString(report.entity(), "не определена")
             + "\nПользователь: " + user
             + "\nTrace ID: " + (traceId == null ? "не создан" : traceId);
-        if (first) {
-            LoggerFactory.getLogger(AccessDenialPresentation.class).warn("Отказ доступа\n{}", details);
-            var sink = TelemetryBridge.getSink();
-            if (sink != null) {
-                try {
-                    sink.acceptDurable(new TelemetryEvent(EventType.SECURITY, "WARN", Instant.now(),
-                        null, traceId, user, null, "ui:access-denied", null, null,
-                        null, null, false, details, null));
-                } catch (RuntimeException unavailable) {
-                    // The ordinary application log retains the reference even without telemetry.
-                    LoggerFactory.getLogger(AccessDenialPresentation.class)
-                        .warn("Не удалось записать диагностику отказа {} в телеметрию", reference);
-                }
-            }
-        }
         return new Report(action + ". " + explanation
-            + " Обратитесь к администратору.",
+            + " Обратитесь к администратору. Код диагностики: " + report.reference(),
             allowsDetails() ? details : "");
     }
 
@@ -175,7 +131,7 @@ public final class AccessDenialPresentation {
         dialog.open();
     }
 
-    /** Copies exactly the visible user message, without administrative details or identifiers. */
+    /** Copies the visible message with the diagnostic reference. */
     public static Button copyMessageButton(String message) {
         java.util.Objects.requireNonNull(message, "message");
         return new Button("Скопировать сообщение", event -> {

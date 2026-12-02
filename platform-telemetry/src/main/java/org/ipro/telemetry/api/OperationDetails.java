@@ -3,6 +3,7 @@ package org.ipro.telemetry.api;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * Immutable operation snapshot shared by readers, UI and export. Nullable metrics
@@ -21,7 +22,9 @@ public record OperationDetails(
         boolean complete,
         List<String> limitations,
         Node root,
-        SqlCapture sqlCapture) {
+        SqlCapture sqlCapture,
+        SqlSummary sqlSummary,
+        UUID sessionKey) {
 
     public static final int CURRENT_SCHEMA_VERSION = 2;
 
@@ -34,6 +37,22 @@ public record OperationDetails(
                             int droppedFrames, boolean complete, List<String> limitations, Node root) {
         this(schemaVersion, operationId, traceId, startedAt, user, sessionId, errorMessage, origin,
                 droppedFrames, complete, limitations, root, null);
+    }
+
+    public OperationDetails(int schemaVersion, String operationId, String traceId, Instant startedAt,
+                            String user, String sessionId, String errorMessage, Origin origin,
+                            int droppedFrames, boolean complete, List<String> limitations, Node root,
+                            SqlCapture sqlCapture) {
+        this(schemaVersion, operationId, traceId, startedAt, user, sessionId, errorMessage, origin,
+                droppedFrames, complete, limitations, root, sqlCapture, null);
+    }
+
+    public OperationDetails(int schemaVersion, String operationId, String traceId, Instant startedAt,
+                            String user, String sessionId, String errorMessage, Origin origin,
+                            int droppedFrames, boolean complete, List<String> limitations, Node root,
+                            SqlCapture sqlCapture, SqlSummary sqlSummary) {
+        this(schemaVersion, operationId, traceId, startedAt, user, sessionId, errorMessage, origin,
+                droppedFrames, complete, limitations, root, sqlCapture, sqlSummary, null);
     }
 
     /** One installation, one application start, and an optional known build. */
@@ -108,6 +127,29 @@ public record OperationDetails(
                     || truncatedTexts > 0 || payloadTruncated;
         }
     }
+
+    /** Coverage and selected examples from an ordinary journal entry. Absent in older payloads. */
+    public record SqlSummary(boolean examplesEnabled, int measuredExecutions, int executionsWithoutText,
+                             int executionsWithoutTemplateBudget, int trackedTemplates, List<SqlExample> slowSql,
+                             RepeatedSql repeatedSql, boolean examplesOmitted) {
+        public SqlSummary {
+            slowSql = List.copyOf(slowSql);
+        }
+
+        public boolean partial() {
+            return !examplesEnabled || executionsWithoutText > 0 || executionsWithoutTemplateBudget > 0
+                    || examplesOmitted || slowSql.stream().anyMatch(SqlExample::textTruncated)
+                    || (repeatedSql != null && repeatedSql.example() != null && repeatedSql.example().textTruncated());
+        }
+    }
+
+    /** A selected JDBC execution. Span identity refers to a node in the operation tree. */
+    public record SqlExample(int ordinal, String spanId, double durationMs, boolean batch, String text,
+                             boolean textTruncated, String templateKey, String label) { }
+
+    /** Totals are over captured executions of the template. The example may be omitted by the payload limit. */
+    public record RepeatedSql(String templateKey, int count, double totalMs, double maxMs,
+                              boolean multipleSpans, SqlExample example) { }
 
     public record Node(
             String spanId,

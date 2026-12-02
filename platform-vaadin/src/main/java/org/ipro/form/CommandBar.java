@@ -142,7 +142,7 @@ public final class CommandBar extends HorizontalLayout {
         button.getStyle().set("flex-shrink", "0");
         button.getStyle().set("white-space", "nowrap");
         button.getElement().setAttribute("data-cb-command", "");
-        button.addClickListener(event -> execute(id));
+        button.addClickListener(event -> execute(id, event.isFromClient()));
 
         Command command = new Command(id, title, icon, handler, group, button, false);
         commands.put(id, command);
@@ -434,12 +434,13 @@ public final class CommandBar extends HorizontalLayout {
                 }
                 command.checkedValue = item.isChecked();
                 if (command.checkHandler != null) {
+                    if (event.isFromClient()) org.ipro.vaadin.telemetry.VaadinPresence.observedAction(this);
                     command.checkHandler.accept(command.checkedValue);
                 }
                 refresh();
             });
         } else {
-            item = menu.addItem(command.title, event -> execute(command.id));
+            item = menu.addItem(command.title, event -> execute(command.id, event.isFromClient()));
             if (command.icon != null) {
                 item.addComponentAsFirst(new Icon(command.icon));
             }
@@ -456,12 +457,12 @@ public final class CommandBar extends HorizontalLayout {
         }
     }
 
-    private void execute(ActionId id) {
+    private void execute(ActionId id, boolean fromClient) {
         Command command = commands.get(id);
         if (command == null) {
             return;
         }
-        command.execute();
+        command.execute(this, fromClient);
     }
 
     private void requireNew(ActionId id) {
@@ -710,11 +711,12 @@ public final class CommandBar extends HorizontalLayout {
             }
         }
 
-        private void execute() {
+        private void execute(CommandBar source, boolean fromClient) {
             if (!included || !visible || !enabled) {
                 return;
             }
             if (handler != null) {
+                if (fromClient) org.ipro.vaadin.telemetry.VaadinPresence.observedAction(source);
                 handler.run();
             }
         }

@@ -335,6 +335,11 @@ class public final org.ipro.vaadin.search.GlobalSearchNavigationAdapter
   ctor public(org.ipro.search.GlobalSearchCatalog, org.springframework.beans.factory.ObjectProvider<org.ipro.form.coordinator.FormNavigator>)
   method public void open(org.ipro.search.GlobalSearchResult)
 
+class public final org.ipro.vaadin.telemetry.VaadinPresence
+  implements java.io.Serializable
+  method public static void formChanged(com.vaadin.flow.component.Component, com.vaadin.flow.component.Component)
+  method public static void observedAction(com.vaadin.flow.component.Component)
+
 class public org.ipro.form.DialogForm
   extends com.vaadin.flow.component.dialog.Dialog
   type-parameter R

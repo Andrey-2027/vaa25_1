@@ -1537,7 +1537,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             if (readOnlyMode) {
                 return;
             }
-            if (onSave != null) onSave.run();
+            if (onSave != null) {
+                if (e.isFromClient()) org.ipro.vaadin.telemetry.VaadinPresence.observedAction(this);
+                onSave.run();
+            }
         });
         btn.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
         btn.setVisible(!readOnlyMode);

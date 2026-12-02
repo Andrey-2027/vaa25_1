@@ -1,5 +1,7 @@
 package org.ipro.telemetry.core;
 
+import java.util.function.Supplier;
+
 /**
  * Статический выключатель перехвата и guard от рекурсии.
  * <p>
@@ -28,9 +30,16 @@ public final class TelemetryGuard {
     }
 
     public static void insideLogging(Runnable action) {
+        insideLogging(() -> {
+            action.run();
+            return null;
+        });
+    }
+
+    static <T> T insideLogging(Supplier<T> action) {
         INSIDE_LOGGING.set(Boolean.TRUE);
         try {
-            action.run();
+            return action.get();
         } finally {
             INSIDE_LOGGING.remove();
         }

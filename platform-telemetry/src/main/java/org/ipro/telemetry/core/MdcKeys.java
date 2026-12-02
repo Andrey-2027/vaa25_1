@@ -5,6 +5,7 @@ public final class MdcKeys {
     public static final String TRACE_ID = "traceId";
     public static final String USER = "user";
     public static final String SESSION = "session";
+    public static final String SESSION_KEY = "sessionKey";
     public static final String OPERATION = "operation";
     public static final String OPERATION_ID = "operationId";
     public static final String INSTANCE_ID = "instanceId";

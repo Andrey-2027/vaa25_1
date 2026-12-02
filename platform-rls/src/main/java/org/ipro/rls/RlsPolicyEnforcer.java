@@ -2,7 +2,10 @@ package org.ipro.rls;
 
 import jakarta.persistence.EntityManager;
 import org.hibernate.proxy.HibernateProxy;
+import org.ipro.crud.BaseEntity;
+import org.ipro.telemetry.core.MdcKeys;
 import org.ipro.telemetry.core.SecurityEventLogger;
+import org.slf4j.MDC;
 
 import java.util.List;
 import java.util.Map;
@@ -68,8 +71,10 @@ public class RlsPolicyEnforcer {
 
     public void requireReadable(Class<?> entityClass, EntityManager entityManager) {
         if (!prepareRead(entityClass, entityManager)) {
-            throw new RlsAccessDeniedException("Нет права чтения " + entityType(entityClass).getSimpleName(),
+            var failure = new RlsAccessDeniedException("Нет права чтения " + entityType(entityClass).getSimpleName(),
                 entityType(entityClass), "READ");
+            recordDenial(failure, currentUser.requireAuthenticatedUsername());
+            throw failure;
         }
     }
 
@@ -133,32 +138,22 @@ public class RlsPolicyEnforcer {
                     ? accessService.canDelete(dimension, id, username)
                     : accessService.canUpdate(dimension, id, username);
                 if (!allowed) {
-                    emitRlsDenied(username, entityClass, delete ? "удаление" : "изменение",
-                        dimension, id);
-                    throw new RlsAccessDeniedException("Нет прав на "
+                    String operation = delete ? "DELETE"
+                        : entity instanceof BaseEntity record && record.getId() == null ? "CREATE" : "UPDATE";
+                    var failure = new RlsAccessDeniedException("Нет прав на "
                         + (delete ? "удаление" : "изменение") + " (измерение "
                         + dimension + (id == null ? ", создание новой записи" : ", id=" + id) + ")",
-                        entityClass, delete ? "DELETE" : id == null ? "CREATE" : "UPDATE", dimension);
+                        entityClass, operation, dimension, id);
+                    recordDenial(failure, username);
+                    throw failure;
                 }
             }
         }
         return checks;
     }
 
-    private void emitRlsDenied(String username, Class<?> entityClass, String action,
-                               String dimension, Long dimensionValueId) {
-        securityEventLogger.ifPresent(logger -> logger.emitSecurityEvent(
-            "WARN",
-            "rls:denied",
-            username,
-            "Нет прав на " + action + " (измерение " + dimension
-                + (dimensionValueId == null
-                    ? ", создание новой записи" : ", id=" + dimensionValueId) + ")",
-            Map.of(
-                "action", action,
-                "dimension", dimension,
-                "dimensionValueId", dimensionValueId == null ? "" : String.valueOf(dimensionValueId),
-                "entity", entityClass.getName())));
+    private void recordDenial(RlsAccessDeniedException failure, String username) {
+        securityEventLogger.ifPresent(logger -> logger.recordDenial(failure, null, username, MDC.get(MdcKeys.TRACE_ID)));
     }
 
     private static Class<?> entityType(Object entity) {

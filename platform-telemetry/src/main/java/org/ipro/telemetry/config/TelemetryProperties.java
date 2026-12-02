@@ -1,5 +1,6 @@
 package org.ipro.telemetry.config;
 
+import org.ipro.telemetry.core.TelemetryRunIdentity.Kind;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.NestedConfigurationProperty;
 
@@ -23,10 +24,11 @@ public class TelemetryProperties {
     private int tracePayloadMaxBytes = 1024 * 1024;
     private String fileDir = "logs";
     private String appName = "app";
-    /** Stable installation label; defaults to appName in a standalone installation. */
+    /** Optional installation label; defaults to the computer and actual web server port. */
     private String instanceId;
-    /** Optional application build identifier. Empty means unknown. */
+    /** Optional override for the application build identifier from packaged build metadata. */
     private String build;
+    private Kind kind = Kind.DEV;
 
     @NestedConfigurationProperty
     private Sql sql = new Sql();
@@ -160,6 +162,14 @@ public class TelemetryProperties {
         this.instanceId = instanceId;
     }
 
+    public Kind getKind() {
+        return kind;
+    }
+
+    public void setKind(Kind kind) {
+        this.kind = kind;
+    }
+
     public String getBuild() {
         return build;
     }
@@ -194,6 +204,15 @@ public class TelemetryProperties {
 
     public static class Sql {
         private String redactFields = "password,token,secret";
+        private boolean summaryEnabled = true;
+
+        public boolean isSummaryEnabled() {
+            return summaryEnabled;
+        }
+
+        public void setSummaryEnabled(boolean summaryEnabled) {
+            this.summaryEnabled = summaryEnabled;
+        }
 
         public String getRedactFields() {
             return redactFields;
@@ -211,10 +230,11 @@ public class TelemetryProperties {
     public static class FieldAudit {
         /**
          * Сущности, для которых ведётся история изменений. По умолчанию — те же,
-         * что были покрыты Hibernate Envers до демонтажа (паритет охвата).
+         * что были покрыты Hibernate Envers до демонтажа. Строки табличных частей
+         * включаются через родителя и не требуют отдельной записи в списке.
          */
-        private String entities = "Nomenclature,ReceivingDocument,ReceivingDocumentItem,"
-                + "PrdSpec,PrdSpecMtr,PrdSpecOper,Workshop,UnitOfMeasurement,Journal,"
+        private String entities = "Nomenclature,ReceivingDocument,"
+                + "PrdSpec,Workshop,UnitOfMeasurement,Journal,"
                 + "GridFormView,Oper";
         private String redactFields = "password,token,secret";
 

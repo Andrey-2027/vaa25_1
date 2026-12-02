@@ -31,6 +31,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.build.outputTimestamp>2026-10-24T00:00:00Z</project.build.outputTimestamp>
         <platform-rls.version>1.0-SNAPSHOT</platform-rls.version>
+        <platform-telemetry.version>1.0-SNAPSHOT</platform-telemetry.version>
         <platform-report-core.version>1.0-SNAPSHOT</platform-report-core.version>
         <jasperreports.version>7.0.6</jasperreports.version>
     </properties>
@@ -45,6 +46,11 @@
             <groupId>org.ipro</groupId>
             <artifactId>platform-report-core</artifactId>
             <version>${platform-report-core.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.ipro</groupId>
+            <artifactId>platform-telemetry</artifactId>
+            <version>${platform-telemetry.version}</version>
         </dependency>
         <dependency>
             <groupId>net.sf.jasperreports</groupId>

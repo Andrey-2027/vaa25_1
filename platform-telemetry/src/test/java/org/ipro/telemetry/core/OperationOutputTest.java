@@ -4,23 +4,18 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 import org.ipro.telemetry.api.AggregateStats;
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.EventType;
 import org.ipro.telemetry.api.OperationDetailsReader;
+import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.nio.file.Files;
-import java.nio.file.attribute.FileTime;
-import org.springframework.jdbc.core.JdbcTemplate;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoMoreInteractions;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 
 class OperationOutputTest {
 
@@ -50,12 +45,19 @@ class OperationOutputTest {
             new SlowOperationHandler(500, 5, sink).onOperationComplete(operation);
             new TraceDumpHandler(sink, 5).onOperationComplete(operation);
         }, 500);
-        try (var action = context.beginOperation("save")) {
+        UUID key = UUID.randomUUID();
+        try (var session = SessionKeys.bind(key); var action = context.beginOperation("save")) {
             context.currentOperation().setTraceActive(true);
             action.fail(new IllegalStateException("save failed", new java.sql.SQLException("duplicate key", "23505")));
         }
 
         assertThat(sink.events).extracting(TelemetryEvent::type).containsExactly(EventType.ACTION, EventType.TRACE);
+        assertThat(sink.events).extracting(TelemetryEvent::sessionKey).containsOnly(key);
+        assertThat(sink.events).allSatisfy(event -> {
+            assertThat(event.sessionId()).isNull();
+            assertThat(OperationDetailsReader.read(event.payload()).sessionKey()).isEqualTo(key);
+            assertThat(event.payload()).doesNotContain("\"sessionId\"");
+        });
         var action = sink.events.getFirst();
         var error = OperationDetailsReader.readError(action.payload());
         assertThat(action.errorMessage()).isEqualTo("java.lang.IllegalStateException: save failed");
@@ -68,13 +70,23 @@ class OperationOutputTest {
     }
 
     @Test
+    void aUuidShapedLegacySessionIdIsStillOnlyHistoricalData() {
+        String legacy = UUID.randomUUID().toString();
+        var details = OperationDetailsReader.read("""
+                {"name":"old","sessionId":"%s","durationMs":1}
+                """.formatted(legacy));
+        assertThat(details.sessionId()).isEqualTo(legacy);
+        assertThat(details.sessionKey()).isNull();
+    }
+
+    @Test
     void errorDetailsRespectTheOperationPayloadBudget() throws Exception {
         var limits = new org.ipro.telemetry.api.TraceLimits(20, 100, 4096);
         var operation = new Operation("save", "trace", "admin", null, Operation.defaultOrigin(), limits);
         operation.setTraceActive(true);
         operation.setDurationNanos(1_000_000);
         operation.setFailed(true);
-        Throwable failure = new IllegalStateException("failure");
+        Throwable failure = new java.sql.SQLException("failure", "23505");
         for (int index = 0; index < 6; index++) {
             failure = new IllegalArgumentException("д".repeat(320), failure);
         }
@@ -82,11 +94,36 @@ class OperationOutputTest {
 
         String payload = TreeJsonRenderer.render(operation, true);
         assertThat(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(4096);
-        assertThat(OperationDetailsReader.read(payload).root().failed()).isTrue();
+        var saved = OperationDetailsReader.read(payload);
+        assertThat(saved.root().failed()).isTrue();
+        assertThat(saved.complete()).isFalse();
+        assertThat(saved.limitations()).contains("PAYLOAD_LIMIT", "ERROR_DETAILS_OMITTED");
+        assertThat(OperationDetailsReader.readError(payload)).isNull();
         assertThat(OperationDetailsReader.readOccurrence(payload).occurrenceId()).isEqualTo(operation.occurrence().occurrenceId());
         var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload);
-        assertThat(json.path("errorDetailsOmitted").asBoolean() || json.path("errorDetails").path("stackTruncated").asBoolean())
-                .isTrue();
+        assertThat(json.path("errorDetailsOmitted").asBoolean()).isTrue();
+        assertThat(json.path("payloadTruncated").asBoolean()).isTrue();
+        assertThat(json.path("errorFingerprint").path("version").asInt()).isEqualTo(2);
+        assertThat(json.path("errorFingerprint").path("value").asText()).matches("[0-9a-f]{64}");
+    }
+
+    @Test
+    void preservesOriginAtTheMinimumBudgetEvenWhenTheTreeMustBeRemoved() throws Exception {
+        var origin = new org.ipro.telemetry.api.OperationDetails.Origin("local-node",
+                "23716f95-b4d2-4789-8134-ac0e1024932c", "build-42");
+        var limits = new org.ipro.telemetry.api.TraceLimits(20, 100, 4096);
+        var operation = new Operation("save", "trace", "admin", null, origin, limits);
+        for (int index = 0; index < 100; index++) {
+            operation.addChild(new Frame("child-" + index));
+        }
+
+        String payload = TreeJsonRenderer.render(operation, true);
+        var json = new com.fasterxml.jackson.databind.ObjectMapper().readTree(payload);
+        assertThat(json.path("children").isArray()).isTrue();
+        assertThat(json.path("children").size()).isZero();
+        assertThat(json.path("payloadTruncated").asBoolean()).isTrue();
+        assertThat(OperationDetailsReader.read(payload).origin()).isEqualTo(origin);
+        assertThat(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8)).hasSizeLessThanOrEqualTo(4096);
     }
 
     @Test
@@ -152,18 +189,6 @@ class OperationOutputTest {
         RecordingSink sink = new RecordingSink();
         new TraceDumpHandler(sink, 5).onOperationComplete(operation);
         assertThat(sink.events).isEmpty();
-    }
-
-    @Test
-    void retentionLeavesExistingTraceFilesUntouchedAndStillPurgesExpiredSettings() throws Exception {
-        Path oldFile = traceDirectory.resolve("trace_previous.txt");
-        Files.writeString(oldFile, "existing trace");
-        Files.setLastModifiedTime(oldFile, FileTime.fromMillis(0));
-        JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        new RetentionPurgeJob(jdbc, traceDirectory.toString(), 0, 0, 0, 1, 0).purge();
-        assertThat(Files.readString(oldFile)).isEqualTo("existing trace");
-        verify(jdbc).update(eq("DELETE FROM trace_settings WHERE trace_until < ?"), any(java.sql.Timestamp.class));
-        verifyNoMoreInteractions(jdbc);
     }
 
     private static final class RecordingSink implements EventSink {

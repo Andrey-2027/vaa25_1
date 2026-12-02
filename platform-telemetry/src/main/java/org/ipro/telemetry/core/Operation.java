@@ -7,9 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import org.ipro.telemetry.api.AccessDenial;
 import org.ipro.telemetry.api.ErrorDetails;
+import org.ipro.telemetry.api.ErrorFingerprint;
 import org.ipro.telemetry.api.ErrorOccurrences;
 import org.ipro.telemetry.api.EventType;
+import org.ipro.telemetry.api.FailureKind;
 import org.ipro.telemetry.api.OperationDetails.Origin;
 import org.slf4j.MDC;
 
@@ -31,15 +34,20 @@ public final class Operation extends Frame {
     private final String traceId;
     private final String user;
     private final String sessionId;
+    private final UUID sessionKey;
     private final Instant startedAt;
     private final List<String> mdcKeysAdded = new ArrayList<>();
     private final Map<String, String> previousMdc;
-    private final Map<String, Integer> sqlCounts = new HashMap<>();
+    private Map<String, Integer> explicitSqlCounts;
+    private final boolean sqlSummaryEnabled;
+    private JdbcSqlSummary jdbcSqlSummary;
     private final Map<String, String> context = new HashMap<>();
     private EventType eventType = EventType.PERF_METHOD;
     private boolean traceActive;
     private String errorMessage;
     private ErrorDetails errorDetails;
+    private FailureKind failureKind = FailureKind.UNEXPECTED;
+    private AccessDenial accessDenial;
     private ErrorOccurrences.Reference occurrence;
     private ErrorOccurrences.Scope correlation;
     private int droppedFrames;
@@ -57,12 +65,24 @@ public final class Operation extends Frame {
 
     public Operation(String name, String traceId, String user, String sessionId, Origin origin,
                      org.ipro.telemetry.api.TraceLimits limits) {
+        this(name, traceId, user, sessionId, origin, limits, true);
+    }
+
+    Operation(String name, String traceId, String user, String sessionId, Origin origin,
+              org.ipro.telemetry.api.TraceLimits limits, boolean sqlSummaryEnabled) {
+        this(name, traceId, user, sessionId, origin, limits, sqlSummaryEnabled, null);
+    }
+
+    Operation(String name, String traceId, String user, String sessionId, Origin origin,
+              org.ipro.telemetry.api.TraceLimits limits, boolean sqlSummaryEnabled, UUID sessionKey) {
         super(name);
         adoptSqlBudget(new SqlCaptureBudget(limits));
+        this.sqlSummaryEnabled = sqlSummaryEnabled;
         this.origin = origin == null ? DEFAULT_ORIGIN : origin;
         this.traceId = traceId;
         this.user = user;
         this.sessionId = sessionId;
+        this.sessionKey = sessionKey;
         this.startedAt = Instant.now();
         Map<String, String> mdc = MDC.getCopyOfContextMap();
         this.previousMdc = mdc == null ? Map.of() : Map.copyOf(mdc);
@@ -104,6 +124,10 @@ public final class Operation extends Frame {
         return sessionId;
     }
 
+    UUID sessionKey() {
+        return sessionKey;
+    }
+
     public Instant getStartedAt() {
         return startedAt;
     }
@@ -126,11 +150,18 @@ public final class Operation extends Frame {
         this.errorMessage = errorMessage;
         this.errorDetails = null;
         this.occurrence = null;
+        this.failureKind = FailureKind.UNEXPECTED;
+        this.accessDenial = null;
     }
 
     void recordFailure(Throwable failure) {
-        occurrence = ErrorOccurrences.identify(failure, traceId);
         try {
+            failureKind = FailureKind.classify(failure);
+            if (failureKind == FailureKind.CLIENT_ABORT) return;
+            occurrence = ErrorOccurrences.identify(failure, traceId);
+            if (failureKind == FailureKind.ACCESS_DENIED) {
+                accessDenial = AccessDenial.capture(AccessDenial.find(failure), getName(), occurrence);
+            }
             errorDetails = ErrorDetails.capture(failure);
             errorMessage = errorDetails.summary();
         } catch (RuntimeException ignored) {
@@ -145,7 +176,7 @@ public final class Operation extends Frame {
     }
 
     void openCorrelation() {
-        correlation = ErrorOccurrences.openOperation(operationId, traceId);
+        correlation = ErrorOccurrences.openOperation(operationId, traceId, origin);
     }
 
     void closeCorrelation() {
@@ -157,6 +188,14 @@ public final class Operation extends Frame {
 
     ErrorDetails errorDetails() {
         return errorDetails;
+    }
+
+    FailureKind failureKind() { return failureKind; }
+
+    AccessDenial accessDenial() { return accessDenial; }
+
+    ErrorFingerprint errorFingerprint() {
+        return failureKind == FailureKind.UNEXPECTED ? ErrorFingerprint.forOccurrence(errorDetails, occurrence) : null;
     }
 
     public int getDroppedFrames() {
@@ -194,18 +233,25 @@ public final class Operation extends Frame {
         return context.get(key);
     }
 
+    /** Compatibility entry point for explicitly counted executions. Hibernate uses JDBC callbacks. */
     public void countSql(String normalizedSql) {
-        sqlCounts.merge(normalizedSql, 1, Integer::sum);
+        if (explicitSqlCounts == null) explicitSqlCounts = new HashMap<>();
+        explicitSqlCounts.merge(normalizedSql, 1, Integer::sum);
     }
 
-    /** N+1-эвристика: один и тот же нормализованный SQL >= threshold раз за операцию. */
+    JdbcSqlSummary jdbcSqlSummary() {
+        if (jdbcSqlSummary == null) jdbcSqlSummary = new JdbcSqlSummary(sqlBudget().limits, sqlSummaryEnabled);
+        return jdbcSqlSummary;
+    }
+
+    JdbcSqlSummary.Snapshot jdbcSqlSummarySnapshot() {
+        return jdbcSqlSummary == null ? null : jdbcSqlSummary.snapshot();
+    }
+
+    /** N+1-эвристика: один шаблон SQL выполнен не менее threshold раз за операцию. */
     public boolean isN1(int threshold) {
-        for (int count : sqlCounts.values()) {
-            if (count >= threshold) {
-                return true;
-            }
-        }
-        return false;
+        return (jdbcSqlSummary != null && jdbcSqlSummary.hasRepeat(threshold))
+                || (explicitSqlCounts != null && explicitSqlCounts.values().stream().anyMatch(count -> count >= threshold));
     }
 
     /**

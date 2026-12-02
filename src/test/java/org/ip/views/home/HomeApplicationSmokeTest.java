@@ -8,6 +8,7 @@ import org.ip.navigation.NavigationSmokeIsolation;
 import org.ipro.form.coordinator.FormOpenEvent;
 import org.ipro.form.coordinator.FormOpenObserver;
 import org.ipro.navigation.NavigationFunctionsProvider;
+import org.ipro.telemetry.core.RegistryPublication;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,12 @@ class HomeApplicationSmokeTest {
     @Autowired HomeRecentRecorder recorder;
     @Autowired ObjectProvider<FormOpenObserver> observers;
     @Autowired NavigationFunctionsProvider functions;
+    @Autowired ObjectProvider<RegistryPublication> registry;
+
+    @Test
+    void registryPublicationIsDisabledByDefault() {
+        assertThat(registry.getIfAvailable()).isNull();
+    }
 
     @BeforeEach
     void prepare() {

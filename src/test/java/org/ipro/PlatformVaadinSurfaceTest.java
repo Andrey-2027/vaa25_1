@@ -148,8 +148,8 @@ class PlatformVaadinSurfaceTest {
                 + " E3.B добавила INTERNAL owner/form bridge CatalogOwnerForms — итого 140;"
                 + " Б1 добавила INTERNAL поиск автокомплита с отбором выбора FilterableSearchFunction — итого 141;"
                 + " последующие срезы довели состав до 200; FQ-9 добавила QueryListNode и два порта — итого 203;"
-                + " FQ-10 добавила ListDetailLayout и внутренний ListDetailPanel — итого 205")
-            .hasSize(205);
+                + " FQ-10 добавила ListDetailLayout и внутренний ListDetailPanel, ДГ2-17-3.5 добавил VaadinPresence — итого 206")
+            .hasSize(206);
         assertThat(withoutRole)
             .as("тип будущего platform-vaadin без роли: классификация — решение, которое нужно"
                 + " принять до переноса, а не после него")

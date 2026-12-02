@@ -53,7 +53,7 @@ public final class SqlTimingBridge {
             org.hibernate.event.monitor.spi.DiagnosticEvent delegate, boolean batch) {
         Operation operation = currentOperation();
         if (!TelemetryGuard.isEnabled() || TelemetryGuard.isInsideLogging()
-                || operation == null || !operation.isTraceActive()) return delegate;
+                || operation == null) return delegate;
         var token = new JdbcExecution.MonitorToken(delegate, operation, batch);
         var stack = executions.get();
         if (stack == null) { stack = new java.util.ArrayDeque<>(); executions.set(stack); }

@@ -22,7 +22,10 @@ final class DiagnosticsNames {
             Map.entry("findVisibleViews", "Доступные виды списка"));
     private DiagnosticsNames() { }
 
-    static String entity(String name) { return name == null ? "" : ENTITIES.getOrDefault(name, name); }
+    static String entity(String name) {
+        if (name == null) return "";
+        return ENTITIES.getOrDefault(name.substring(name.lastIndexOf('.') + 1), name);
+    }
 
     static String operation(String name) {
         if (name == null || name.isBlank()) return "Операция без названия";
@@ -41,10 +44,24 @@ final class DiagnosticsNames {
         int dot = name.lastIndexOf('.');
         if (dot > 0 && METHODS.containsKey(name.substring(dot + 1))) {
             String service = name.substring(0, dot);
+            service = service.substring(service.lastIndexOf('.') + 1);
             String domain = service.endsWith("Service") ? service.substring(0, service.length() - 7) : service;
             return METHODS.get(name.substring(dot + 1)) + " · " + entity(domain);
         }
-        return switch (name) { case "operation" -> "Операция"; case "frame" -> "Вызов"; default -> name; };
+        return switch (name) {
+            case "operation" -> "Операция";
+            case "frame" -> "Вызов";
+            case "c5:denied" -> "Проверка C5";
+            case "rls:denied" -> "Проверка RLS";
+            case "ui:access-denied" -> "Проверка доступа";
+            case "ui:validation" -> "Проверка данных";
+            case "auth:login" -> "Вход в систему";
+            case "auth:loginFailed" -> "Неудачный вход";
+            case "auth:logout" -> "Выход из системы";
+            case "app:start" -> "Запуск приложения";
+            case "app:stop" -> "Остановка приложения";
+            default -> name;
+        };
     }
 
     static String category(String type) {
@@ -63,6 +80,40 @@ final class DiagnosticsNames {
         };
     }
 
+    static String contextLabel(String key) {
+        return Map.ofEntries(Map.entry("entity", "Объект"), Map.entry("entityId", "Идентификатор записи"),
+                Map.entry("pageSize", "Размер страницы"), Map.entry("offset", "Смещение"),
+                Map.entry("page", "Страница (с нуля)"), Map.entry("sort", "Сортировка"),
+                Map.entry("form", "Форма"), Map.entry("formVariant", "Вариант формы"),
+                Map.entry("measurementKind", "Тип замера"), Map.entry("action", "Действие"),
+                Map.entry("operationId", "Идентификатор операции"), Map.entry("traceId", "Trace ID"),
+                Map.entry("user", "Пользователь"), Map.entry("sessionId", "Сеанс (исторический ID)"),
+                Map.entry("sessionKey", "Ключ сеанса")).getOrDefault(key, key);
+    }
+
+    static String accessOperation(String operation) {
+        return switch (operation == null ? "" : operation) {
+            case "READ", "SELECT" -> "Чтение (" + operation + ")";
+            case "CREATE", "INSERT" -> "Создание (" + operation + ")";
+            case "UPDATE", "WRITE" -> "Изменение (" + operation + ")";
+            case "DELETE" -> "Удаление (DELETE)";
+            default -> operation;
+        };
+    }
+
+    static String denialReason(String reason) {
+        return switch (reason == null ? "" : reason) {
+            case "RLS_DENIED" -> "Доступ ограничен правилами RLS (RLS_DENIED)";
+            case "ACCESS_DENIED" -> "Недостаточно прав (ACCESS_DENIED)";
+            case "C5_DENIED" -> "Проверка C5 отклонила действие (C5_DENIED)";
+            case "UNAUTHENTICATED" -> "Нет аутентифицированного субъекта (UNAUTHENTICATED)";
+            case "ENTITY_PERMISSION_DENIED" -> "Нет прав на операцию с объектом (ENTITY_PERMISSION_DENIED)";
+            case "ATTRIBUTE_PERMISSION_DENIED" -> "Нет прав на поле объекта (ATTRIBUTE_PERMISSION_DENIED)";
+            case "ACTION_PERMISSION_DENIED" -> "Нет прав на выполнение операции (ACTION_PERMISSION_DENIED)";
+            default -> reason;
+        };
+    }
+
     static String limitation(String code) {
         return switch (code) {
             case "LEGACY_TREE" -> "Старый формат: вложенность не восстановлена, собственное время и итоги SQL неизвестны.";
@@ -77,8 +128,11 @@ final class DiagnosticsNames {
             case "SQL_OVERLAPS_CHILD" -> "Собственный JDBC пересекает дочерний вызов. Разбивка узла недоступна.";
             case "SQL_INTERVAL_OVERLAP" -> "Интервалы JDBC перекрываются. Разбивка узла недоступна.";
             case "INVALID_SQL_TEMPLATE_KEY" -> "Ключ SQL повреждён. Исполнение показано отдельно.";
+            case "INVALID_SQL_SUMMARY" -> "Сводку SQL не удалось прочитать. Доступны счётчики операции и исходный JSON.";
             case "INVALID_SQL_INTERVAL", "SQL_OUTSIDE_OWNER", "SQL_OWNER_INTERVAL_UNKNOWN", "DUPLICATE_SQL_EXECUTION" -> "Интервал SQL не прошёл проверку границ или принадлежности узлу.";
             case "PAYLOAD_LIMIT" -> "Подробности сокращены до допустимого размера записи; общие счётчики сохранены.";
+            case "MEASUREMENT_CONTEXT_LIMIT" -> "Контекст замеров сокращён при записи.";
+            case "ERROR_DETAILS_OMITTED" -> "Подробности ошибки пропущены из-за ограничения размера записи.";
             case "MISSING_PAYLOAD" -> "Для этой записи подробности не сохранены.";
             case "NOT_OPERATION_PAYLOAD" -> "Событие не содержит дерева выполнения. Доступны исходные данные.";
             case "INVALID_PAYLOAD", "INVALID_NODE", "INVALID_CHILDREN" -> "Не удалось полностью прочитать данные. Доступен исходный текст.";

@@ -58,13 +58,24 @@ public final class PerfCounterStore {
     }
 
     void record(Scope scope, String name, long durationNanos, Long ownNanos, Boolean failed) {
-        long threshold = switch (scope) {
+        String key = scope == Scope.LIST_PAGE ? name : scope.id + ":" + name;
+        record(new MetricKey(key, scope, thresholdMs(scope)), durationNanos, ownNanos, failed);
+    }
+
+    boolean isSlow(Scope scope, long durationNanos) {
+        return meetsThreshold(durationNanos, thresholdMs(scope));
+    }
+
+    private long thresholdMs(Scope scope) {
+        return switch (scope) {
             case ACTION, LIST_PAGE -> actionThresholdMs;
             case SERVICE -> methodThresholdMs;
             case SQL -> sqlThresholdMs;
         };
-        String key = scope == Scope.LIST_PAGE ? name : scope.id + ":" + name;
-        record(new MetricKey(key, scope, threshold), durationNanos, ownNanos, failed);
+    }
+
+    private static boolean meetsThreshold(long durationNanos, long thresholdMs) {
+        return TimeUnit.NANOSECONDS.toMillis(durationNanos) >= thresholdMs;
     }
 
     private void record(MetricKey key, long durationNanos, Long ownNanos, Boolean failed) {
@@ -72,7 +83,7 @@ public final class PerfCounterStore {
         lock.lock();
         try {
             var counter = current.counters.computeIfAbsent(key, ignored -> new Counter());
-            boolean slow = key.thresholdMs() != null && TimeUnit.NANOSECONDS.toMillis(durationNanos) >= key.thresholdMs();
+            boolean slow = key.thresholdMs() != null && meetsThreshold(durationNanos, key.thresholdMs());
             counter.record(durationNanos, ownNanos, failed, slow);
         } finally {
             lock.unlock();

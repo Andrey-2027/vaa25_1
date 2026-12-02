@@ -1,6 +1,7 @@
 package org.ipro.vaadin.telemetry;
 
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.ipro.telemetry.config.TelemetryAutoConfiguration;
 import org.ipro.telemetry.core.TelemetryBridge;
@@ -22,9 +23,12 @@ import com.vaadin.flow.server.SessionInitEvent;
 import com.vaadin.flow.server.SessionInitListener;
 import com.vaadin.flow.server.VaadinService;
 import com.vaadin.flow.server.VaadinSession;
+import com.vaadin.flow.server.WrappedSession;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import org.springframework.security.access.AccessDeniedException;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -84,6 +88,41 @@ class TelemetryVaadinWiringTest {
                 assertThat(context.getBeanNamesForType(TelemetryVaadinInitListener.class))
                     .hasSize(1);
             });
+    }
+
+    @Test
+    void tracksOneTabWhenUiInitRepeatsAndCountsOnlyClientPolls() throws Exception {
+        var presence = mock(org.ipro.telemetry.core.LocalPresenceRegistry.class);
+        when(presence.openTab(any(), any())).thenReturn(true);
+        var service = mock(VaadinService.class);
+        new TelemetryVaadinInitListener(presence).serviceInit(new ServiceInitEvent(service));
+        var init = org.mockito.ArgumentCaptor.forClass(com.vaadin.flow.server.UIInitListener.class);
+        verify(service).addUIInitListener(init.capture());
+        var ui = new com.vaadin.flow.component.UI();
+        var session = mock(VaadinSession.class);
+        when(session.hasLock()).thenReturn(true);
+        ui.getInternals().setSession(session);
+        var event = new com.vaadin.flow.server.UIInitEvent(ui, service);
+        init.getValue().uiInit(event);
+        org.mockito.Mockito.verifyNoInteractions(presence);
+        var key = java.util.UUID.randomUUID();
+        try (var binding = SessionKeys.bind(key)) {
+            init.getValue().uiInit(event);
+            init.getValue().uiInit(event);
+        }
+        var tab = org.mockito.ArgumentCaptor.forClass(java.util.UUID.class);
+        verify(presence).openTab(org.mockito.ArgumentMatchers.eq(key), tab.capture());
+        com.vaadin.flow.component.ComponentUtil.fireEvent(ui, new com.vaadin.flow.component.PollEvent(ui, false));
+        com.vaadin.flow.component.ComponentUtil.fireEvent(ui, new com.vaadin.flow.component.PollEvent(ui, true));
+        verify(presence).browserReply(key, tab.getValue());
+        VaadinPresence.formChanged(ui, new com.vaadin.flow.component.html.Div());
+        verify(presence).formChanged(key, tab.getValue(), "Div");
+        VaadinPresence.observedAction(ui);
+        verify(presence, times(0)).observedAction(key, tab.getValue());
+        try (var binding = SessionKeys.bind(key)) {
+            VaadinPresence.observedAction(ui);
+        }
+        verify(presence).observedAction(key, tab.getValue());
     }
 
     /**
@@ -413,6 +452,42 @@ class TelemetryVaadinWiringTest {
             assertThat(org.ipro.telemetry.api.OperationDetailsReader.readError(event.payload()))
                     .isEqualTo(org.ipro.telemetry.api.ErrorDetails.capture(failure));
         } finally {
+            TelemetryBridge.clearSink(sink);
+        }
+    }
+
+    @Test
+    void detachedFromRequestUiUsesOnlyTheDiagnosticAttributeForErrorsAndDenials() {
+        var sink = mock(EventSink.class);
+        var recorded = org.mockito.ArgumentCaptor.forClass(TelemetryEvent.class);
+        var wrapped = mock(WrappedSession.class);
+        var attributes = new HashMap<String, Object>();
+        when(wrapped.getAttribute(any(String.class))).thenAnswer(call -> attributes.get(call.getArgument(0)));
+        when(wrapped.getId()).thenReturn("container-id");
+        var session = mock(VaadinSession.class);
+        when(session.getSession()).thenReturn(wrapped);
+        var prior = VaadinSession.getCurrent();
+        VaadinSession.setCurrent(session);
+        TelemetryBridge.setSink(sink);
+        try {
+            var handler = new TelemetryErrorHandler();
+            handler.error(new ErrorEvent(new IllegalStateException("session established before deployment")));
+            SessionKeys.startInteractiveLogin(attributes::put);
+            var key = SessionKeys.read(attributes::get);
+            handler.error(new ErrorEvent(new IllegalStateException("UI error")));
+            handler.error(new ErrorEvent(new AccessDeniedException("denied")));
+
+            verify(sink, times(3)).acceptDurable(recorded.capture());
+            assertThat(recorded.getAllValues()).extracting(TelemetryEvent::sessionKey)
+                    .containsExactly(null, key, key);
+            assertThat(recorded.getAllValues()).allSatisfy(event -> {
+                assertThat(event.sessionId()).isNull();
+                assertThat(event.payload()).doesNotContain("container-id");
+            });
+            assertThat(recorded.getValue().payload()).contains("\"sessionKey\":\"" + key + "\"");
+            assertThat(SessionKeys.current()).isNull();
+        } finally {
+            VaadinSession.setCurrent(prior);
             TelemetryBridge.clearSink(sink);
         }
     }

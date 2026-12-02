@@ -24,6 +24,9 @@ public record ErrorDetails(List<Cause> causes, String rootCauseType, String diag
     private static final int MAX_STACK_FRAMES = 6;
     private static final int MAX_LOCATION_FRAMES = 128;
     private static final int MAX_PAYLOAD_BYTES = 20_000;
+    static final int MAX_CAUSE_MESSAGE = 320;
+    static final int MAX_TYPE_LENGTH = 128;
+    static final int MAX_CODE_LENGTH = 64;
     private static final List<String> INFRASTRUCTURE_PACKAGES = List.of(
             "java.", "jdk.", "sun.", "javax.", "jakarta.", "org.springframework.", "org.hibernate.",
             "com.vaadin.", "org.apache.", "org.aspectj.", "org.postgresql.", "org.h2.", "com.zaxxer.",
@@ -59,7 +62,7 @@ public record ErrorDetails(List<Cause> causes, String rootCauseType, String diag
         for (Throwable item : chain.reversed()) {
             if (code == null && item instanceof SQLException sql && sql.getSQLState() != null
                     && !sql.getSQLState().isBlank()) {
-                code = text.limit(sql.getSQLState(), 64);
+                code = text.limit(sql.getSQLState(), MAX_CODE_LENGTH);
             }
             if (location != null) {
                 continue;
@@ -72,11 +75,11 @@ public record ErrorDetails(List<Cause> causes, String rootCauseType, String diag
                     continue;
                 }
                 if (!className.startsWith("org.ipro.")) {
-                    location = new Location(text.limit(className, 128), text.limit(frame.getMethodName(), 128));
+                    location = new Location(text.limit(className, MAX_TYPE_LENGTH), text.limit(frame.getMethodName(), MAX_TYPE_LENGTH));
                     break;
                 }
                 if (platformLocation == null) {
-                    platformLocation = new Location(text.limit(className, 128), text.limit(frame.getMethodName(), 128));
+                    platformLocation = new Location(text.limit(className, MAX_TYPE_LENGTH), text.limit(frame.getMethodName(), MAX_TYPE_LENGTH));
                 }
             }
         }
@@ -87,9 +90,10 @@ public record ErrorDetails(List<Cause> causes, String rootCauseType, String diag
                 stack.add(text.limit(frames[index].toString(), 160));
             }
             stackTruncated |= frames.length > stack.size();
-            causes.add(new Cause(text.limit(item.getClass().getName(), 128), text.limit(item.getMessage(), 320), stack));
+            causes.add(new Cause(text.limit(item.getClass().getName(), MAX_TYPE_LENGTH),
+                    text.limit(item.getMessage(), MAX_CAUSE_MESSAGE), stack));
         }
-        String rootType = root == null ? null : text.limit(root.getClass().getName(), 128);
+        String rootType = root == null ? null : text.limit(root.getClass().getName(), MAX_TYPE_LENGTH);
         return new ErrorDetails(causes, rootType, code, code == null ? null : "SQLSTATE",
                 location == null ? platformLocation : location, causesTruncated, scanned.cycle(), stackTruncated, text.truncated);
     }
@@ -123,13 +127,37 @@ public record ErrorDetails(List<Cause> causes, String rootCauseType, String diag
     }
 
     public String standalonePayload(ErrorOccurrences.Reference reference) {
+        return standalonePayload(reference, null);
+    }
+
+    public String standalonePayload(ErrorOccurrences.Reference reference, java.util.UUID sessionKey) {
+        return standalonePayload(reference, null, sessionKey);
+    }
+
+    public String technicalPayload(ErrorOccurrences.Reference reference) {
+        return technicalPayload(reference, null);
+    }
+
+    public String technicalPayload(ErrorOccurrences.Reference reference, java.util.UUID sessionKey) {
+        return standalonePayload(reference, ErrorFingerprint.forOccurrence(this, reference), sessionKey);
+    }
+
+    private String standalonePayload(ErrorOccurrences.Reference reference, ErrorFingerprint fingerprint,
+                                     java.util.UUID sessionKey) {
         Map<String, Object> payload = new LinkedHashMap<>();
         if (reference != null) {
             payload.put("occurrenceId", reference.occurrenceId());
             payload.put("operationId", reference.operationId());
             payload.put("traceId", reference.traceId());
             payload.put("occurredAt", reference.occurredAt().toString());
+            if(reference.origin()!=null) {
+                payload.put("instanceId",reference.origin().instanceId());
+                payload.put("runId",reference.origin().runId());
+                payload.put("build",reference.origin().build());
+            }
         }
+        if (sessionKey != null) payload.put("sessionKey", sessionKey);
+        if (fingerprint != null) payload.put("errorFingerprint", fingerprint);
         payload.put("errorDetails", this);
         try {
             String json = MAPPER.writeValueAsString(payload);

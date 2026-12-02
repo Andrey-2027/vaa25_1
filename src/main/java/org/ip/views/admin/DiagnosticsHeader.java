@@ -1,0 +1,53 @@
+package org.ip.views.admin;
+
+import java.time.Clock;
+import java.util.function.Consumer;
+import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.combobox.ComboBox;
+import com.vaadin.flow.component.datepicker.DatePicker;
+import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
+import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.value.ValueChangeMode;
+
+final class DiagnosticsHeader extends HorizontalLayout {
+    private final ComboBox<DiagnosticsState.Preset> preset=new ComboBox<>("Период (МСК)");
+    private final DatePicker from=new DatePicker("С"), to=new DatePicker("По");
+    private final TextField exact=new TextField("Код / operationId / Trace ID");
+    private final Span updated=new Span(), error=new Span();
+    private Consumer<String> search;
+    private final Button find=new Button("Найти операцию");
+    private final DiagnosticsState state;
+    DiagnosticsHeader(DiagnosticsState state, Consumer<DiagnosticsState.Period> onRefresh){this(state,onRefresh,Clock.systemUTC());}
+    DiagnosticsHeader(DiagnosticsState state,Consumer<DiagnosticsState.Period> onRefresh,Clock clock){
+        this.state=state;
+        setWidthFull();setWrap(true);setAlignItems(Alignment.END);
+        preset.setItems(DiagnosticsState.Preset.values());preset.setItemLabelGenerator(p->switch(p){
+            case TODAY->"Сегодня";case DAYS7->"7 дней";case DAYS30->"30 дней";case CUSTOM->"Свои даты";});
+        preset.setValue(state.period().preset());preset.setWidth("170px");
+        from.setValue(state.period().from().atZone(TelemetryUi.ZONE).toLocalDate());
+        to.setValue((state.period().preset()==DiagnosticsState.Preset.CUSTOM?state.period().to().minusNanos(1):state.period().to()).atZone(TelemetryUi.ZONE).toLocalDate());
+        from.setVisible(state.period().preset()==DiagnosticsState.Preset.CUSTOM);to.setVisible(from.isVisible());from.setWidth("150px");to.setWidth("150px");
+        exact.setWidth("300px");exact.setClearButtonVisible(true);exact.setValueChangeMode(ValueChangeMode.LAZY);
+        exact.setTooltipText("Точное совпадение в выбранном периоде");
+        error.getStyle().set("color","var(--lumo-error-text-color)");
+        Runnable apply=()->{
+            final DiagnosticsState.Period period;
+            try {
+                period=DiagnosticsState.Period.capture(preset.getValue(),from.getValue(),to.getValue(),clock);
+            }catch(IllegalArgumentException invalid){error.setText(invalid.getMessage());return;}
+            state.period(period);if(search==null)state.exactId(exact.getValue());error.setText("");
+            updated.setText("Выборка на "+TelemetryUi.formatTime(period.refreshedAt())+" МСК");onRefresh.accept(period);
+        };
+        preset.addValueChangeListener(e->{if(e.getValue()==null)return;
+            boolean custom=e.getValue()==DiagnosticsState.Preset.CUSTOM;from.setVisible(custom);to.setVisible(custom);apply.run();});
+        from.addValueChangeListener(e->apply.run());to.addValueChangeListener(e->apply.run());
+        exact.addValueChangeListener(e->{if(search==null){state.exactId(e.getValue());onRefresh.accept(state.period());}else state.searchText(e.getValue());});
+        find.addClickListener(e->search());exact.addKeyPressListener(com.vaadin.flow.component.Key.ENTER,e->search());find.setVisible(false);
+        updated.setText("Выборка на "+TelemetryUi.formatTime(state.period().refreshedAt())+" МСК");
+        add(preset,from,to,new Button("Обновить",e->apply.run()),exact,find,updated,error);
+    }
+    void onSearch(Consumer<String> handler){search=handler;find.setVisible(true);exact.setValueChangeMode(ValueChangeMode.EAGER);exact.setValue(state.searchText());
+        exact.setTooltipText(null);}
+    private void search(){if(search==null)return;state.searchText(exact.getValue());if(state.searchText().isBlank()){error.setText("Введите код случая, operationId или Trace ID.");return;}error.setText("");search.accept(state.searchText());}
+}

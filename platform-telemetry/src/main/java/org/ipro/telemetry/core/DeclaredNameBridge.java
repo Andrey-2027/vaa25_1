@@ -53,4 +53,13 @@ public final class DeclaredNameBridge {
     public static int installedCount() {
         return SOURCES.size();
     }
+
+    /** State-based providers explicitly opt in; legacy entity callbacks are never called during flush. */
+    public static String declaredName(Class<?> entityType, java.util.Map<String, ?> state) {
+        for (int index = SOURCES.size() - 1; index >= 0; index--) {
+            String declared = SOURCES.get(index).declaredName(entityType, state);
+            if (declared != null) return declared;
+        }
+        return null;
+    }
 }

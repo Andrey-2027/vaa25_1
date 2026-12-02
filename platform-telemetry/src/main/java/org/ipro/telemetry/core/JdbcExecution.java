@@ -1,6 +1,7 @@
 package org.ipro.telemetry.core;
 
 import org.hibernate.event.monitor.spi.DiagnosticEvent;
+import org.ipro.telemetry.api.SqlTemplateKey;
 
 /** One start/end pair owned by the frame captured at JDBC start. */
 final class JdbcExecution {
@@ -12,6 +13,7 @@ final class JdbcExecution {
     final boolean batch;
     final boolean trace;
     private Long end;
+    private int ordinal;
     private MonitorToken token;
     private boolean recorded;
 
@@ -23,17 +25,21 @@ final class JdbcExecution {
     void attach(MonitorToken value) { token = value; value.execution = this; }
 
     void end(long now) {
-        if (frame == null || end != null) return;
+        if (frame == null || end != null || operation.finished()) return;
         end = now;
+        ordinal = operation.jdbcSqlSummary().measuredExecution();
         frame.addSql(now - start);
         context.recordJdbc(frame, now - start);
         recordIfReady();
     }
 
     private void recordIfReady() {
-        if (!trace || end == null || recorded || (token != null && !token.completed)) return;
+        if (end == null || recorded || operation.finished() || (token != null && !token.completed)) return;
         recorded = true;
-        frame.traceSql(token == null ? null : token.sql, start, end, batch);
+        String sql = token == null ? null : token.sql;
+        String key = SqlTemplateKey.from(sql);
+        operation.jdbcSqlSummary().record(ordinal, frame.getSpanId(), end - start, batch, sql, key, trace);
+        if (trace) frame.traceSql(sql, start, end, batch, key);
     }
 
     static final class MonitorToken implements DiagnosticEvent {

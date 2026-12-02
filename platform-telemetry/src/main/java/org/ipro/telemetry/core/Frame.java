@@ -1,8 +1,10 @@
 package org.ipro.telemetry.core;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -13,6 +15,9 @@ import java.util.concurrent.atomic.AtomicLong;
 public class Frame {
 
     private static final AtomicLong SPAN_SEQUENCE = new AtomicLong();
+    private static final int MAX_CONTEXT_ENTRIES = 32;
+    private static final int MAX_CONTEXT_KEY_LENGTH = 128;
+    private static final int MAX_CONTEXT_VALUE_LENGTH = 1024;
 
     private final String name;
     private final long startNanos;
@@ -28,7 +33,8 @@ public class Frame {
     private List<SqlRecord> traceSqls;
     private SqlCaptureBudget sqlBudget;
     private int droppedTraceSql;
-    private final java.util.Map<String, String> measurementContext = new java.util.LinkedHashMap<>();
+    private final Map<String, String> measurementContext = new LinkedHashMap<>();
+    private boolean measurementContextTruncated;
     private final Set<String> limitations = new LinkedHashSet<>();
 
     public Frame(String name) {
@@ -81,12 +87,40 @@ public class Frame {
         return List.copyOf(limitations);
     }
 
-    void measurementContext(java.util.Map<String, String> context) {
-        context.forEach((key, value) -> { if (value != null) measurementContext.put(key, value); });
+    void measurementContext(Map<String, String> context) {
+        context.forEach(this::retainMeasurementContext);
     }
 
-    java.util.Map<String, String> measurementContext() {
-        return java.util.Map.copyOf(measurementContext);
+    private void retainMeasurementContext(String key, String value) {
+        if (value == null) return;
+        if (key == null || key.length() > MAX_CONTEXT_KEY_LENGTH) {
+            measurementContextTruncated = true;
+            return;
+        }
+        String previous = measurementContext.get(key);
+        if (previous == null && measurementContext.size() >= MAX_CONTEXT_ENTRIES) {
+            measurementContextTruncated = true;
+            return;
+        }
+        String retained = SqlCaptureBudget.truncate(value, MAX_CONTEXT_VALUE_LENGTH);
+        long bytes = SqlCaptureBudget.jsonBytes(retained);
+        // Charge the key, separators and the enclosing context field on the first entry.
+        bytes += previous == null ? SqlCaptureBudget.jsonBytes(key) + 2L + (measurementContext.isEmpty() ? 13L : 0L)
+                : -SqlCaptureBudget.jsonBytes(previous);
+        if (sqlBudget().reserveContext(bytes)) {
+            measurementContext.put(key, retained);
+            measurementContextTruncated |= retained.length() < value.length();
+        } else {
+            measurementContextTruncated = true;
+        }
+    }
+
+    Map<String, String> measurementContext() {
+        return Map.copyOf(measurementContext);
+    }
+
+    boolean measurementContextTruncated() {
+        return measurementContextTruncated;
     }
 
     public boolean isFailed() {
@@ -140,7 +174,11 @@ public class Frame {
     }
 
     void traceSql(String sql, long startNanos, long endNanos, boolean batch) {
-        retainSql(sql, endNanos - startNanos, startNanos, endNanos, batch, false, null);
+        traceSql(sql, startNanos, endNanos, batch, null);
+    }
+
+    void traceSql(String sql, long startNanos, long endNanos, boolean batch, String templateKey) {
+        retainSql(sql, endNanos - startNanos, startNanos, endNanos, batch, false, templateKey);
     }
 
     private void retainSql(String sql, long duration, Long start, Long end, boolean batch, boolean truncated,
@@ -161,10 +199,13 @@ public class Frame {
     void adoptSqlBudget(SqlCaptureBudget budget) {
         if (sqlBudget == budget) return;
         List<SqlRecord> previous = traceSqls;
+        Map<String, String> previousContext = measurementContext();
+        measurementContext.clear();
         traceSqls = null; sqlBudget = budget;
         if (previous != null) for (SqlRecord record : previous)
             retainSql(record.sql(), record.executionNanos(), record.startNanos(), record.endNanos(), record.batch(),
                     record.textTruncated(), record.templateKey());
+        measurementContext(previousContext);
         for (Frame child : children) child.adoptSqlBudget(budget);
     }
 

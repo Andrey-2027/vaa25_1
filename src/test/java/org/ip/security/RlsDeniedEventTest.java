@@ -14,12 +14,17 @@ import org.ipro.rls.AccessGrant;
 import org.ipro.rls.AccessGrantRepository;
 import org.ipro.rls.RlsAccessDeniedException;
 import org.ipro.rls.RlsTestFixture;
+import org.ipro.rls.c5.C5AccessDeniedException;
+import org.ipro.rls.c5.C5Operation;
+import org.ipro.rls.c5.C5PermissionDecisionService;
 import org.ipro.rls.c5.C5PermissionKeys;
+import org.ipro.telemetry.api.AccessDenial;
 import org.ipro.telemetry.core.SecurityEventLogger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -27,12 +32,11 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.LocalDate;
-import java.util.Map;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -65,6 +69,12 @@ class RlsDeniedEventTest {
 
     @Autowired
     private AccessGrantRepository accessGrantRepository;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Autowired
+    private C5PermissionDecisionService c5;
 
     @org.junit.jupiter.api.AfterEach
     void clearAuthentication() {
@@ -136,20 +146,48 @@ class RlsDeniedEventTest {
             .isInstanceOf(RlsAccessDeniedException.class)
             .hasMessageContaining("Нет прав на изменение");
 
-        ArgumentCaptor<Map<String, Object>> payload = ArgumentCaptor.forClass(Map.class);
+        var failure = ArgumentCaptor.forClass(RlsAccessDeniedException.class);
         verify(securityEventLogger)
-            .emitSecurityEvent(eq("WARN"), eq("rls:denied"), anyString(),
-                org.mockito.ArgumentMatchers.contains("Нет прав на изменение"), payload.capture());
+            .recordDenial(failure.capture(), isNull(), eq(deniedUser), nullable(String.class));
 
         // Раз только журнал без права, измерение отказа определено однозначно — и оно
         // названо в событии: это и есть проверка, что событие описывает настоящую причину.
-        assertThat((String) payload.getValue().get("dimension")).isEqualTo("JOURNAL");
-        assertThat(payload.getValue().get("action")).isEqualTo("изменение");
-        assertThat(payload.getValue().get("entity")).isEqualTo(ReceivingDocument.class.getName());
+        var details = failure.getValue().accessDenial();
+        assertThat(details.dimension()).isEqualTo("JOURNAL");
+        assertThat(details.key()).isEqualTo("RLS:JOURNAL");
+        assertThat(details.dimensionValueId()).isEqualTo(doc.getJournal().getId());
+        assertThat(details.operation()).isEqualTo("CREATE");
+        assertThat(details.entity()).isEqualTo(ReceivingDocument.class.getName());
+        var stored = savedDenial(deniedUser, "rls:denied");
+        assertThat(stored.reason()).isEqualTo("RLS_DENIED");
+        assertThat(stored.dimensionValueId()).isEqualTo(doc.getJournal().getId());
 
         // За собой убираем: разделяемая база — не место для состояния одного теста.
         deleteGrants(deniedUser, "BRANCH", C5PermissionKeys.entity(ReceivingDocument.class));
         deleteGrants(journalHolder, "JOURNAL");
+    }
+
+    @Test
+    void c5RequirementWritesStructuredDenialWithoutAVaadinHandler() {
+        String user = "c5-denial-" + java.util.UUID.randomUUID();
+        assertThatThrownBy(() -> c5.requireEntity(user, ReceivingDocument.class, C5Operation.UPDATE))
+                .isInstanceOf(C5AccessDeniedException.class);
+        var stored = savedDenial(user, "c5:denied");
+        assertThat(stored.reason()).isEqualTo("ENTITY_PERMISSION_DENIED");
+        assertThat(stored.key()).isEqualTo(C5PermissionKeys.entity(ReceivingDocument.class));
+        assertThat(stored.entity()).isEqualTo(ReceivingDocument.class.getName());
+    }
+
+    private AccessDenial savedDenial(String user, String operation) {
+        return jdbc.queryForObject("""
+                SELECT diagnostic_code, payload FROM operation_log
+                WHERE user_id = ? AND operation = ? AND event_type = 'SECURITY' AND level = 'WARN'
+                """, (rs, row) -> {
+                    var denial = AccessDenial.read(rs.getString("payload"));
+                    assertThat(denial).isNotNull();
+                    assertThat(rs.getString("diagnostic_code")).isEqualTo(denial.reference());
+                    return denial;
+                }, user, operation);
     }
 
     private void deleteGrants(String subjectKey, String... dimensions) {

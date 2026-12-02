@@ -250,6 +250,7 @@ class VaadinModuleCompositionTest {
         "org.ipro.vaadin.telemetry.TelemetryErrorHandler",
         "org.ipro.vaadin.telemetry.TelemetryVaadinConfiguration",
         "org.ipro.vaadin.telemetry.TelemetryVaadinInitListener",
+        "org.ipro.vaadin.telemetry.VaadinPresence",
         "org.ipro.form.CommandBar",
         "org.ipro.form.LookupSearchFunction",
         "org.ipro.form.LookupSelectionFormFactory",
@@ -387,8 +388,8 @@ class VaadinModuleCompositionTest {
                 + " ДФ-5 добавила `UnsavedChangesGuard` (общий вопрос о несохранённых изменениях) — итого 197;"
                 + " ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила узел queryList"
                 + " и два порта встроенного содержимого — итого 203; FQ-10 добавила ListDetailLayout"
-                + " и внутренний ListDetailPanel — итого 205.")
-            .hasSize(205);
+                + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206.")
+            .hasSize(206);
     }
 
     @Test

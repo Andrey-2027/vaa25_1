@@ -21,6 +21,7 @@ import com.vaadin.flow.data.value.ValueChangeMode;
 import com.vaadin.flow.function.ValueProvider;
 
 import org.ipro.telemetry.core.JournalQueryService;
+import org.ipro.telemetry.api.OperationJournal;
 import org.ipro.telemetry.core.JournalSearchService;
 
 /**
@@ -33,20 +34,37 @@ final class ErrorsPanel extends VerticalLayout {
 
     private final JournalQueryService journal;
     private final JournalSearchService search;
+    private final OperationJournal operations;
+    private int n1Threshold;
+    void setN1Threshold(int threshold) { n1Threshold = threshold; }
+    private TraceActions.Context traceActions;
+    void setTraceActions(TraceActions.Context context) { traceActions=context; }
 
     private final Grid<JournalSearchService.ErrorGroupRow> groupGrid = new Grid<>();
     private final TextField userFilter = new TextField("Пользователь");
     private final TextField operationFilter = new TextField("Операция");
     private final TelemetryPresets presets;
+    private DiagnosticsState state=new DiagnosticsState();
+    private boolean sharedPeriod;
+    private java.time.Instant periodFrom,periodTo;
+    void setState(DiagnosticsState state){this.state=state;}
+    void setPeriod(java.time.Instant from,java.time.Instant to){sharedPeriod=true;periodFrom=from;periodTo=to;presets.setVisible(false);refresh();}
+    private static DiagnosticsState.ErrorKey key(JournalSearchService.ErrorGroupRow row){return new DiagnosticsState.ErrorKey(row.fingerprintVersion(),row.errorFingerprint(),row.operation());}
 
     ErrorsPanel(JournalQueryService journal, JournalSearchService search) {
+        this(journal, search, null);
+    }
+
+    ErrorsPanel(JournalQueryService journal, JournalSearchService search, OperationJournal operations) {
         this.journal = journal;
         this.search = search;
+        this.operations = operations;
         setSizeFull();
         setPadding(false);
         setSpacing(false);
 
         buildGroupGrid();
+        DiagnosticsViewport.track(groupGrid,v->state.viewport(DiagnosticsState.ListId.ERROR_GROUPS,v));
 
         userFilter.setPlaceholder("часть имени…");
         userFilter.setClearButtonVisible(true);
@@ -85,6 +103,9 @@ final class ErrorsPanel extends VerticalLayout {
         groupGrid.setSelectionMode(Grid.SelectionMode.SINGLE);
         groupGrid.addColumn((ValueProvider<JournalSearchService.ErrorGroupRow, Object>) r -> r.count())
                 .setHeader("Кол-во").setWidth("90px").setFlexGrow(0).setSortable(true);
+        groupGrid.addColumn(r -> r.fingerprintVersion() == null ? "Записи журнала"
+                        : r.limited() ? "Неполные сведения о причине" : "Случаи")
+                .setHeader("Учёт").setAutoWidth(true);
         groupGrid.addColumn(JournalSearchService.ErrorGroupRow::distinctUsers)
                 .setHeader("Польз.").setWidth("80px").setFlexGrow(0).setSortable(true);
         groupGrid.addColumn(r -> TelemetryUi.formatTime(r.firstSeen()))
@@ -93,8 +114,8 @@ final class ErrorsPanel extends VerticalLayout {
                 .setHeader("Последнее").setAutoWidth(true);
         groupGrid.addColumn(r -> r.operation() == null ? "—" : r.operation())
                 .setHeader("Операция").setAutoWidth(true);
-        groupGrid.addColumn(r -> r.errorFingerprint() == null ? "" : r.errorFingerprint())
-                .setHeader("Ошибка (первая строка)").setFlexGrow(1);
+        groupGrid.addColumn(r -> r.summary() == null ? "—" : r.summary())
+                .setHeader("Ошибка").setFlexGrow(1);
 
         groupGrid.addComponentColumn(row -> {
             Button show = new Button("Показать", new Icon(VaadinIcon.SEARCH));
@@ -108,10 +129,8 @@ final class ErrorsPanel extends VerticalLayout {
 
     /** Drill-down: плоский список событий выбранной группы ошибок. */
     private void openDrillDown(JournalSearchService.ErrorGroupRow group) {
-        List<JournalQueryService.EventRow> rows = journal.queryEvents(
-                new JournalQueryService.EventFilter(
-                        "ERROR", "ERROR", null, group.operation(), null,
-                        null, null, null, false, group.errorFingerprint(), null, 1000));
+        groupGrid.select(group);Runnable back=returnPoint();
+        List<JournalQueryService.EventRow> rows = search.errorGroupEvents(groupFilter(), group);
 
         Grid<JournalQueryService.EventRow> grid = new Grid<>(JournalQueryService.EventRow.class, false);
         grid.addColumn(r -> TelemetryUi.formatTime(r.startedAt())).setHeader("Время").setAutoWidth(true);
@@ -119,31 +138,61 @@ final class ErrorsPanel extends VerticalLayout {
         grid.addColumn(JournalQueryService.EventRow::operation).setHeader("Операция").setAutoWidth(true);
         grid.addColumn(r -> TelemetryUi.shortTrace(r.traceId())).setHeader("Trace ID");
         grid.addColumn(JournalQueryService.EventRow::errorMessage).setHeader("Ошибка").setFlexGrow(1);
-        grid.addComponentColumn(row -> PayloadDialog.openButton(journal, row.id()))
+        grid.addComponentColumn(row -> operations == null ? PayloadDialog.openButton(journal, row.id())
+                : new Button("Подробности", e -> openEvent(row.id(),grid)))
                 .setHeader("").setWidth("60px").setFlexGrow(0);
-        grid.addItemDoubleClickListener(e -> PayloadDialog.open(journal, e.getItem().id()));
+        grid.addItemDoubleClickListener(e -> {
+            if (operations == null) PayloadDialog.open(journal, e.getItem().id());
+            else openEvent(e.getItem().id(),grid);
+        });
         grid.setItems(rows);
+        DiagnosticsViewport.track(grid,v->state.viewport(DiagnosticsState.ListId.ERROR_EVENTS,v));
         grid.setHeightFull();
 
         Dialog dialog = new Dialog(grid);
-        dialog.setHeaderTitle("Ошибка ×" + group.count() + ": "
-                + (group.operation() == null ? "—" : group.operation())
-                + " — " + group.errorFingerprint());
+        dialog.setHeaderTitle("События журнала · " + (group.summary() == null ? "Ошибка" : group.summary()));
         dialog.setWidth("1100px");
         dialog.setHeight("640px");
         Button close = new Button("Закрыть", e -> dialog.close());
         close.addThemeVariants(ButtonVariant.LUMO_TERTIARY);
         dialog.getFooter().add(close);
+        dialog.addOpenedChangeListener(e->{if(!e.isOpened())back.run();});
         dialog.open();
     }
 
-    private void refresh() {
-        JournalSearchService.ErrorGroupFilter filter = new JournalSearchService.ErrorGroupFilter(
+    private JournalSearchService.ErrorGroupFilter groupFilter() {
+        return new JournalSearchService.ErrorGroupFilter(
                 blankToNull(userFilter.getValue()),
                 blankToNull(operationFilter.getValue()),
-                presetFrom(), null);
+                sharedPeriod?periodFrom:presetFrom(), sharedPeriod?periodTo:null);
+    }
+
+    private void openEvent(long id,Grid<JournalQueryService.EventRow> grid){
+        grid.getListDataView().getItems().filter(r->r.id()==id).findFirst().ifPresent(grid::select);
+        var viewport=state.viewport(DiagnosticsState.ListId.ERROR_EVENTS);
+        var opened=OperationDetailsView.openEvent(operations,id,n1Threshold,traceActions);
+        opened.ifPresent(view->view.addOpenedChangeListener(e->{if(!e.isOpened()){
+            var stillPresent=operations.detailsForEvent(id,org.springframework.data.domain.PageRequest.of(0,1));
+            if(stillPresent.isEmpty()){grid.deselectAll();com.vaadin.flow.component.notification.Notification.show("Выбранное событие удалено из журнала. Выбор снят.");}
+            DiagnosticsViewport.restore(grid,viewport);
+        }}));
+    }
+    Runnable returnPoint(){
+        var row=groupGrid.asSingleSelect().getValue();var selected=row==null?null:key(row);var viewport=state.viewport(DiagnosticsState.ListId.ERROR_GROUPS);
+        var filter=groupFilter();state.errors(new DiagnosticsState.ErrorPosition(selected,filter.userId(),filter.operation(),filter.from(),filter.to(),viewport));
+        return ()->{
+            if(selected!=null){
+                try{var current=search.errorGroups(groupFilter()).stream().filter(r->key(r).equals(selected)).findFirst();
+                    if(current.isEmpty()){groupGrid.deselectAll();refresh();com.vaadin.flow.component.notification.Notification.show("Выбранная группа ошибок больше не входит в выборку или удалена. Выбор снят.");}
+                }catch(RuntimeException failure){com.vaadin.flow.component.notification.Notification.show("Не удалось проверить выбранную группу ошибок.");}
+            }
+            DiagnosticsViewport.restore(groupGrid,viewport);
+        };
+    }
+
+    private void refresh() {
         try {
-            List<JournalSearchService.ErrorGroupRow> rows = search.errorGroups(filter);
+            List<JournalSearchService.ErrorGroupRow> rows = search.errorGroups(groupFilter());
             groupGrid.setItems(new ListDataProvider<>(rows));
         } catch (RuntimeException e) {
             groupGrid.setItems(new ListDataProvider<>(List.of()));

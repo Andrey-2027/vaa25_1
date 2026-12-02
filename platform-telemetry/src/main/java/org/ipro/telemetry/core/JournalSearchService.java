@@ -11,6 +11,7 @@ import org.ipro.telemetry.repository.OperationLogRepository;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -108,52 +109,95 @@ public final class JournalSearchService {
             Instant to) {
     }
 
-    /**
-     * Одна группа одинаковых ошибок: «отпечаток» = операция + первая строка
-     * error_message. Отсортировано по количеству по убыванию.
-     */
+    /** Versioned cause group, or a group of historical journal records if the version is absent. */
     public record ErrorGroupRow(
             long count,
             long distinctUsers,
             Instant firstSeen,
             Instant lastSeen,
             String operation,
-            String errorFingerprint) {
+            String errorFingerprint,
+            Integer fingerprintVersion,
+            boolean limited,
+            String summary) {
+        public ErrorGroupRow(long count, long distinctUsers, Instant firstSeen, Instant lastSeen,
+                             String operation, String errorFingerprint) {
+            this(count, distinctUsers, firstSeen, lastSeen, operation, errorFingerprint, null, false, errorFingerprint);
+        }
     }
 
-    private static final String ERROR_GROUP_SQL = """
-            SELECT operation,
-                   SPLIT_PART(COALESCE(error_message, ''), E'\\n', 1) AS fingerprint,
-                   COUNT(*) AS cnt,
-                   COUNT(DISTINCT user_id) AS users,
-                   MIN(started_at) AS first_seen,
-                   MAX(started_at) AS last_seen
+    private static final String LEGACY_MESSAGE = "SPLIT_PART(COALESCE(error_message, ''), E'\\n', 1)";
+    private static final String OCCURRENCE_TIME =
+            "(CASE WHEN fingerprint_version IS NULL THEN started_at ELSE occurred_at END)";
+    private static final String ERROR_SCOPE = """
             FROM operation_log
-            WHERE event_type = 'ERROR' AND level = 'ERROR'
+            WHERE ((fingerprint_version IS NOT NULL AND fingerprint IS NOT NULL AND occurrence_id IS NOT NULL
+                    AND occurred_at IS NOT NULL)
+                OR (fingerprint_version IS NULL AND event_type = 'ERROR' AND level = 'ERROR'))
             """;
 
-    /**
-     * Группировка одинаковых ошибок: GROUP BY операция + первая строка текста
-     * ошибки (SPLIT_PART по переводу строки), с фильтрами по пользователю,
-     * операции и периоду. Выкидывает исключение при неожиданном диалекте —
-     * приложение целится в PostgreSQL (см. application.properties), а тихо
-     * показывать пустую сводку было бы хуже.
-     */
+    /** Groups versioned occurrences by cause and historical rows by their legacy grouping key. */
     public List<ErrorGroupRow> errorGroups(ErrorGroupFilter filter) {
         requireAdmin();
-        String dialect;
-        try {
-            dialect = String.valueOf(jdbc.getDataSource()).toUpperCase();
-        } catch (RuntimeException e) {
-            dialect = "";
-        }
-        if (!dialect.contains("POSTGRES")) {
-            throw new IllegalStateException(
-                    "Группировка ошибок поддерживает только PostgreSQL, найдено: " + dialect);
-        }
+        requirePostgres();
 
-        StringBuilder sql = new StringBuilder(ERROR_GROUP_SQL);
+        StringBuilder sql = new StringBuilder("""
+                WITH evidence AS (
+                    SELECT fingerprint_version, fingerprint_limited, operation, event_type, user_id,
+                           %s AS observed_at,
+                           %s AS summary,
+                           CASE WHEN fingerprint_version IS NULL THEN operation END AS legacy_operation,
+                           CASE WHEN fingerprint_version IS NULL THEN %s ELSE fingerprint END AS fingerprint,
+                           CASE WHEN fingerprint_version IS NULL THEN CAST(id AS VARCHAR) ELSE occurrence_id END AS case_id
+                """.formatted(OCCURRENCE_TIME, LEGACY_MESSAGE, LEGACY_MESSAGE));
         List<Object> params = new ArrayList<>();
+        appendErrorScope(sql, params, filter);
+        sql.append("""
+                ), cases AS (
+                    SELECT fingerprint_version, fingerprint, legacy_operation, case_id,
+                           BOOL_OR(fingerprint_limited) AS limited,
+                           COALESCE(MIN(user_id) FILTER (WHERE event_type IN ('ACTION', 'PERF_METHOD', 'TRACE')),
+                                    MIN(user_id)) AS actor,
+                           COALESCE(MIN(operation) FILTER (WHERE event_type IN ('ACTION', 'PERF_METHOD')),
+                                    MIN(operation)) AS operation,
+                           MIN(NULLIF(summary, '')) AS summary,
+                           MIN(observed_at) AS observed_at
+                    FROM evidence
+                    GROUP BY fingerprint_version, fingerprint, legacy_operation, case_id
+                )
+                SELECT fingerprint_version, fingerprint, MIN(operation) AS operation, MIN(summary) AS summary,
+                       BOOL_OR(limited) AS limited, COUNT(*) AS cnt, COUNT(DISTINCT actor) AS users,
+                       MIN(observed_at) AS first_seen, MAX(observed_at) AS last_seen
+                FROM cases
+                GROUP BY fingerprint_version, fingerprint, legacy_operation
+                ORDER BY cnt DESC, last_seen DESC, fingerprint_version NULLS LAST, fingerprint
+                LIMIT 500
+                """);
+        return jdbc.query(sql.toString(), this::mapErrorGroup, params.toArray());
+    }
+
+    /** Returns the technical journal rows represented by the selected occurrence group. */
+    public List<JournalQueryService.EventRow> errorGroupEvents(ErrorGroupFilter filter, ErrorGroupRow group) {
+        requireAdmin();
+        requirePostgres();
+        StringBuilder sql = new StringBuilder("SELECT " + JournalQueryService.EVENT_COLUMNS + "\n");
+        List<Object> params = new ArrayList<>();
+        appendErrorScope(sql, params, filter);
+        if (group.fingerprintVersion() == null) {
+            sql.append(" AND fingerprint_version IS NULL AND operation IS NOT DISTINCT FROM ? AND ")
+                    .append(LEGACY_MESSAGE).append(" = ?");
+            params.add(group.operation());
+        } else {
+            sql.append(" AND fingerprint_version = ? AND fingerprint = ?");
+            params.add(group.fingerprintVersion());
+        }
+        params.add(group.errorFingerprint());
+        sql.append(" ORDER BY ").append(OCCURRENCE_TIME).append(" DESC, id DESC LIMIT 1000");
+        return jdbc.query(sql.toString(), (rs, rowNum) -> JournalQueryService.mapEvent(rs), params.toArray());
+    }
+
+    private static void appendErrorScope(StringBuilder sql, List<Object> params, ErrorGroupFilter filter) {
+        sql.append(ERROR_SCOPE);
         if (filter.userId() != null && !filter.userId().isBlank()) {
             sql.append(" AND user_id ILIKE ?");
             params.add("%" + filter.userId().trim() + "%");
@@ -163,30 +207,36 @@ public final class JournalSearchService {
             params.add("%" + filter.operation().trim() + "%");
         }
         if (filter.from() != null) {
-            sql.append(" AND started_at >= ?");
+            sql.append(" AND ").append(OCCURRENCE_TIME).append(" >= ?");
             params.add(java.sql.Timestamp.from(filter.from()));
         }
         if (filter.to() != null) {
-            sql.append(" AND started_at < ?");
+            sql.append(" AND ").append(OCCURRENCE_TIME).append(" < ?");
             params.add(java.sql.Timestamp.from(filter.to()));
         }
-        sql.append(" GROUP BY operation, fingerprint"
-                + " ORDER BY cnt DESC, last_seen DESC"
-                + " LIMIT 500");
+    }
 
-        return jdbc.query(sql.toString(), this::mapErrorGroup, params.toArray());
+    private void requirePostgres() {
+        Boolean postgres = jdbc.execute((ConnectionCallback<Boolean>) connection ->
+                "PostgreSQL".equals(connection.getMetaData().getDatabaseProductName()));
+        if (!Boolean.TRUE.equals(postgres)) {
+            throw new IllegalStateException("Группировка ошибок поддерживает только PostgreSQL");
+        }
     }
 
     private ErrorGroupRow mapErrorGroup(ResultSet rs, int rowNum) throws SQLException {
         String operation = rs.getString("operation");
         String fingerprint = rs.getString("fingerprint");
+        String summary = rs.getString("summary");
+        Integer version = rs.getObject("fingerprint_version", Integer.class);
         return new ErrorGroupRow(
                 rs.getLong("cnt"),
                 rs.getLong("users"),
                 toInstant(rs.getTimestamp("first_seen")),
                 toInstant(rs.getTimestamp("last_seen")),
                 operation,
-                fingerprint != null ? fingerprint : "");
+                fingerprint != null ? fingerprint : "",
+                version, rs.getBoolean("limited"), summary == null && version == null ? fingerprint : summary);
     }
 
     private static Instant toInstant(java.sql.Timestamp ts) {

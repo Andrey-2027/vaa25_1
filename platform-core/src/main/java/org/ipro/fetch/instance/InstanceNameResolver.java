@@ -135,6 +135,22 @@ public final class InstanceNameResolver implements InstanceNameProvider {
         return rendered.isBlank() ? referenceLabel(entity) : rendered;
     }
 
+    /** Audit variant: the supplied state consists of captured scalar values/nested maps only. */
+    public String declaredName(Class<?> entityType, Map<String, ?> state) {
+        Definition definition=definitions.get(entityType);
+        if(definition==null)return null;
+        List<String> parts=new ArrayList<>();
+        for(ColumnPath path:definition.paths()) {
+            Object value=state;
+            for(String segment:path.getKey().split("\\."))value=value instanceof Map<?,?> map?map.get(segment):null;
+            if(value instanceof Map<?,?> map)value=map.get("name");
+            String text=value instanceof Enum<?> e?e.name():value instanceof CharSequence||value instanceof Number
+                    ||value instanceof Boolean||value instanceof java.time.temporal.TemporalAccessor?String.valueOf(value):"";
+            if(!text.isBlank())parts.add(text);
+        }
+        return parts.isEmpty()?null:String.join(definition.separator(),parts);
+    }
+
     /**
      * Единая лестница разрешения имени — контракт {@link InstanceNameProvider}. Никогда не
      * инициирует lazy load и не обращается к repository.

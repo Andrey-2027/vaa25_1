@@ -294,8 +294,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "c9a3ca4902f995fd8c296d7b0939ebd72b41d3860d7eb0043a321f288df77e14",
-        "fileCount": 100,
+        "sha256": "8b94b75217c92ede8a9df96f05e4ebdd53b524bc880782f9c36ecbb098ca27ba",
+        "fileCount": 140,
         "inputs": [
           "pom.xml",
           "src"
@@ -326,7 +326,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "085a28e5c5e7f17734030e0322e7393549489e49b62c13ee84c78edf2d64a444",
+        "sha256": "e5b6c346b1d84cb1c5e2b575972f425665bf8271bf0639b851650736e44c81ff",
         "fileCount": 62,
         "inputs": [
           "pom.xml",
@@ -407,7 +407,7 @@
     {
       "id": "platform-report",
       "relativePath": "platform-report",
-      "dependsOn": ["platform-report-core", "platform-rls"],
+      "dependsOn": ["platform-report-core", "platform-rls", "platform-telemetry"],
       "source": {
         "kind": "in-repo-project",
         "gitCommit": null,
@@ -415,7 +415,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "7429d65b2c2e69b4b82961391726b04fadaf824c5666d30dd17504f96636e262",
+        "sha256": "d65a61a45d3c22ad85551995ff64b5f6e1475855a448f6562062ce2b52af2d2c",
         "fileCount": 25,
         "inputs": ["pom.xml", "src"]
       },
@@ -433,8 +433,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "58bd2da434be1a8d0880190854046912148d9ca18f9f5b2cb19840ded122b784",
-        "fileCount": 192,
+        "sha256": "86ad124ad9b8a1daa15c71ad2c01752e4bbdd3a7dc89fc3c547b3aae6f5b4a5b",
+        "fileCount": 193,
         "inputs": [
           "pom.xml",
           "src"
@@ -598,8 +598,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "a1c6898fda9d45f269ef8c250748bc56a8597b0249c32071680a26755d4b78d8",
-        "fileCount": 338,
+        "sha256": "28b22b7b417fb19ade250218c32b4b0a049ee803a8515e9b1a4402104235a233",
+        "fileCount": 341,
         "inputs": [
           "pom.xml",
           "src"

@@ -225,7 +225,8 @@ INTERNAL org.ipro.form.CatalogOwnerForms
 
 # DF-7: ReadOnlyReason повышен до APP_API. Прикладные карточки переопределяют публичный
 # setReadOnly(ReadOnlyReason), чтобы дополнительные команды следовали режиму хозяина.
-# ---- APP_API (85)
+# ---- APP_API (86)
+APP_API org.ipro.vaadin.telemetry.VaadinPresence
 APP_API org.ipro.form.builder.layout.ListDetailLayout
 # FQ-9: data-only description used by the application query bridge.
 APP_API org.ipro.form.builder.layout.QueryListNode
@@ -522,7 +523,8 @@ test-usage org.ipro.form.registry.SelectionColumnsDef org/ip/form/registry/FormR
 # GlobalSearchNavigationAdapter / TelemetryErrorHandler / TelemetryVaadinInitListener: проверяется,
 # что бин создан и приходит из артефакта (PlatformVaadinWiringIT), а не что приложение знает тип.
 test-usage org.ipro.vaadin.search.GlobalSearchNavigationAdapter org/ip/vaadin/search/GlobalSearchNavigationAdapterTest.java org/ipro/PlatformVaadinModuleTest.java org/ipro/PlatformVaadinWiringIT.java
-test-usage org.ipro.vaadin.telemetry.TelemetryErrorHandler org/ipro/PlatformVaadinModuleTest.java
+# R1 diagnostics review: real UI error/denial producers through the durable sink and operation journal.
+test-usage org.ipro.vaadin.telemetry.TelemetryErrorHandler org/ipro/PlatformVaadinModuleTest.java org/ipro/telemetry/core/DiagnosticsReviewRegressionIT.java
 test-usage org.ipro.vaadin.telemetry.TelemetryVaadinInitListener org/ipro/PlatformVaadinWiringIT.java
 
 

@@ -20,4 +20,9 @@ public interface DeclaredNameSource {
 
     /** Объявленное имя значения или {@code null}, если у типа нет объявления. */
     String declaredName(Object entity);
+
+    /** Flush-safe variant: state contains captured scalars/nested maps, never managed entities. No queries or getters. */
+    default String declaredName(Class<?> entityType, java.util.Map<String, ?> state) {
+        return null;
+    }
 }

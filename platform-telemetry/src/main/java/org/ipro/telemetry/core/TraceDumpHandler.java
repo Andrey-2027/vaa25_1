@@ -2,6 +2,7 @@ package org.ipro.telemetry.core;
 
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.EventType;
+import org.ipro.telemetry.api.FailureKind;
 import org.ipro.telemetry.api.OperationDetails;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.slf4j.Logger;
@@ -33,7 +34,7 @@ public final class TraceDumpHandler implements OperationCompletionHandler {
 
     @Override
     public void onOperationComplete(Operation operation) {
-        if (!operation.isTraceActive()) {
+        if (!operation.isTraceActive() || operation.failureKind() == FailureKind.CLIENT_ABORT) {
             return;
         }
         try {
@@ -46,7 +47,7 @@ public final class TraceDumpHandler implements OperationCompletionHandler {
     private void dump(Operation operation) {
         double durationMs = operation.getDurationNanos() / 1_000_000.0;
         OperationDetails details = OperationDetailsCalculator.calculate(operation);
-        String json = TreeJsonRenderer.render(details, true, operation.errorDetails(), operation.occurrence());
+        String json = TreeJsonRenderer.render(details, true, operation);
         sink.accept(new TelemetryEvent(
                 EventType.TRACE,
                 "INFO",
@@ -54,7 +55,7 @@ public final class TraceDumpHandler implements OperationCompletionHandler {
                 Math.round(durationMs),
                 operation.getTraceId(),
                 operation.getUser(),
-                operation.getSessionId(),
+                null,
                 operation.getName(),
                 operation.getContextValue(MdcKeys.ENTITY),
                 operation.getContextValue(MdcKeys.ENTITY_ID),
@@ -62,7 +63,8 @@ public final class TraceDumpHandler implements OperationCompletionHandler {
                 details.root().sql().count() == 0 ? null : Math.round(details.root().sql().totalMs()),
                 operation.isN1(n1Threshold),
                 null,
-                json));
+                json,
+                operation.sessionKey()));
 
     }
 }

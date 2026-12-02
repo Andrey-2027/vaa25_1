@@ -1,13 +1,18 @@
 package org.ipro.telemetry.core;
 
+import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.ipro.telemetry.api.EventType;
+import org.ipro.telemetry.api.FailureKind;
 import org.ipro.telemetry.api.OperationScope;
 import org.ipro.telemetry.api.OperationDetails.Origin;
+import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.api.UserContext;
 import org.ipro.telemetry.core.PerfCounterStore.Scope;
 import org.slf4j.MDC;
@@ -24,6 +29,9 @@ public final class OperationContext {
 
     private final ThreadLocal<Deque<Frame>> stack = new ThreadLocal<>();
     private final ThreadLocal<Operation> currentOperation = new ThreadLocal<>();
+    private final Object admission = new Object();
+    private boolean acceptingRoots = true;
+    private int activeRoots;
 
     /**
      * traceId последней завершённой операции потока. Нужен событиям, которые
@@ -32,6 +40,11 @@ public final class OperationContext {
      * обязано сохранить привязку к traceId.
      */
     private static final ThreadLocal<String> lastCompletedTraceId = new ThreadLocal<>();
+    private static final ThreadLocal<String> lastCompletedOperationId = new ThreadLocal<>();
+
+    static String lastCompletedOperationId() {
+        return lastCompletedOperationId.get();
+    }
 
     /** traceId последней завершённой операции потока (null — операции не было). */
     public static String lastCompletedTraceId() {
@@ -42,8 +55,10 @@ public final class OperationContext {
     private final UserContext userContext;
     private final OperationCompletionHandler completionHandler;
     private final int frameLimit;
-    private final Origin origin;
+    private final Supplier<Origin> origin;
     private final org.ipro.telemetry.api.TraceLimits traceLimits;
+    private final boolean sqlSummaryEnabled;
+    private final LocalPresenceRegistry presence;
 
     public OperationContext(PerfCounterStore counterStore,
                             UserContext userContext,
@@ -63,12 +78,42 @@ public final class OperationContext {
     public OperationContext(PerfCounterStore counterStore, UserContext userContext,
                             OperationCompletionHandler completionHandler, int frameLimit, Origin origin,
                             org.ipro.telemetry.api.TraceLimits traceLimits) {
+        this(counterStore, userContext, completionHandler, frameLimit, origin, traceLimits, true);
+    }
+
+    public OperationContext(PerfCounterStore counterStore, UserContext userContext,
+                            OperationCompletionHandler completionHandler, int frameLimit, Origin origin,
+                            org.ipro.telemetry.api.TraceLimits traceLimits, boolean sqlSummaryEnabled) {
+        this(origin == null ? Operation::defaultOrigin : () -> origin, counterStore, userContext, completionHandler,
+                frameLimit, traceLimits, sqlSummaryEnabled, null);
+    }
+
+    public OperationContext(TelemetryRunIdentity identity, PerfCounterStore counterStore, UserContext userContext,
+                            OperationCompletionHandler completionHandler, int frameLimit,
+                            org.ipro.telemetry.api.TraceLimits traceLimits, boolean sqlSummaryEnabled) {
+        this(identity, counterStore, userContext, completionHandler, frameLimit, traceLimits, sqlSummaryEnabled, null);
+    }
+
+    public OperationContext(TelemetryRunIdentity identity, PerfCounterStore counterStore, UserContext userContext,
+                            OperationCompletionHandler completionHandler, int frameLimit,
+                            org.ipro.telemetry.api.TraceLimits traceLimits, boolean sqlSummaryEnabled,
+                            LocalPresenceRegistry presence) {
+        this(identity::origin, counterStore, userContext, completionHandler, frameLimit, traceLimits,
+                sqlSummaryEnabled, presence);
+    }
+
+    private OperationContext(Supplier<Origin> origin, PerfCounterStore counterStore, UserContext userContext,
+                             OperationCompletionHandler completionHandler, int frameLimit,
+                             org.ipro.telemetry.api.TraceLimits traceLimits, boolean sqlSummaryEnabled,
+                             LocalPresenceRegistry presence) {
         this.counterStore = counterStore;
         this.userContext = userContext;
         this.completionHandler = completionHandler;
         this.frameLimit = frameLimit;
         this.origin = origin;
         this.traceLimits = java.util.Objects.requireNonNull(traceLimits);
+        this.sqlSummaryEnabled = sqlSummaryEnabled;
+        this.presence = presence;
     }
 
     /**
@@ -80,33 +125,14 @@ public final class OperationContext {
             return null;
         }
         Deque<Frame> frames = stack.get();
-        if (frames == null) {
-            frames = new ArrayDeque<>();
-            stack.set(frames);
-        }
-
-        if (frames.isEmpty()) {
-            SqlTimingBridge.clearThreadState();
-            lastCompletedTraceId.remove();
-            String incomingTraceId = MDC.get(MdcKeys.TRACE_ID);
-            String traceId = incomingTraceId != null ? incomingTraceId : newTraceId();
-            Operation operation = new Operation(
-                    name,
-                    traceId,
-                    userContext.currentUsername(),
-                    MDC.get(MdcKeys.SESSION), origin(), traceLimits);
-            operation.setTraceActive("1".equals(MDC.get(MdcKeys.TRACE)));
-            currentOperation.set(operation);
-            putContext(MdcKeys.TRACE_ID, operation.getTraceId());
-            putContext(MdcKeys.USER, operation.getUser());
-            putContext(MdcKeys.OPERATION, name);
-            putContext(MdcKeys.OPERATION_ID, operation.getOperationId());
-            putContext(MdcKeys.INSTANCE_ID, operation.getOrigin().instanceId());
-            putContext(MdcKeys.RUN_ID, operation.getOrigin().runId());
-            putContext(MdcKeys.BUILD, operation.getOrigin().build());
-            frames.push(operation);
-            operation.openCorrelation();
-            return operation;
+        if (frames == null || frames.isEmpty()) {
+            if (!admitRoot()) return null;
+            try {
+                return openRoot(name);
+            } catch (RuntimeException | Error failure) {
+                releaseRoot();
+                throw failure;
+            }
         }
 
         Operation operation = currentOperation.get();
@@ -121,6 +147,44 @@ public final class OperationContext {
         frames.push(frame);
         operation.incrementNodeCount();
         return frame;
+    }
+
+    private Operation openRoot(String name) {
+        SqlTimingBridge.clearThreadState();
+        lastCompletedTraceId.remove();
+        lastCompletedOperationId.remove();
+        String incomingTraceId = MDC.get(MdcKeys.TRACE_ID);
+        String traceId = incomingTraceId != null ? incomingTraceId : newTraceId();
+        Operation operation = new Operation(name, traceId, userContext.currentUsername(),
+                null, origin(), traceLimits, sqlSummaryEnabled, SessionKeys.current());
+        operation.setTraceActive("1".equals(MDC.get(MdcKeys.TRACE)));
+        Deque<Frame> frames = new ArrayDeque<>();
+        frames.push(operation);
+        stack.set(frames);
+        currentOperation.set(operation);
+        try {
+            putContext(MdcKeys.TRACE_ID, operation.getTraceId());
+            putContext(MdcKeys.USER, operation.getUser());
+            putContext(MdcKeys.OPERATION, name);
+            putContext(MdcKeys.OPERATION_ID, operation.getOperationId());
+            putOriginContext(operation, MdcKeys.SESSION, null);
+            var sessionKey = operation.sessionKey();
+            putOriginContext(operation, MdcKeys.SESSION_KEY, sessionKey == null ? null : sessionKey.toString());
+            putOriginContext(operation, MdcKeys.INSTANCE_ID, operation.getOrigin().instanceId());
+            putOriginContext(operation, MdcKeys.RUN_ID, operation.getOrigin().runId());
+            putOriginContext(operation, MdcKeys.BUILD, operation.getOrigin().build());
+            operation.openCorrelation();
+            if (presence != null) {
+                presence.rootStarted(sessionKey, operation.getOperationId(), name, operation.startNanos());
+            }
+            return operation;
+        } catch (RuntimeException | Error failure) {
+            stack.remove();
+            currentOperation.remove();
+            clearMdc(operation);
+            operation.closeCorrelation();
+            throw failure;
+        }
     }
 
     /**
@@ -144,6 +208,9 @@ public final class OperationContext {
         }
 
         if (frame instanceof Operation operation) {
+            boolean admittedHere = currentOperation.get() == operation;
+            Scope scope = operation.getName().startsWith("listPage:") ? Scope.LIST_PAGE
+                    : operation.getEventType() == EventType.ACTION ? Scope.ACTION : Scope.SERVICE;
             try {
                 try {
                     if (failure != null) {
@@ -152,22 +219,65 @@ public final class OperationContext {
                     if (frames != null && !frames.isEmpty()) {
                         operation.addLimitation("UNBALANCED_FRAMES");
                     }
-                    Scope scope = operation.getName().startsWith("listPage:") ? Scope.LIST_PAGE
-                            : operation.getEventType() == EventType.ACTION ? Scope.ACTION : Scope.SERVICE;
                     recordFrame(frame, durationNanos, scope);
                 } finally {
+                    if (admittedHere && presence != null) {
+                        boolean slow = !"selfTest".equals(operation.getContextValue("measurementKind"))
+                                && counterStore.isSlow(scope, durationNanos);
+                        var occurrence = operation.occurrence();
+                        presence.rootFinished(operation.getOperationId(), durationNanos, slow,
+                                operation.failureKind() == FailureKind.UNEXPECTED && occurrence != null
+                                        ? occurrence.occurrenceId() : null);
+                    }
                     stack.remove();
                     currentOperation.remove();
                     SqlTimingBridge.clearThreadState();
                     clearMdc(operation);
                 }
                 lastCompletedTraceId.set(operation.getTraceId());
+                lastCompletedOperationId.set(operation.getOperationId());
                 completionHandler.onOperationComplete(operation);
             } finally {
-                operation.closeCorrelation();
+                try {
+                    operation.closeCorrelation();
+                } finally {
+                    if (admittedHere) releaseRoot();
+                }
             }
         } else {
             recordFrame(frame, durationNanos, Scope.SERVICE);
+        }
+    }
+
+    private boolean admitRoot() {
+        synchronized (admission) {
+            if (!acceptingRoots) return false;
+            activeRoots++;
+            return true;
+        }
+    }
+
+    private void releaseRoot() {
+        synchronized (admission) {
+            if (--activeRoots == 0) admission.notifyAll();
+        }
+    }
+
+    void startAccepting() {
+        synchronized (admission) {
+            acceptingRoots = true;
+        }
+    }
+
+    int stopAcceptingAndWait(Duration timeout) throws InterruptedException {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        synchronized (admission) {
+            acceptingRoots = false;
+            long remaining;
+            while (activeRoots != 0 && (remaining = deadline - System.nanoTime()) > 0) {
+                TimeUnit.NANOSECONDS.timedWait(admission, remaining);
+            }
+            return activeRoots;
         }
     }
 
@@ -182,7 +292,16 @@ public final class OperationContext {
     }
 
     public Origin origin() {
-        return origin == null ? Operation.defaultOrigin() : origin;
+        return origin.get();
+    }
+
+    private void putOriginContext(Operation operation, String key, String value) {
+        if (value != null) {
+            putContext(key, value);
+        } else if (operation.previousMdcValue(key) != null) {
+            MDC.remove(key);
+            operation.addMdcKey(key);
+        }
     }
 
     private void clearMdc(Operation operation) {
@@ -241,7 +360,7 @@ public final class OperationContext {
         if (frame != null && context != null) {
             frame.measurementContext(context);
             if (frame instanceof Operation) {
-                context.forEach(this::putContext);
+                frame.measurementContext().forEach(this::putContext);
             }
         }
         return new OperationScopeImpl(this, frame);

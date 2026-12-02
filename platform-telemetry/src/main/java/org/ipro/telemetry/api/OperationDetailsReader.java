@@ -8,18 +8,28 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
+import com.fasterxml.jackson.core.JsonFactory;
+import com.fasterxml.jackson.core.StreamReadConstraints;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.ipro.telemetry.api.OperationDetails.Node;
 import org.ipro.telemetry.api.OperationDetails.Origin;
+import org.ipro.telemetry.api.OperationDetails.RepeatedSql;
+import org.ipro.telemetry.api.OperationDetails.SqlExample;
 import org.ipro.telemetry.api.OperationDetails.SqlStats;
+import org.ipro.telemetry.api.OperationDetails.SqlSummary;
 import org.ipro.telemetry.api.OperationDetails.Statement;
 
 /** Reads both saved formats; a legacy flat tree never acquires invented parents/self time. */
 public final class OperationDetailsReader {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    // Accept the JSON nesting produced by TreeJsonRenderer while keeping the
+    // independent limits on the number and depth of service nodes below.
+    private static final ObjectMapper MAPPER = new ObjectMapper(JsonFactory.builder()
+            .streamReadConstraints(StreamReadConstraints.builder().maxNestingDepth(1100).build())
+            .build());
     private static final int READ_NODE_LIMIT = 10_000;
     private static final int READ_DEPTH_LIMIT = 500;
     private static final int READ_SQL_LIMIT = 10_000;
@@ -40,7 +50,9 @@ public final class OperationDetailsReader {
             String id = text(json, "occurrenceId");
             String time = text(json, "occurredAt");
             return id == null || time == null ? null
-                    : new ErrorOccurrences.Reference(id, text(json, "operationId"), text(json, "traceId"), Instant.parse(time));
+                    : new ErrorOccurrences.Reference(id, text(json, "operationId"), text(json, "traceId"), Instant.parse(time),
+                            text(json,"instanceId")==null && text(json,"runId")==null ? null :
+                                    new Origin(text(json,"instanceId"),text(json,"runId"),text(json,"build")));
         } catch (com.fasterxml.jackson.core.JsonProcessingException | DateTimeParseException e) {
             return null;
         }
@@ -70,12 +82,15 @@ public final class OperationDetailsReader {
         }
         try {
             JsonNode json = MAPPER.readTree(payload);
+            boolean errorDetailsOmitted = json != null && json.path("errorDetailsOmitted").asBoolean(false);
             if (json == null || !json.isObject()
                     || !(json.has("name") || json.has("durationMs") || json.has("children"))) {
-                return unavailable("NOT_OPERATION_PAYLOAD");
+                return errorDetailsOmitted ? unavailable("NOT_OPERATION_PAYLOAD", "ERROR_DETAILS_OMITTED")
+                        : unavailable("NOT_OPERATION_PAYLOAD");
             }
             int version = json.has("schemaVersion") ? json.path("schemaVersion").asInt(-1) : 1;
             Set<String> limitations = limitations(json);
+            if (errorDetailsOmitted) limitations.add("ERROR_DETAILS_OMITTED");
             if (version != OperationDetails.CURRENT_SCHEMA_VERSION) {
                 limitations.add(version == 1 ? "LEGACY_TREE" : "UNSUPPORTED_SCHEMA_VERSION");
             }
@@ -102,14 +117,31 @@ public final class OperationDetailsReader {
             if (state.current && (!json.path("complete").asBoolean(false) || !root.complete())) {
                 limitations.add("INCOMPLETE_DATA");
             }
+            SqlSummary summary = state.current ? sqlSummary(json.path("sqlSummary"), state) : null;
+            if (state.current && json.hasNonNull("sqlSummary") && summary == null) {
+                limitations.add("INVALID_SQL_SUMMARY");
+            }
             return new OperationDetails(version, text(json, "operationId"), text(json, "traceId"),
                     startedAt, text(json, "user"), text(json, "sessionId"), text(json, "errorMessage"),
                     new Origin(text(json, "instanceId"), text(json, "runId"), text(json, "build")),
                     dropped, state.current && limitations.isEmpty(), List.copyOf(limitations), root,
-                    sqlCapture(json, state));
+                    sqlCapture(json, state), summary, sessionKey(json));
         } catch (Exception e) {
             return unavailable("INVALID_PAYLOAD");
         }
+    }
+
+    private static UUID sessionKey(JsonNode payload) {
+        String value = text(payload, "sessionKey");
+        if (value != null && value.length() == 36) {
+            try {
+                UUID key = UUID.fromString(value);
+                return key.toString().equalsIgnoreCase(value) ? key : null;
+            } catch (IllegalArgumentException invalid) {
+                return null;
+            }
+        }
+        return null;
     }
 
     private static Node readNode(JsonNode json, String parentId, int depth, ReadState state) {
@@ -230,6 +262,84 @@ public final class OperationDetailsReader {
                 Math.max(4096, capture.path("maxPayloadBytes").asInt(TraceLimits.DEFAULT.payloadBytes())));
     }
 
+    private static SqlSummary sqlSummary(JsonNode json, ReadState state) {
+        if (!json.isObject() || !json.path("examplesEnabled").isBoolean()) return null;
+        int measured = count(json, "measuredExecutions");
+        int withoutText = count(json, "executionsWithoutText");
+        int withoutBudget = count(json, "executionsWithoutTemplateBudget");
+        int templates = count(json, "trackedTemplates");
+        if (measured < 0 || withoutText < 0 || withoutBudget < 0 || templates < 0
+                || (long) withoutText + withoutBudget + templates > measured) return null;
+
+        boolean enabled = json.path("examplesEnabled").booleanValue();
+        boolean omitted = json.path("examplesOmitted").asBoolean(false);
+        List<SqlExample> slow = new ArrayList<>();
+        JsonNode savedSlow = json.path("slowSql");
+        if (enabled && savedSlow.isArray()) {
+            omitted |= savedSlow.size() > 3;
+            for (int i = 0; i < Math.min(3, savedSlow.size()); i++) {
+                SqlExample example = sqlExample(savedSlow.get(i), state, measured);
+                if (example == null || slow.stream().anyMatch(row -> row.ordinal() == example.ordinal())) {
+                    omitted = true;
+                } else {
+                    slow.add(example);
+                }
+            }
+        }
+        JsonNode savedRepeat = json.path("repeatedSql");
+        RepeatedSql repeated = enabled && !savedRepeat.isMissingNode() && !savedRepeat.isNull()
+                ? repeatedSql(savedRepeat, state, measured - withoutText - withoutBudget, measured, slow) : null;
+        if (enabled && (!savedSlow.isArray() || (!savedRepeat.isMissingNode() && !savedRepeat.isNull()
+                && (repeated == null || repeated.example() == null)))) omitted = true;
+        return new SqlSummary(enabled, measured, withoutText, withoutBudget, templates, slow, repeated, omitted);
+    }
+
+    private static RepeatedSql repeatedSql(JsonNode json, ReadState state, int trackedExecutions, int measured,
+                                           List<SqlExample> slow) {
+        String key = text(json, "templateKey");
+        int count = count(json, "count");
+        Double total = number(json, "totalMs");
+        Double max = number(json, "maxMs");
+        if (key == null || !SqlTemplateKey.valid(key) || count < 2 || count > trackedExecutions
+                || max == null || total == null || max < 0 || max > total) return null;
+
+        SqlExample example;
+        if (json.has("exampleOrdinal")) {
+            int ordinal = count(json, "exampleOrdinal");
+            example = slow.stream().filter(row -> row.ordinal() == ordinal).findFirst().orElse(null);
+        } else {
+            example = sqlExample(json.path("example"), state, measured);
+        }
+        if (example != null && (!key.equals(example.templateKey()) || example.durationMs() > max)) example = null;
+        return new RepeatedSql(key, count, total, max, json.path("multipleSpans").asBoolean(false), example);
+    }
+
+    private static SqlExample sqlExample(JsonNode json, ReadState state, int measured) {
+        int ordinal = count(json, "ordinal");
+        String spanId = text(json, "spanId");
+        Double duration = number(json, "ms");
+        if (ordinal < 1 || ordinal > measured || spanId == null || !state.spanIds.contains(spanId)
+                || duration == null || duration < 0) return null;
+        String sql = text(json, "text");
+        String key = text(json, "templateKey");
+        boolean truncated = json.path("textTruncated").asBoolean(false);
+        if (json.hasNonNull("templateKey") && (key == null || !SqlTemplateKey.valid(key) || sql == null)) return null;
+        if (sql != null && sql.length() > READ_SQL_TEXT_LIMIT) {
+            int end = READ_SQL_TEXT_LIMIT;
+            if (Character.isHighSurrogate(sql.charAt(end - 1))) end--;
+            sql = sql.substring(0, end);
+            truncated = true;
+        }
+        String label = text(json, "label");
+        if (label != null && label.length() > 240) label = null;
+        return new SqlExample(ordinal, spanId, duration, json.path("batch").asBoolean(false), sql, truncated, key, label);
+    }
+
+    private static int count(JsonNode json, String key) {
+        JsonNode value = json.path(key);
+        return value.isIntegralNumber() && value.canConvertToInt() ? value.intValue() : -1;
+    }
+
     private static boolean invalidStats(SqlStats stats) {
         return stats.count() == null || stats.totalMs() == null || stats.maxMs() == null
                 || stats.totalMs() < 0 || stats.maxMs() < 0 || stats.maxMs() > stats.totalMs();
@@ -255,12 +365,13 @@ public final class OperationDetailsReader {
         return result;
     }
 
-    private static OperationDetails unavailable(String reason) {
+    private static OperationDetails unavailable(String... reasons) {
+        List<String> limitations = List.of(reasons);
         SqlStats unknown = new SqlStats(null, null, null);
         Node root = new Node(null, null, "operation", null, null, null, unknown, unknown,
-                false, false, List.of(reason), List.of(), List.of(), null);
+                false, false, limitations, List.of(), List.of(), null);
         return new OperationDetails(0, null, null, null, null, null, null,
-                new Origin(null, null, null), 0, false, List.of(reason), root);
+                new Origin(null, null, null), 0, false, limitations, root);
     }
 
     private static final class ReadState {

@@ -1,259 +1,180 @@
 package org.ip.views.admin;
 
-import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
-
+import java.util.ArrayList;
+import java.util.Map;
+import java.util.stream.Stream;
+import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.checkbox.Checkbox;
+import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridSortOrder;
 import com.vaadin.flow.component.html.Span;
-import com.vaadin.flow.component.icon.Icon;
-import com.vaadin.flow.component.icon.VaadinIcon;
-import com.vaadin.flow.component.orderedlayout.FlexComponent;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.textfield.IntegerField;
+import com.vaadin.flow.component.textfield.TextField;
+import com.vaadin.flow.data.provider.AbstractBackEndDataProvider;
+import com.vaadin.flow.data.provider.Query;
 import com.vaadin.flow.data.provider.SortDirection;
-import com.vaadin.flow.function.ValueProvider;
+import com.vaadin.flow.data.value.ValueChangeMode;
+import org.ipro.filtergrid.FieldFilter;
+import org.ipro.filtergrid.FilterGrid;
+import org.ipro.filtergrid.FilterSpecification;
+import org.ipro.telemetry.api.OperationJournal;
+import org.ipro.telemetry.api.OperationJournal.Filter;
+import org.ipro.telemetry.api.OperationJournal.Mode;
+import org.ipro.telemetry.api.OperationJournal.Outcome;
+import org.ipro.telemetry.api.OperationJournal.Row;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.Pageable;
 
-import org.ipro.filtergrid.ComboBoxFilter;
-import org.ipro.filtergrid.DateRangeFilter;
-import org.ipro.filtergrid.TextFilter;
-import org.ipro.filtergrid.jpa.JpaFilterGrid;
-import org.ipro.telemetry.api.EventType;
-import org.ipro.telemetry.core.JournalQueryService;
-import org.ipro.telemetry.core.JournalSearchService;
-import org.ipro.telemetry.model.OperationLogEntity;
-import org.springframework.data.jpa.domain.Specification;
-
-/**
- * Вкладка «Журнал» диагностики: FilterGrid (компактный режим, ленивая
- * пагинация LIMIT/OFFSET, фильтры в шапке колонок), временные пресеты,
- * цветовая разметка уровней, клик по Trace ID (вся трасса в этом же гриде),
- * двойной клик — диалог дерева операции.
- */
+/** Server-paged operation groups; payloads are loaded only by explicit selection. */
 final class JournalPanel extends VerticalLayout {
+    private final OperationJournal operations;
+    private final DiagnosticsState state;
+    private final JournalGrid grid=new JournalGrid();
+    private final ComboBox<Mode> mode=new ComboBox<>("Показывать");
+    private final ComboBox<Outcome> outcome=new ComboBox<>("Исход");
+    private final ComboBox<String> category=new ComboBox<>("Категория");
+    private final IntegerField minDuration=new IntegerField("Мин. длительность, мс");
+    private final Checkbox n1Only=new Checkbox("Только N+1");
+    private final Span info=new Span();
+    private final Span total=new Span();
+    private final Button detailsButton=new Button("Подробности");
+    private final Button copyTraceButton=new Button("Копировать Trace ID");
+    private String traceId;
+    private int n1Threshold;
+    void setN1Threshold(int threshold) { n1Threshold = threshold; }
+    private TraceActions.Context traceActions;
+    void setTraceActions(TraceActions.Context context) { traceActions=context; }
 
-    private final JournalQueryService journal;
-    private final JournalSearchService search;
-
-    private final JpaFilterGrid<OperationLogEntity> grid;
-    private final DateRangeFilter<OperationLogEntity> dateRange = new DateRangeFilter<>();
-    private final TextFilter<OperationLogEntity> traceIdFilter = new TextFilter<>("traceId");
-    private final ComboBoxFilter<OperationLogEntity, EventType> typeFilter = new ComboBoxFilter<>();
-    private final ComboBoxFilter<OperationLogEntity, String> levelFilter = new ComboBoxFilter<>();
-    private final IntegerField minDuration = new IntegerField("Мин. длительность, мс");
-    private final Checkbox n1Only = new Checkbox("Только N+1");
-    private final Button traceReset = new Button("Сбросить трассу", new Icon(VaadinIcon.CLOSE_SMALL));
-    private final Span info = new Span();
-    private final Button detailsButton = new Button("Подробности");
-    private final Button copyTraceButton = new Button("Копировать Trace ID");
-    private TelemetryPresets presets;
-
-    JournalPanel(JournalQueryService journal, JournalSearchService search) {
-        this.journal = journal;
-        this.search = search;
-        setSizeFull();
-        setPadding(false);
-        setSpacing(false);
-
-        grid = new JpaFilterGrid<>(OperationLogEntity.class,
-                (spec, pageable) -> search.search(compose(spec), pageable));
-        grid.setCompact(true);
-        configureColumns();
-        grid.build();
-        grid.getGrid().setSelectionMode(Grid.SelectionMode.SINGLE);
-        detailsButton.setEnabled(false);
-        copyTraceButton.setEnabled(false);
-        detailsButton.addClickListener(e -> grid.getGrid().asSingleSelect().getOptionalValue()
-                .ifPresent(row -> PayloadDialog.open(journal, row.getId())));
-        copyTraceButton.addClickListener(e -> grid.getGrid().asSingleSelect().getOptionalValue()
-                .ifPresent(row -> TelemetryUi.copyText(row.getTraceId())));
-        grid.getGrid().asSingleSelect().addValueChangeListener(e -> {
-            OperationLogEntity row = e.getValue();
-            detailsButton.setEnabled(row != null);
-            copyTraceButton.setEnabled(row != null && row.getTraceId() != null && !row.getTraceId().isBlank());
+    JournalPanel(OperationJournal operations){this(operations,new DiagnosticsState());}
+    JournalPanel(OperationJournal operations,DiagnosticsState state){
+        this.operations=operations;this.state=state;setSizeFull();setPadding(false);setSpacing(false);
+        mode.setItems(Mode.values());mode.setItemLabelGenerator(m->m==Mode.ALL?"Всё":"Действия и проблемы");mode.setValue(Mode.ACTIONS_AND_PROBLEMS);
+        // Historical WARN does not prove slowness: it also covers N+1 and incomplete measurement.
+        outcome.setItems(Outcome.OK,Outcome.WARNING,Outcome.ERROR,Outcome.DENIED);
+        outcome.setItemLabelGenerator(JournalPanel::outcomeName);outcome.setClearButtonVisible(true);
+        category.setItems("ACTION","PERF_METHOD","PERF_SQL","ERROR","SECURITY","TRACE","APP");
+        category.setItemLabelGenerator(DiagnosticsNames::category);category.setClearButtonVisible(true);
+        mode.addValueChangeListener(e->refresh());outcome.addValueChangeListener(e->refresh());category.addValueChangeListener(e->refresh());
+        minDuration.setMin(0);minDuration.setWidth("155px");minDuration.addValueChangeListener(e->refresh());n1Only.addValueChangeListener(e->refresh());
+        grid.setCompact(true);grid.setVisualFilterButtonVisible(false);grid.setConditionalFormatButtonVisible(false);grid.enableQuickSearch();
+        grid.addColumn("startedAt","Время (МСК)",r->TelemetryUi.formatTime(r.startedAt())).setWidth("205px").setFlexGrow(0);
+        grid.addColumn("category","Категория",r->DiagnosticsNames.category(r.category()));
+        grid.addColumn("user","Пользователь",Row::user);grid.textColumn("user");
+        grid.addColumn("operation","Действие",r->DiagnosticsNames.operation(r.operation()));grid.textColumn("operation");
+        grid.addColumn("entity","Объект / запись",r->DiagnosticsNames.entity(r.entity())+(r.entityId()==null?"":" #"+r.entityId()));grid.textColumn("entity");
+        grid.addColumn("durationMs","Длит., мс",r->r.durationMs()==null?"":Math.round(r.durationMs()));
+        grid.addColumn("outcome","Исход",r->outcomeName(r.outcome()));
+        grid.addColumn("sqlCount","SQL, число",Row::sqlCount).setVisible(false);grid.addColumn("sqlTotalMs","SQL, мс",Row::sqlTotalMs).setVisible(false);
+        grid.addComponentColumn("traceId","Trace ID",r->{var link=new Span(TelemetryUi.shortTrace(r.traceId()));
+            link.setTitle(TelemetryUi.fullTrace(r.traceId()));link.getElement().addEventListener("click",e->showTrace(r.traceId()));return link;}).setSortable(false).setVisible(false);
+        grid.addColumn("id","ID события",Row::primaryEventId).setVisible(false);
+        grid.build();grid.getGrid().setPageSize(50);
+        DiagnosticsViewport.track(grid.getGrid(),v->{state.viewport(DiagnosticsState.ListId.JOURNAL,v);remember(grid.getGrid().asSingleSelect().getValue());});
+        grid.getGrid().sort(List.of(new GridSortOrder<>(grid.getGrid().getColumnByKey("startedAt"),SortDirection.DESCENDING)));
+        grid.installProvider();
+        grid.getGrid().asSingleSelect().addValueChangeListener(e->{
+            var row=e.getValue();detailsButton.setEnabled(row!=null);copyTraceButton.setEnabled(row!=null&&row.traceId()!=null);
+            if(row!=null)info.setText("Связанных событий: "+row.eventCount()+" · Основное: №"+row.primaryEventId()+" · Совпадение фильтров: №"+row.matchedEventId());
+            else info.setText("");
+            remember(row);
         });
-        // Фон строк целиком: ERROR/WARN (см. telemetry-grid.css, ::part).
-        grid.getGrid().setPartNameGenerator(row -> switch (row.getLevel() == null ? "" : row.getLevel().toUpperCase()) {
-            case "ERROR" -> "tl-row-error";
-            case "WARN" -> "tl-row-warn";
-            default -> null;
-        });
-        grid.getGrid().addItemDoubleClickListener(e -> {
-            grid.getGrid().select(e.getItem());
-            PayloadDialog.open(journal, e.getItem().getId());
-        });
-
-        presets = new TelemetryPresets(dateRange, p -> refresh());
-
-        add(buildToolbar(), info, grid);
-        setFlexGrow(1, grid);
-
-        presets.apply(TelemetryPresets.Preset.DAYS7);
+        grid.getGrid().addSortListener(e->remember(grid.getGrid().asSingleSelect().getValue()));
+        grid.getGrid().setPartNameGenerator(r->r.outcome()==Outcome.ERROR?"tl-row-error":r.outcome()!=Outcome.OK?"tl-row-warn":null);
+        detailsButton.setEnabled(false);copyTraceButton.setEnabled(false);
+        detailsButton.addClickListener(e->grid.getGrid().asSingleSelect().getOptionalValue().ifPresent(this::open));
+        copyTraceButton.addClickListener(e->grid.getGrid().asSingleSelect().getOptionalValue().ifPresent(r->TelemetryUi.copyText(r.traceId())));
+        grid.getGrid().addItemDoubleClickListener(e->{grid.getGrid().select(e.getItem());open(e.getItem());});
+        var resetTrace=new Button("Сбросить Trace ID",e->showTrace(null));
+        var controls=new HorizontalLayout(mode,category,outcome,minDuration,n1Only,resetTrace,detailsButton,copyTraceButton);
+        controls.setWrap(true);controls.setAlignItems(Alignment.END);add(controls,total,info,grid);setFlexGrow(1,grid);
     }
+    private void open(Row row){
+        Runnable back=returnPoint();var opened=OperationDetailsView.openOperation(operations, row, n1Threshold, traceActions);
+        if(opened.isPresent())opened.get().addOpenedChangeListener(e->{if(!e.isOpened())back.run();});else back.run();
+    }
+    Runnable returnPoint(){
+        var selected=grid.getGrid().asSingleSelect().getValue();var key=selected==null?null:selected.key();
+        var viewport=state.viewport(DiagnosticsState.ListId.JOURNAL);var captured=filter();var sorting=sort();
+        return ()->{
+            if(key==null){DiagnosticsViewport.restore(grid.getGrid(),viewport);return;}
+            try {
+                var found=operations.locate(captured,sorting,key);
+                if(found.isPresent()){
+                    var row=found.get().row();grid.getGrid().deselectAll();grid.getGrid().getDataProvider().refreshItem(row);grid.getGrid().select(row);
+                    DiagnosticsViewport.restore(grid.getGrid(),viewport);
+                }else{
+                    boolean deleted=operations.details(key,PageRequest.of(0,1)).isEmpty();
+                    grid.getGrid().deselectAll();grid.refreshAll();
+                    info.setText(deleted?"Выбранная операция удалена из журнала. Выбор снят.":"Выбранная операция больше не входит в текущую выборку. Выбор снят.");
+                    DiagnosticsViewport.restore(grid.getGrid(),viewport);
+                }
+            }catch(UnsupportedOperationException unsupported){DiagnosticsViewport.restore(grid.getGrid(),viewport);}
+            catch(RuntimeException failure){info.setText("Не удалось проверить выбранную операцию. Обновите журнал.");}
+        };
+    }
+    Filter filter(){var p=state.period();return new Filter(p.from(),p.to(),mode.getValue(),grid.getQuickSearchTerm(),category.getValue(),
+            grid.value("user"),grid.value("operation"),grid.value("entity"),outcome.getValue(),
+            minDuration.getValue()==null?null:minDuration.getValue().longValue(),n1Only.getValue(),state.exactId(),traceId);}
+    void showTrace(String id){traceId=id==null||id.isBlank()?null:id;refresh();}
+    void refresh(){grid.refreshAll();remember(grid.getGrid().asSingleSelect().getValue());}
+    Grid<Row> grid(){return grid.getGrid();}
+    private Sort sort(){var orders=grid.getGrid().getSortOrder().stream().map(o->new Sort.Order(o.getDirection()==SortDirection.ASCENDING?Sort.Direction.ASC:Sort.Direction.DESC,o.getSorted().getKey())).toList();return Sort.by(orders);}
+    private void remember(Row row){var previous=state.journal();state.journal(new DiagnosticsState.JournalPosition(filter(),sort(),row==null?null:row.key(),
+            state.viewport(DiagnosticsState.ListId.JOURNAL).firstVisibleItem(),previous==null?null:previous.splitterPosition()));}
+    static String outcomeName(Outcome o){return o==null?"":switch(o){case OK->"OK";case SLOW->"Медленно";case WARNING->"Предупреждение";case ERROR->"Ошибка";case DENIED->"Отказ";};}
 
-    // ------------------------------------------------------- конфигурация
-
-    private void configureColumns() {
-        grid.addComponentColumn("startedAt", "Время (МСК)",
-                (ValueProvider<OperationLogEntity, Span>) row -> {
-                    Span span = new Span(TelemetryUi.formatTime(row.getStartedAt()));
-                    span.setTitle(row.getStartedAt() == null ? "" : row.getStartedAt().toString());
-                    return span;
-                }).setWidth("200px").setFlexGrow(0).setResizable(true);
-
-        grid.addColumn("eventType", "Тип", row -> DiagnosticsNames.category(row.getEventType() == null ? null : row.getEventType().name()));
-        grid.addFilter("eventType", "eventType", typeFilter);
-
-        grid.addComponentColumn("level", "Уровень", row -> {
-            Span span = new Span(DiagnosticsNames.level(row.getLevel()));
-            span.addClassName(TelemetryUi.levelClass(row.getLevel()));
-            return span;
-        });
-        grid.addFilter("level", "level", levelFilter);
-
-        grid.addColumn("userId", "Пользователь", OperationLogEntity::getUserId);
-        grid.addColumn("operation", "Операция", row -> DiagnosticsNames.operation(row.getOperation()))
-                .setAutoWidth(true).setTooltipGenerator(OperationLogEntity::getOperation);
-        grid.addColumn("entity", "Сущность", row -> row.getEntity() == null
-                ? "" : DiagnosticsNames.entity(row.getEntity()) + (row.getEntityId() != null ? " #" + row.getEntityId() : ""))
-                .setAutoWidth(true);
-        grid.addColumn("durationMs", "Длит., мс", row -> row.getDurationMs() == null
-                ? "" : String.valueOf(Math.round(row.getDurationMs())));
-        grid.addColumn("sqlCount", "SQL", row -> row.getSqlCount() == null
-                ? "" : String.valueOf(row.getSqlCount()));
-        grid.addColumn("sqlTotalMs", "SQL, мс", row -> row.getSqlTotalMs() == null
-                ? "" : String.valueOf(Math.round(row.getSqlTotalMs())));
-        grid.addColumn("n1", "N+1", row -> row.isN1() ? "N+1" : "");
-
-        grid.addComponentColumn("traceId", "Trace ID", row -> {
-            String traceId = row.getTraceId();
-            Span link = new Span(TelemetryUi.shortTrace(traceId));
-            if (traceId != null && !traceId.isBlank()) {
-                link.addClassName("tl-trace-cell");
-                link.setTitle("Показать все события трассы " + traceId);
-                link.getElement().addEventListener("click",
-                        e -> showTrace(traceId));
+    private final class JournalGrid extends FilterGrid<Row>{
+        private final Map<String,TextField> text=new LinkedHashMap<>();
+        JournalGrid(){super(Row.class);}
+        void textColumn(String field){
+            TextField input=new TextField();input.setWidthFull();input.setClearButtonVisible(true);input.setValueChangeMode(ValueChangeMode.LAZY);
+            input.setPlaceholder("Содержит…");text.put(field,input);
+            addFilter(field,field,new FieldFilter<Row>(){
+                public Component getComponent(){return input;}
+                public FilterSpecification<Row> createSpecification(String path){return null;}
+            });
+        }
+        String value(String key){return text.get(key).getValue();}
+        @Override protected void onFilterChanged(){
+            super.onFilterChanged();
+            if(state!=null && text.containsKey("entity")) remember(getGrid().asSingleSelect().getValue());
+        }
+        void installProvider(){setDataProvider(new AbstractBackEndDataProvider<Row,Void>(){
+            @Override public Object getId(Row row){return row.key();}
+            protected Stream<Row> fetchFromBackEnd(Query<Row,Void> q){
+                var capturedFilter=filter();var capturedSort=sort();
+                var rows=new ArrayList<Row>();int offset=q.getOffset(),remaining=q.getLimit();
+                while(remaining>0){
+                    int size=Math.min(remaining,200);
+                    var page=operations.search(capturedFilter,new OffsetPage(offset,size,capturedSort));
+                    rows.addAll(page.getContent());
+                    if(page.getNumberOfElements()<size || (long)offset+size>=page.getTotalElements())break;
+                    offset=Math.addExact(offset,size);remaining-=size;
+                }
+                return rows.stream();
             }
-            return link;
-        });
-        // Тот же фильтр доступен и вручную — в шапке колонки Trace ID.
-        grid.addFilter("traceId", "traceId", traceIdFilter);
-
-        grid.addColumn("errorMessage", "Ошибка", row -> row.getErrorMessage() == null
-                ? "" : firstLine(row.getErrorMessage()))
-                .setAutoWidth(true)
-                .setTooltipGenerator(row -> row.getErrorMessage() == null ? "" : row.getErrorMessage());
-
-        Grid.Column<OperationLogEntity> idColumn = grid.addColumn("id", "ID", row ->
-                String.valueOf(row.getId()));
-        grid.getGrid().sort(List.of(new GridSortOrder<>(idColumn, SortDirection.DESCENDING)));
-
-        // Фильтры-компоненты: списки значений и плейсхолдеры.
-        typeFilter.setItems(EventType.values());
-        typeFilter.getComponent().setPlaceholder("Любой");
-        typeFilter.setItemLabelGenerator(type -> DiagnosticsNames.category(type.name()));
-        levelFilter.setItems("INFO", "WARN", "ERROR");
-        levelFilter.getComponent().setPlaceholder("Любой");
-        levelFilter.setItemLabelGenerator(DiagnosticsNames::level);
-        traceIdFilter.getTextField().setPlaceholder("traceId…");
-        dateRange.getDateFrom().setPlaceholder("с…");
-        dateRange.getDateTo().setPlaceholder("по…");
+            protected int sizeInBackEnd(Query<Row,Void> q){
+                long count=operations.search(filter(),PageRequest.of(0,1)).getTotalElements();
+                total.setText("Операций: "+count);return Math.toIntExact(count);
+            }
+        });}
     }
-
-    private static String firstLine(String text) {
-        int idx = text.indexOf('\n');
-        return idx < 0 ? text : text.substring(0, idx);
-    }
-
-    private HorizontalLayout buildToolbar() {
-        dateRange.getComponent().setWidth("300px");
-        dateRange.getDateFrom().setMinWidth("130px");
-        dateRange.getDateTo().setMinWidth("130px");
-        minDuration.setWidth("150px");
-        minDuration.setMin(0);
-        minDuration.setValueChangeMode(com.vaadin.flow.data.value.ValueChangeMode.LAZY);
-        minDuration.addValueChangeListener(e -> refresh());
-
-        // Ручная правка дат тоже перечитывает данные (пресеты — через свой слушатель).
-        dateRange.getDateFrom().addValueChangeListener(e -> refresh());
-        dateRange.getDateTo().addValueChangeListener(e -> refresh());
-
-        n1Only.addValueChangeListener(e -> refresh());
-
-        traceReset.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ERROR);
-        traceReset.setVisible(false);
-        traceReset.addClickListener(e -> showTrace(null));
-
-        Button refresh = new Button("Обновить", new Icon(VaadinIcon.REFRESH), e -> refresh());
-
-        HorizontalLayout bar = new HorizontalLayout(
-                presets, dateRange.getComponent(), minDuration, n1Only, traceReset, refresh, detailsButton, copyTraceButton);
-        bar.setAlignItems(FlexComponent.Alignment.END);
-        bar.setSpacing(true);
-        bar.setWrap(true);
-        bar.setWidthFull();
-        bar.getStyle().set("flex-shrink", "0");
-        return bar;
-    }
-
-    // ------------------------------------------------------------- данные
-
-    /** Нижняя граница периода из тулбара (дата «с», включительно). */
-    private java.time.Instant from() {
-        LocalDate date = dateRange.getDateFrom().getValue();
-        return date == null ? null : date.atStartOfDay(TelemetryUi.ZONE).toInstant();
-    }
-
-    /** Верхняя граница периода из тулбара (дата «по», не включительно). */
-    private java.time.Instant to() {
-        LocalDate date = dateRange.getDateTo().getValue();
-        return date == null ? null : date.plusDays(1).atStartOfDay(TelemetryUi.ZONE).toInstant();
-    }
-
-    /**
-     * Итоговая спецификация: фильтры колонок грида + доп. условия тулбара
-     * (мин. длительность, «только N+1»).
-     */
-    private Specification<OperationLogEntity> compose(Specification<OperationLogEntity> gridSpec) {
-        Long minMs = minDuration.getValue() == null ? null : minDuration.getValue().longValue();
-        Specification<OperationLogEntity> result = gridSpec == null
-                ? JournalSearchService.durationGte(minMs)
-                : gridSpec.and(JournalSearchService.durationGte(minMs));
-        if (n1Only.getValue()) {
-            result = result.and(JournalSearchService.n1True());
-        }
-        // Период: пресеты/поля тулбара (не фильтр колонки — у сущности нет пути "time").
-        result = result
-                .and(JournalSearchService.startedAtGte(from()))
-                .and(JournalSearchService.startedAtLte(to()));
-        return result;
-    }
-
-    /** Показать все события одной трассы; повторный вызов с null — сброс. */
-    void showTrace(String traceId) {
-        boolean active = traceId != null && !traceId.isBlank();
-        if (active) {
-            traceIdFilter.getTextField().setValue(traceId);
-        } else {
-            traceIdFilter.getTextField().clear();
-        }
-        traceReset.setVisible(active);
-        info.setText(active
-                ? "Показаны события трассы " + traceId + " (фильтр Trace ID в шапке грида)."
-                : "");
-        info.setVisible(active);
-        refresh();
-    }
-
-    void refresh() {
-        grid.refreshAll();
-    }
-
-    Grid<OperationLogEntity> grid() {
-        return grid.getGrid();
+    private record OffsetPage(int offset,int size,Sort sort) implements Pageable {
+        public int getPageNumber(){return offset/size;}
+        public int getPageSize(){return size;}
+        public long getOffset(){return offset;}
+        public Sort getSort(){return sort;}
+        public Pageable next(){return new OffsetPage(Math.addExact(offset,size),size,sort);}
+        public Pageable previousOrFirst(){return new OffsetPage(Math.max(0,offset-size),size,sort);}
+        public Pageable first(){return new OffsetPage(0,size,sort);}
+        public Pageable withPage(int page){return new OffsetPage(Math.multiplyExact(page,size),size,sort);}
+        public boolean hasPrevious(){return offset>0;}
     }
 }

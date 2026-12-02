@@ -31,6 +31,7 @@ import org.ipro.form.link.FormRouteOpener;
 import org.ipro.form.link.OpenResult;
 import org.ipro.form.link.PublishedFormRoute;
 import org.ipro.vaadin.search.GlobalSearchHeader;
+import org.ipro.vaadin.telemetry.VaadinPresence;
 import org.ip.navigation.NavigationUiSnapshot;
 import org.ipro.navigation.NavigationTree;
 import org.ip.views.admin.AdminView;
@@ -504,7 +505,7 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
         sections.addClassName("drawer-sections");
         SideNavItem homeItem = new SideNavItem("Главное");
         homeItem.setPrefixComponent(new Icon(VaadinIcon.HOME));
-        homeItem.getElement().addEventListener("click", e -> openHome());
+        observeMenu(homeItem, this::openHome);
         sections.addItem(homeItem);
         navigationSnapshot.appendMenu(sections, this::openSubsystem);
 
@@ -515,14 +516,14 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
         if (isAdmin()) {
             SideNavItem diagnosticsItem = new SideNavItem("Диагностика");
             diagnosticsItem.setPrefixComponent(new Icon(VaadinIcon.STETHOSCOPE));
-            diagnosticsItem.getElement().addEventListener("click", e ->
+            observeMenu(diagnosticsItem, () ->
                     workspace.open(DiagnosticsView.class, "diagnostics",
                             "Диагностика", v -> {}));
             service.addItem(diagnosticsItem);
 
             SideNavItem adminItem = new SideNavItem("Администрирование");
             adminItem.setPrefixComponent(new Icon(VaadinIcon.SHIELD));
-            adminItem.getElement().addEventListener("click", e ->
+            observeMenu(adminItem, () ->
                     workspace.open(AdminView.class, "admin",
                             "Администрирование", v -> {}));
             service.addItem(adminItem);
@@ -533,14 +534,14 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
         if (explorerAccess.allows()) {
             SideNavItem explorerItem = new SideNavItem(EXPLORER_TAB_TITLE);
             explorerItem.setPrefixComponent(new Icon(VaadinIcon.SITEMAP));
-            explorerItem.getElement().addEventListener("click", e -> explorerWorkspace.openRegistry());
+            observeMenu(explorerItem, explorerWorkspace::openRegistry);
             service.addItem(explorerItem);
         }
 
         if (isAdmin()) {
             SideNavItem subsystemItem = new SideNavItem("Предметные области");
             subsystemItem.setPrefixComponent(new Icon(VaadinIcon.FILE_TREE));
-            subsystemItem.getElement().addEventListener("click", e ->
+            observeMenu(subsystemItem, () ->
                     workspace.open(SubsystemStructureView.class, "subsystem-structure",
                             "Предметные области", v -> v.init()));
             service.addItem(subsystemItem);
@@ -552,6 +553,13 @@ public class MainLayout extends AppLayout implements BeforeEnterObserver, Before
             drawer.add(service);
         }
         addToDrawer(drawer);
+    }
+
+    private static void observeMenu(SideNavItem item, Runnable open) {
+        item.getElement().addEventListener("click", event -> {
+            if (event.getEventData().path("event.isTrusted").asBoolean(false)) VaadinPresence.observedAction(item);
+            open.run();
+        }).addEventData("event.isTrusted");
     }
 
     private void openSubsystem(NavigationTree.Node node) {

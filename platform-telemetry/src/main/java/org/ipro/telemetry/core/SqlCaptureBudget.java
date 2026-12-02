@@ -3,7 +3,7 @@ package org.ipro.telemetry.core;
 import org.ipro.telemetry.api.SqlTemplateKey;
 import org.ipro.telemetry.api.TraceLimits;
 
-/** Shared by every frame of one operation; bounded before retaining SQL strings. */
+/** Shared by every frame of one operation; bounds retained SQL and measurement context. */
 final class SqlCaptureBudget {
     final TraceLimits limits;
     private int retained;
@@ -11,6 +11,13 @@ final class SqlCaptureBudget {
     private long sequence;
 
     SqlCaptureBudget(TraceLimits limits) { this.limits = limits; }
+
+    boolean reserveContext(long bytes) {
+        // Leave half the payload for frame structure, metadata and counters.
+        if (bytes > limits.payloadBytes() / 2L - retainedBytes) return false;
+        retainedBytes += bytes;
+        return true;
+    }
 
     SqlRecord retain(String sql, long duration, Long start, Long end, boolean batch, boolean alreadyTruncated,
                      String templateKey) {
@@ -37,18 +44,27 @@ final class SqlCaptureBudget {
         return value.substring(0, end);
     }
 
+    static String truncate(String value, int length, long jsonBudget) {
+        if (value == null) return null;
+        long remaining = jsonBudget - 2; // surrounding quotes
+        int end = 0;
+        int limit = Math.min(length, value.length());
+        while (end < limit && (remaining -= jsonCharBytes(value.charAt(end))) >= 0) end++;
+        return truncate(value, end);
+    }
+
     static long jsonBytes(String text) {
         if (text == null) return 4;
         long bytes = 2;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < 32) bytes += 6;
-            else if (c == '"' || c == '\\') bytes += 2;
-            else if (c < 128) bytes++;
-            else if (c < 2048) bytes += 2;
-            else if (Character.isHighSurrogate(c) && i + 1 < text.length() && Character.isLowSurrogate(text.charAt(i + 1))) { bytes += 4; i++; }
-            else bytes += 3;
-        }
+        for (int i = 0; i < text.length(); i++) bytes += jsonCharBytes(text.charAt(i));
         return bytes;
+    }
+
+    private static int jsonCharBytes(char c) {
+        // Jackson's UTF-8 generator escapes surrogate code units by default.
+        if (c < 32 || Character.isSurrogate(c)) return 6;
+        if (c == '"' || c == '\\') return 2;
+        if (c < 128) return 1;
+        return c < 2048 ? 2 : 3;
     }
 }

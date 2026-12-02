@@ -31,7 +31,12 @@ public final class InstanceNameBridgeInstaller implements InitializingBean, Disp
      * Регистрация в шве телеметрии — держится полем, а не пересоздаётся при снятии: снятие
      * адресное (по объекту), и новая лямбда его бы не нашла.
      */
-    private final DeclaredNameSource declaredNameSource = InstanceNameBridge::declaredName;
+    private final DeclaredNameSource declaredNameSource = new DeclaredNameSource() {
+        @Override public String declaredName(Object entity) { return InstanceNameBridge.declaredName(entity); }
+        @Override public String declaredName(Class<?> entityType, java.util.Map<String, ?> state) {
+            return InstanceNameBridge.declaredName(entityType,state);
+        }
+    };
 
     public InstanceNameBridgeInstaller(InstanceNameResolver analysis,
                                        ObjectProvider<InstanceNameProvider> providers) {

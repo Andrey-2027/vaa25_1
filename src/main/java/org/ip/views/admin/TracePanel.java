@@ -1,5 +1,7 @@
 package org.ip.views.admin;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import com.vaadin.flow.component.button.Button;
@@ -7,6 +9,7 @@ import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.grid.Grid;
 import com.vaadin.flow.component.grid.GridSortOrder;
+import com.vaadin.flow.component.html.Anchor;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.orderedlayout.FlexComponent;
@@ -14,16 +17,24 @@ import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import com.vaadin.flow.component.splitlayout.SplitLayout;
 import com.vaadin.flow.data.provider.SortDirection;
+import com.vaadin.flow.server.streams.DownloadEvent;
+import com.vaadin.flow.server.streams.DownloadHandler;
 
 import com.vaadin.flow.component.icon.Icon;
 import com.vaadin.flow.component.icon.VaadinIcon;
 import org.ipro.filtergrid.jpa.JpaFilterGrid;
+import org.ipro.filtergrid.FilterSpecification;
 import org.ipro.telemetry.api.TraceService;
+import org.ipro.telemetry.api.OperationJournal;
+import org.ipro.telemetry.api.RegistryHealth;
+import org.ipro.telemetry.api.TraceService.StartAvailability;
+import org.ipro.telemetry.api.TraceService.StartUnavailableException;
 import org.ipro.telemetry.api.UserContext;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.JournalSearchService;
 import org.ipro.telemetry.model.OperationLogEntity;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.security.access.AccessDeniedException;
 
 /**
  * Вкладка «Трассировка»: master-detail браузер L2-трасс. Master — грид
@@ -35,37 +46,74 @@ import org.springframework.data.jpa.domain.Specification;
 final class TracePanel extends VerticalLayout {
 
     private static final String WARN_TEXT =
-            "Внимание: трассировка фиксирует каждый сервисный вызов и каждый SQL и влияет "
-                    + "на производительность. Окно автоматически отключается по истечении минут.";
+            "Внимание: подробная трассировка собирает сервисные вызовы и SQL в пределах лимитов и влияет "
+                    + "на производительность. Окно автоматически отключается по исходному сроку.";
+    private static final String MISSING_TRACE = "Трасса недоступна. Возможно, истёк срок хранения. Обновите список.";
 
     private final JournalQueryService journal;
     private final JournalSearchService search;
     private final TraceService traceService;
+    private final OperationJournal operations;
+    private int n1Threshold;
+    void setN1Threshold(int threshold) { n1Threshold = threshold; }
 
-    private final JpaFilterGrid<OperationLogEntity> master;
+    private final TraceGrid master;
+    private DiagnosticsState state=new DiagnosticsState();
+    private SplitLayout split;
+    private boolean restoring;
+    void setState(DiagnosticsState state){this.state=state;remember();}
     private final ComboBox<Integer> minutes = new ComboBox<>("Окно (мин)");
     private final Button toggleButton = new Button();
+    private final Span windowStatus = new Span();
+    private final Span startUnavailable = new Span();
+    private final Span healthOrigin = new Span();
     private final Span health = new Span();
+    private final Span registryHealth = new Span();
+    private final Span purgeStatus = new Span();
     private final VerticalLayout detailContainer = new VerticalLayout();
+    private boolean personalWindowOpen;
+    private java.time.Instant periodFrom;
+    private java.time.Instant periodTo;
+    private String exactId;
+    private TraceActions administration;
 
     TracePanel(JournalQueryService journal, JournalSearchService search, TraceService traceService) {
+        this(journal, search, traceService, null);
+    }
+
+    TracePanel(JournalQueryService journal, JournalSearchService search, TraceService traceService, OperationJournal operations) {
         this.journal = journal;
         this.search = search;
         this.traceService = traceService;
+        this.operations = operations;
         setSizeFull();
         setPadding(false);
         setSpacing(false);
 
         Specification<OperationLogEntity> traceOnly = JournalSearchService.eventTypeEq("TRACE");
-        master = new JpaFilterGrid<>(OperationLogEntity.class,
-                (spec, pageable) -> search.search(
-                        spec == null ? traceOnly : spec.and(traceOnly), pageable));
+        master = new TraceGrid((spec, pageable) -> search.search(periodSpecification(
+                        spec == null ? traceOnly : spec.and(traceOnly)), pageable));
         master.setCompact(true);
         configureMaster();
         master.build();
         master.getGrid().setSelectionMode(Grid.SelectionMode.SINGLE);
+        DiagnosticsViewport.track(master.getGrid(),v->{state.viewport(DiagnosticsState.ListId.TRACE,v);remember();});
+        master.getGrid().addSortListener(e->remember());
 
-        VerticalLayout masterLayout = new VerticalLayout(buildControls(), master);
+        for (Span status : List.of(windowStatus, startUnavailable, healthOrigin, health, registryHealth, purgeStatus)) {
+            status.getStyle().set("font-size", "var(--lumo-font-size-s)").set("overflow-wrap", "anywhere");
+            status.setWidthFull();
+        }
+        windowStatus.getElement().setAttribute("role", "status");
+        startUnavailable.getElement().setAttribute("role", "status");
+        startUnavailable.getStyle().set("color", "var(--lumo-error-text-color)");
+        health.getElement().setAttribute("role", "status");
+        health.getStyle().set("color", "var(--lumo-secondary-text-color)").set("white-space", "pre-wrap");
+        registryHealth.getElement().setAttribute("role", "status");
+        registryHealth.getStyle().set("color", "var(--lumo-secondary-text-color)");
+        purgeStatus.getElement().setAttribute("role", "status");
+        VerticalLayout masterLayout = new VerticalLayout(buildControls(), windowStatus, startUnavailable,
+                healthOrigin, health, registryHealth, purgeStatus, master);
         masterLayout.setPadding(false);
         masterLayout.setSpacing(false);
         masterLayout.setSizeFull();
@@ -75,13 +123,32 @@ final class TracePanel extends VerticalLayout {
         detailContainer.setSizeFull();
         clearDetail();
 
-        SplitLayout split = new SplitLayout(masterLayout, detailContainer);
+        split = new SplitLayout(masterLayout, detailContainer);
         split.setOrientation(SplitLayout.Orientation.HORIZONTAL);
         split.setSplitterPosition(65);
         split.setSizeFull();
+        split.addSplitterDragEndListener(e->remember());
 
         add(split);
-        refreshHealth();
+        onShow();
+    }
+
+    void setPeriod(java.time.Instant from, java.time.Instant to, String exactId) {
+        this.periodFrom = from;
+        this.periodTo = to;
+        this.exactId = exactId == null || exactId.isBlank() ? null : exactId.strip();
+        master.refreshAll();
+    }
+
+    private Specification<OperationLogEntity> periodSpecification(Specification<OperationLogEntity> spec) {
+        var result = spec.and(JournalSearchService.startedAtGte(periodFrom));
+        if(periodTo!=null)result=result.and((root,q,cb)->cb.lessThan(root.get("startedAt"),periodTo));
+        if (exactId != null) {
+            result = result.and((root, query, cb) -> cb.or(cb.equal(root.get("operationId"), exactId),
+                    cb.equal(root.get("traceId"), exactId), cb.equal(root.get("diagnosticCode"), exactId),
+                    cb.equal(root.get("occurrenceId"), exactId)));
+        }
+        return result;
     }
 
     private void configureMaster() {
@@ -106,8 +173,8 @@ final class TracePanel extends VerticalLayout {
         master.getGrid().sort(List.of(new GridSortOrder<>(idColumn, SortDirection.DESCENDING)));
 
         master.getGrid().addSelectionListener(e -> e.getFirstSelectedItem()
-                .ifPresentOrElse(this::showDetail, this::clearDetail));
-        master.getGrid().addItemDoubleClickListener(e -> PayloadDialog.open(journal, e.getItem().getId()));
+                .ifPresentOrElse(row->{showDetail(row);remember();},()->{clearDetail();remember();}));
+        master.getGrid().addItemDoubleClickListener(e -> openTrace(e.getItem().getId()));
     }
 
     private HorizontalLayout buildControls() {
@@ -116,16 +183,11 @@ final class TracePanel extends VerticalLayout {
         minutes.setWidth("120px");
 
         toggleButton.addClickListener(e -> toggleTrace());
-        refreshToggleButton();
 
         Button refresh = new Button("Обновить", new Icon(VaadinIcon.REFRESH), e -> {
             master.refreshAll();
-            refreshHealth();
+            onShow();
         });
-
-        health.getStyle().set("color", "var(--lumo-secondary-text-color)");
-        health.getStyle().set("white-space", "pre-wrap");
-        health.getStyle().set("font-size", "var(--lumo-font-size-s)");
 
         Span warn = new Span(WARN_TEXT);
         warn.getStyle().set("color", "var(--lumo-error-text-color)");
@@ -135,12 +197,20 @@ final class TracePanel extends VerticalLayout {
         controls.setAlignItems(FlexComponent.Alignment.CENTER);
         controls.setSpacing(true);
         controls.setWrap(true);
+        var content=new VerticalLayout();content.setPadding(false);
+        var manage=new com.vaadin.flow.component.details.Details("Управление окнами TRACE",content);
+        manage.setWidthFull();manage.getStyle().set("max-height","40vh").set("overflow","auto").set("min-width","0");
+        manage.addOpenedChangeListener(e->{if(e.isOpened()){
+            if(administration==null){administration=new TraceActions(TracePanel.actionsContext(journal,traceService),null,null,null);content.add(administration);}
+            else administration.refresh();
+        }});
+        controls.add(manage);
         return controls;
     }
 
     private void clearDetail() {
         detailContainer.removeAll();
-        detailContainer.add(new Span("Выберите трассу слева. Справа появятся её сведения и кнопка разбора."));
+        detailContainer.add(new Span("Выберите трассу слева, чтобы открыть подробности или скачать файл."));
     }
 
     private void showDetail(OperationLogEntity row) {
@@ -153,35 +223,138 @@ final class TracePanel extends VerticalLayout {
         trace.setReadOnly(true); trace.setWidthFull(); trace.setValue(TelemetryUi.fullTrace(row.getTraceId()));
         Button copy = new Button("Копировать Trace ID", e -> TelemetryUi.copyText(row.getTraceId()));
         copy.setEnabled(row.getTraceId() != null && !row.getTraceId().isBlank());
-        detailContainer.add(trace, new Button("Открыть дерево", e -> PayloadDialog.open(journal, row.getId())), copy);
+        HorizontalLayout actions = new HorizontalLayout(new Button("Открыть дерево", e -> openTrace(row.getId())), copy);
+        actions.setWrap(true);
+        actions.setAlignItems(FlexComponent.Alignment.CENTER);
+        HorizontalLayout downloads = new HorizontalLayout(downloadLink(row.getId(), false), downloadLink(row.getId(), true));
+        downloads.setWrap(true);
+        detailContainer.add(trace, actions, downloads);
+    }
+
+    private void openTrace(long id) {
+        if (operations != null) {
+            Runnable back=returnPoint();var opened=OperationDetailsView.openEvent(operations, id, n1Threshold, TracePanel.actionsContext(journal,traceService));
+            if(opened.isPresent())opened.get().addOpenedChangeListener(e->{if(!e.isOpened())back.run();});else back.run();
+            return;
+        }
+        String payload = journal.tracePayloadById(id);
+        if (payload == null) Notification.show(MISSING_TRACE);
+        else TelemetryUi.openPayloadDialog(payload, id);
+    }
+
+    Runnable returnPoint(){
+        remember();var saved=state.trace();var id=saved==null?null:saved.selectedId();
+        return ()->{
+            if(saved==null)return;
+            restoring=true;
+            try {
+                if(id!=null){
+                    @SuppressWarnings("unchecked") var filters=(FilterSpecification<OperationLogEntity>)saved.filters();
+                    Specification<OperationLogEntity> predicate=(root,q,cb)->cb.equal(root.get("id"),id);
+                    if(filters!=null)predicate=predicate.and(filters::toPredicate);
+                    predicate=periodSpecification(predicate.and(JournalSearchService.eventTypeEq("TRACE")));
+                    var rows=search.search(predicate,org.springframework.data.domain.PageRequest.of(0,1,saved.sort()));
+                    if(rows.isEmpty()){
+                        master.getGrid().deselectAll();master.refreshAll();clearDetail();
+                        detailContainer.add(new Span("Выбранная TRACE удалена или больше не входит в текущую выборку. Выбор снят."));
+                    }else{var current=rows.getContent().getFirst();master.getGrid().deselectAll();master.getGrid().getDataProvider().refreshItem(current);master.getGrid().select(current);showDetail(current);}
+                }
+                split.setSplitterPosition(saved.splitterPosition());DiagnosticsViewport.restore(master.getGrid(),saved.viewport());
+            }catch(RuntimeException failure){detailContainer.add(new Span("Не удалось проверить выбранную TRACE. Обновите список."));}
+            finally {restoring=false;remember();}
+        };
+    }
+    private void remember(){
+        if(restoring||master==null||split==null)return;
+        var selected=master.getGrid().asSingleSelect().getValue();
+        var sorting=org.springframework.data.domain.Sort.by(master.getGrid().getSortOrder().stream().map(o->new org.springframework.data.domain.Sort.Order(
+                o.getDirection()==SortDirection.ASCENDING?org.springframework.data.domain.Sort.Direction.ASC:org.springframework.data.domain.Sort.Direction.DESC,o.getSorted().getKey())).toList());
+        state.trace(new DiagnosticsState.TracePosition(selected==null?null:selected.getId(),sorting,periodFrom,periodTo,exactId,
+                master.getQuickSearchTerm(),master.captureFilters(),state.viewport(DiagnosticsState.ListId.TRACE),split.getSplitterPosition()));
+    }
+    private final class TraceGrid extends JpaFilterGrid<OperationLogEntity>{
+        @SuppressWarnings("unchecked") TraceGrid(java.util.function.BiFunction<Specification<OperationLogEntity>,org.springframework.data.domain.Pageable,org.springframework.data.domain.Page<OperationLogEntity>> fetch){
+            super(OperationLogEntity.class,fetch);
+            var original=(com.vaadin.flow.data.provider.DataProvider<OperationLogEntity,Void>)getGrid().getDataProvider();
+            setDataProvider(new com.vaadin.flow.data.provider.AbstractBackEndDataProvider<OperationLogEntity,Void>(){
+                @Override public Object getId(OperationLogEntity row){return row.getId()==null?row:row.getId();}
+                @Override protected java.util.stream.Stream<OperationLogEntity> fetchFromBackEnd(com.vaadin.flow.data.provider.Query<OperationLogEntity,Void> q){return original.fetch(q);}
+                @Override protected int sizeInBackEnd(com.vaadin.flow.data.provider.Query<OperationLogEntity,Void> q){return original.size(q);}
+            });
+        }
+        FilterSpecification<OperationLogEntity> captureFilters(){return buildSpecification();}
+        @Override protected void onFilterChanged(){super.onFilterChanged();remember();}
+    }
+
+    private Anchor downloadLink(long id, boolean json) {
+        Anchor link = new Anchor();
+        link.setText(json ? "Скачать JSON" : "Скачать TXT");
+        link.setTarget("_blank");
+        link.getElement().setAttribute("rel", "noopener");
+        link.setHref(downloadTrace(id, json));
+        return link;
+    }
+
+    DownloadHandler downloadTrace(long id, boolean json) {
+        return TraceActions.download(actionsContext(journal,traceService),id,json);
+    }
+
+    static TraceActions.Context actionsContext(JournalQueryService journal,TraceService trace) {
+        return new TraceActions.Context(trace,journal::tracePayloadById,journal::exportTrace,()->{
+            var h=journal.sinkHealth();
+            return h==null?"Состояние записи TRACE недоступно.":"Запись в текущей JVM"
+                    +(h.origin()==null?"":" · "+h.origin().instanceId()+" / "+h.origin().runId())
+                    +(!h.active()?" · приёмник отключён":!h.countersAvailable()?" · счётчики недоступны":" · в очереди "+h.queueSize()+" · записано "+h.writtenEvents()+" · потеряно "+h.dropped()+" · сбоев "+h.failedBatches())
+                    +(h.lastError()==null?"":"\nПоследняя ошибка записи: "+h.lastError());
+        });
     }
 
     private void toggleTrace() {
         if (traceService == null) {
-            Notification.show("Телеметрия выключена (ipro.telemetry.enabled=false)");
             return;
         }
         String user = UserContext.defaultInstance().currentUsername();
-        if (traceService.isTraceActive(user)) {
+        try {
+        if (personalWindowOpen) {
             traceService.stopTrace(user);
             Notification.show("Трассировка отключена для " + user, 3000, Notification.Position.MIDDLE);
         } else {
             int value = minutes.getValue() == null ? 2 : minutes.getValue();
-            traceService.startTrace(user, value);
-            Notification.show("Трассировка включена на " + value + " мин для " + user,
-                    3000, Notification.Position.MIDDLE);
+            try {
+                traceService.startTrace(user, value);
+                Notification.show("Окно TRACE открыто на " + value + " мин для " + user + ". Сохранение трассы проверяется отдельно.",
+                        3000, Notification.Position.MIDDLE);
+            } catch (StartUnavailableException e) {
+                Notification.show(unavailableMessage(e.availability()), 3000, Notification.Position.MIDDLE);
+            }
         }
-        refreshToggleButton();
+        } catch (AccessDeniedException denied) {
+            Notification.show("Недостаточно прав для управления этим окном TRACE.");
+        } catch (RuntimeException unavailable) {
+            Notification.show("Команда TRACE не выполнена. Проверьте доступность БД.");
+        }
+        refreshTraceControls();
     }
 
-    private void refreshToggleButton() {
-        if (traceService == null) {
-            toggleButton.setText("Телеметрия выключена");
-            toggleButton.setEnabled(false);
-            return;
-        }
+    private void refreshTraceControls() {
         String user = UserContext.defaultInstance().currentUsername();
-        if (traceService.isTraceActive(user)) {
+        List<TraceService.TraceWindow> windows = traceService == null ? List.of() : traceService.activeTraces();
+        personalWindowOpen = windows.stream().anyMatch(window -> user.equals(window.userId()));
+        boolean globalWindowOpen = windows.stream().anyMatch(window -> TraceService.ALL_USERS.equals(window.userId()));
+        String unavailable = traceService == null ? "Запуск TRACE недоступен. Телеметрия выключена."
+                : unavailableMessage(traceService.startAvailability());
+        startUnavailable.setText(unavailable);
+        startUnavailable.setVisible(!unavailable.isEmpty());
+        toggleButton.setEnabled(personalWindowOpen || unavailable.isEmpty());
+        minutes.setEnabled(!personalWindowOpen && unavailable.isEmpty());
+
+        if (traceService == null) {
+            windowStatus.setText("Состояние окна TRACE недоступно.");
+        } else {
+            windowStatus.setText("Окно TRACE для " + user + (personalWindowOpen ? " открыто" : " закрыто")
+                    + (globalWindowOpen ? " · действует окно для всех пользователей" : ""));
+        }
+        if (personalWindowOpen) {
             toggleButton.setText("Отключить трассировку (" + user + ")");
             toggleButton.setIcon(new Icon(VaadinIcon.CLOSE_CIRCLE_O));
             toggleButton.addThemeVariants(ButtonVariant.LUMO_ERROR);
@@ -192,23 +365,76 @@ final class TracePanel extends VerticalLayout {
         }
     }
 
+    private static String unavailableMessage(StartAvailability availability) {
+        return switch (availability) {
+            case AVAILABLE -> "";
+            case DATABASE_JOURNAL_DISABLED -> "Запуск TRACE недоступен. Запись в журнал БД выключена (ipro.telemetry.db-journal=false).";
+            case EVENT_SINK_UNAVAILABLE -> "Запуск TRACE недоступен. Приёмник записи событий отключён или работает как заглушка.";
+            case DATABASE_TIME_UNAVAILABLE -> "Запуск TRACE недоступен. Не удалось получить актуальное время БД.";
+        };
+    }
+
     private void refreshHealth() {
+        healthOrigin.setText("Запись телеметрии в этой JVM");
         try {
             JournalQueryService.SinkHealth h = journal.sinkHealth();
-            health.setText("writer: " + (h.active() ? "активен" : "выключен/noop")
-                    + " · очередь: " + h.queueSize()
-                    + " · записано событий: " + h.writtenEvents()
-                    + " · потеряно: " + h.dropped()
-                    + " · упавших батчей: " + h.failedBatches()
-                    + (h.lastError() != null ? " · ошибка: " + h.lastError() : ""));
+            if (h.origin() != null) {
+                healthOrigin.setText("Запись телеметрии в этой JVM · экземпляр (instanceId) " + h.origin().instanceId()
+                        + " · запуск (runId) " + h.origin().runId());
+            }
+            if (!h.active()) {
+                health.setText("Приёмник записи отключён");
+            } else if (!h.countersAvailable()) {
+                health.setText("Приёмник записи включён · счётчики недоступны");
+            } else {
+                health.setText("В очереди " + h.queueSize()
+                        + " · записано событий " + h.writtenEvents()
+                        + " · потеряно " + h.dropped()
+                        + " · сбоев записи " + h.failedBatches()
+                        + (h.lastError() == null ? "" : "\nПоследняя ошибка записи " + h.lastError()));
+            }
         } catch (RuntimeException e) {
-            health.setText("health недоступен: " + e.getMessage());
+            health.setText("Состояние записи недоступно");
         }
+    }
+
+    private void refreshPurgeStatus() {
+        var status = journal.tracePurgeStatus();
+        if (status == null || status.retentionHours() <= 0) {
+            purgeStatus.setText("Автоматическая очистка TRACE отключена.");
+            return;
+        }
+        String last = status.lastSuccessAt() == null ? "ожидается" : TelemetryUi.formatTime(status.lastSuccessAt()) + " МСК";
+        purgeStatus.setText("Хранение TRACE: " + status.retentionHours() + " ч · последняя успешная очистка: " + last
+                + " · удалено за последний проход: " + status.deletedInLastRun()
+                + (status.lastError() == null ? "" : " · сбой последнего прохода: " + status.lastError()));
+    }
+
+    private void refreshRegistryHealth() {
+        RegistryHealth reading = journal.registryHealth();
+        var state = reading == null ? RegistryHealth.State.DISABLED : reading.state();
+        String text = switch (state) {
+            case DISABLED -> "Реестр JVM выключен";
+            case STARTING -> "Реестр JVM · ожидается первая публикация";
+            case ONLINE -> "Реестр JVM · связь с БД есть";
+            case STALE -> "Реестр JVM · сведения устарели";
+            case UNAVAILABLE -> "Реестр JVM · ошибка обмена с БД";
+        };
+        if (reading != null && reading.lastPublishedAt() != null) {
+            text += " · последняя публикация " + TelemetryUi.formatTime(reading.lastPublishedAt())
+                    + " МСК · " + reading.age().toSeconds() + " с назад";
+        }
+        if (reading != null && reading.error() != null) {
+            text += " · " + reading.error();
+        }
+        registryHealth.setText(text);
     }
 
     /** Вызывается при каждом показе вкладки (см. DiagnosticsView). */
     void onShow() {
-        refreshToggleButton();
+        refreshTraceControls();
         refreshHealth();
+        refreshRegistryHealth();
+        refreshPurgeStatus();
     }
 }

@@ -49,7 +49,11 @@ try {
         }
         $pilotDump = Join-Path $pilotRoot 'target/accounting-pilot-base-schema.sql'
         New-Item -ItemType Directory -Path (Split-Path $pilotDump) -Force | Out-Null
-        & (Join-Path $PostgresBin 'pg_dump.exe') '-h' $pilotHost '-p' $pilotPort '-U' $pilotUser `
+        # The pilot migration owns these tables, even when Hibernate already added them to the DEV source.
+        $pilotOwnedTables = @('accounting_type','accounting_object_installation','accounting_object_installation_item',
+            'accounting_object_correction','accounting_object_correction_item','nomenclature_accounting_object')
+        $pilotDumpExclusions = @($pilotOwnedTables | ForEach-Object { "--exclude-table=public.$_" })
+        & (Join-Path $PostgresBin 'pg_dump.exe') '-h' $pilotHost '-p' $pilotPort '-U' $pilotUser @pilotDumpExclusions `
             '--schema-only' '--no-owner' '--no-acl' '--schema=public' '--file' $pilotDump $pilotSource
         if ($LASTEXITCODE -ne 0) { throw 'Baseline schema export failed.' }
         $pilotSchemaSql = [IO.File]::ReadAllText($pilotDump).Replace('CREATE SCHEMA public;', 'CREATE SCHEMA IF NOT EXISTS public;')
@@ -58,6 +62,12 @@ try {
         Invoke-PilotSql $Database @('-f',$pilotDump)
         Invoke-PilotSql $Database @('-f','scripts/information-register-period-timestamp-postgresql.sql')
         Invoke-PilotSql $Database @('-f','scripts/information-register-recorder-clock-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-access-denial-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-error-fingerprint-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-trace-retention-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-job-lease-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-perf-stats-postgresql.sql')
+        Invoke-PilotSql $Database @('-f','scripts/telemetry-registry-postgresql.sql')
         Invoke-PilotSql $Database @('-f','scripts/accounting-object-pilot-postgresql.sql')
         Write-Host "Prepared isolated database $Database. Run this script with -Mode Run."
         return

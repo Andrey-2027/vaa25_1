@@ -2,7 +2,6 @@ package org.ipro.telemetry.core;
 
 import java.util.List;
 
-import javax.sql.DataSource;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -80,10 +79,7 @@ class JournalSearchServiceTest {
     void errorGroupsMapsFingerprintAndCounts() {
         authenticateAsAdmin();
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        DataSource dataSource = mock(DataSource.class);
-        // Приложение целится в PostgreSQL: getClass/toString содержат "postgres".
-        when(dataSource.toString()).thenReturn("HikariDataSource (jdbc:postgresql://localhost/app)");
-        when(jdbc.getDataSource()).thenReturn(dataSource);
+        when(jdbc.execute(any(org.springframework.jdbc.core.ConnectionCallback.class))).thenReturn(true);
         // Перехватываем RowMapper и подменяем результат маппинга тестовой строкой.
         when(jdbc.query(anyString(), any(RowMapper.class), any(Object[].class)))
                 .thenAnswer(invocation -> {
@@ -113,9 +109,7 @@ class JournalSearchServiceTest {
     void errorGroupsRejectsNonPostgresDialect() {
         authenticateAsAdmin();
         JdbcTemplate jdbc = mock(JdbcTemplate.class);
-        DataSource dataSource = mock(DataSource.class);
-        when(dataSource.toString()).thenReturn("jdbc:h2:mem:test");
-        when(jdbc.getDataSource()).thenReturn(dataSource);
+        when(jdbc.execute(any(org.springframework.jdbc.core.ConnectionCallback.class))).thenReturn(false);
         JournalSearchService service = new JournalSearchService(
                 mock(OperationLogRepository.class), jdbc);
 

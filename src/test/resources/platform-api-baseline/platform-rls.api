@@ -83,11 +83,13 @@ class public final org.ipro.rls.RlsWriteGuardBridge
 
 class public final org.ipro.rls.c5.C5AccessDeniedException
   extends org.springframework.security.access.AccessDeniedException
+  implements org.ipro.telemetry.api.AccessDenial$Source
   ctor public(java.lang.String)
   ctor public(org.ipro.rls.c5.C5PermissionDecision)
   ctor public(org.ipro.rls.c5.C5PermissionDecision, java.lang.Class<?>)
   method public java.lang.Class<?> entityType()
   method public org.ipro.rls.c5.C5PermissionDecision decision()
+  method public org.ipro.telemetry.api.AccessDenial accessDenial()
 
 class public final org.ipro.rls.c5.C5PermissionConfigurationException
   extends java.lang.IllegalStateException
@@ -138,12 +140,14 @@ class public org.ipro.rls.AccessService
 
 class public org.ipro.rls.RlsAccessDeniedException
   extends org.springframework.security.access.AccessDeniedException
+  implements org.ipro.telemetry.api.AccessDenial$Source
   ctor public(java.lang.String)
   ctor public(java.lang.String, java.lang.Class<?>, java.lang.String)
   ctor public(java.lang.String, java.lang.Class<?>, java.lang.String, java.lang.String)
   method public java.lang.Class<?> entityType()
   method public java.lang.String dimension()
   method public java.lang.String operation()
+  method public org.ipro.telemetry.api.AccessDenial accessDenial()
 
 class public org.ipro.rls.RlsDimensionRegistry
   implements org.springframework.beans.factory.InitializingBean
@@ -230,6 +234,7 @@ class public org.ipro.rls.c5.C5OperationPermissionRegistry
 
 class public org.ipro.rls.c5.C5PermissionDecisionService
   ctor public(org.ipro.rls.AccessGrantRepository, org.ipro.rls.RlsRoleResolver, org.ipro.rls.c5.C5OperationPermissionRegistry, org.ipro.rls.c5.C5ReadDecisionService)
+  ctor public(org.ipro.rls.AccessGrantRepository, org.ipro.rls.RlsRoleResolver, org.ipro.rls.c5.C5OperationPermissionRegistry, org.ipro.rls.c5.C5ReadDecisionService, org.ipro.telemetry.core.SecurityEventLogger)
   method public java.util.List<org.ipro.rls.AccessGrant> contributions(java.lang.String, org.ipro.rls.c5.C5Operation, java.util.List<org.ipro.rls.AccessGrant>)
   method public org.ipro.rls.c5.C5PermissionDecision decide(java.lang.String, java.lang.String, org.ipro.rls.c5.C5Operation)
   method public org.ipro.rls.c5.C5PermissionDecision decideAction(java.lang.String, java.lang.String)
@@ -284,6 +289,7 @@ class public org.ipro.rls.config.RlsAutoConfiguration
   method public org.ipro.rls.RlsUiGate rlsUiGate(org.ipro.rls.AccessService, org.ipro.rls.RlsDimensionRegistry, org.ipro.rls.RlsCurrentUser)
   method public org.ipro.rls.c5.C5OperationPermissionRegistry c5OperationPermissionRegistry()
   method public org.ipro.rls.c5.C5PermissionDecisionService c5PermissionDecisionService(org.ipro.rls.AccessGrantRepository, org.ipro.rls.RlsRoleResolver, org.ipro.rls.c5.C5OperationPermissionRegistry, org.ipro.rls.c5.C5ReadDecisionService)
+  method public org.ipro.rls.c5.C5PermissionDecisionService c5PermissionDecisionService(org.ipro.rls.AccessGrantRepository, org.ipro.rls.RlsRoleResolver, org.ipro.rls.c5.C5OperationPermissionRegistry, org.ipro.rls.c5.C5ReadDecisionService, org.springframework.beans.factory.ObjectProvider<org.ipro.telemetry.core.SecurityEventLogger>)
   method public org.ipro.rls.c5.C5PermissionEvaluator c5PermissionEvaluator(org.ipro.rls.c5.C5ReadDecisionService)
   method public org.ipro.rls.c5.C5ReadDecisionService c5ReadDecisionService(org.ipro.rls.AccessGrantRepository, org.ipro.rls.RlsRoleResolver, org.ipro.rls.c5.C5ReadPermissionRegistry)
   method public org.ipro.rls.c5.C5ReadPermissionRegistry c5ReadPermissionRegistry(org.ipro.rls.c5.C5OperationPermissionRegistry)

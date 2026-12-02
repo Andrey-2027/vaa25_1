@@ -43,8 +43,9 @@
       3. spring-jdbc — JdbcTemplate (journal/trace/field-audit query-сервисы, AsyncEventSink);
       4. spring-tx — PlatformTransactionManager/TransactionTemplate;
       5. spring-web — OncePerRequestFilter (TraceRequestFilter), RequestContextHolder (IP клиента);
-      6. spring-security-core — события входа/выхода в SecurityEventLogger;
-      7. spring-boot-autoconfigure + spring-boot-persistence — авто-конфигурация, @EntityScan;
+      6. spring-security-core и spring-security-web — события входа/выхода и проверка привязки HTTP-сеанса;
+      7. spring-boot-autoconfigure, spring-boot-persistence и spring-boot-web-server —
+         авто-конфигурация, @EntityScan и событие запуска веб-сервера;
       8. aspectjweaver — @Aspect ExecutionTimeAspect (тот же артефакт, что тянет
          spring-boot-starter-aspectj приложения);
       9. jackson-databind — PayloadJson/EntitySnapshot/JsonLayout;
@@ -95,6 +96,10 @@
             <artifactId>spring-security-core</artifactId>
         </dependency>
         <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-web</artifactId>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-autoconfigure</artifactId>
         </dependency>
@@ -102,6 +107,10 @@
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-persistence</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-web-server</artifactId>
         </dependency>
         <dependency>
             <groupId>org.aspectj</groupId>

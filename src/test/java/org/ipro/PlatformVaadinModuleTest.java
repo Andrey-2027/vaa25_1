@@ -154,9 +154,9 @@ class PlatformVaadinModuleTest {
                 + " итого 140; Б1 добавила FilterableSearchFunction — итого 141; последующие срезы"
                 + " ДФ-1–ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила QueryListNode,"
                 + " EmbeddedListContent и EmbeddedQueryListFactory — итого 203; FQ-10 добавила ListDetailLayout"
-                + " и внутренний ListDetailPanel — итого 205; актуальный перечень ведёт"
+                + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206; актуальный перечень ведёт"
                 + " VaadinModuleCompositionTest")
-            .isEqualTo(205);
+            .isEqualTo(206);
         assertThat(copies)
             .as("тип есть и в модуле, и в дереве приложения — это split package: компилятор"
                 + " различает такие копии по порядку classpath, а не по замыслу, поэтому"

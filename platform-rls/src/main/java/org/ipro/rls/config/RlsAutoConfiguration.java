@@ -208,6 +208,16 @@ public class RlsAutoConfiguration {
             AccessGrantRepository grantRepository,
             RlsRoleResolver roleResolver,
             org.ipro.rls.c5.C5OperationPermissionRegistry operationPermissionRegistry,
+            org.ipro.rls.c5.C5ReadDecisionService readDecisionService,
+            ObjectProvider<SecurityEventLogger> securityEventLogger) {
+        return new org.ipro.rls.c5.C5PermissionDecisionService(grantRepository, roleResolver,
+            operationPermissionRegistry, readDecisionService, securityEventLogger.getIfAvailable());
+    }
+
+    public org.ipro.rls.c5.C5PermissionDecisionService c5PermissionDecisionService(
+            AccessGrantRepository grantRepository,
+            RlsRoleResolver roleResolver,
+            org.ipro.rls.c5.C5OperationPermissionRegistry operationPermissionRegistry,
             org.ipro.rls.c5.C5ReadDecisionService readDecisionService) {
         return new org.ipro.rls.c5.C5PermissionDecisionService(grantRepository, roleResolver,
             operationPermissionRegistry, readDecisionService);

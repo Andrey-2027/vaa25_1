@@ -1,6 +1,7 @@
 package org.ipro.report.task;
 
 import org.ipro.rls.RlsAccessDeniedException;
+import org.ipro.telemetry.api.SessionKeys;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -12,6 +13,7 @@ import org.springframework.web.context.request.RequestContextHolder;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -53,15 +55,21 @@ class ReportTaskExecutorTest {
             CountDownLatch release = new CountDownLatch(1);
             AtomicReference<String> seenName = new AtomicReference<>();
             AtomicReference<List<String>> seenAuthorities = new AtomicReference<>();
+            AtomicReference<UUID> seenSession = new AtomicReference<>();
 
-            executor.execute(source, null, () -> {
-                submitted.countDown();
-                await(release);
-                Authentication current = SecurityContextHolder.getContext().getAuthentication();
-                seenName.set(current.getName());
-                seenAuthorities.set(current.getAuthorities().stream()
-                    .map(Object::toString).toList());
-            });
+            UUID sessionKey = UUID.randomUUID();
+            SecurityContextHolder.getContext().setAuthentication(source);
+            try (var session = SessionKeys.bind(sessionKey)) {
+                executor.execute(source, null, () -> {
+                    submitted.countDown();
+                    await(release);
+                    Authentication current = SecurityContextHolder.getContext().getAuthentication();
+                    seenName.set(current.getName());
+                    seenAuthorities.set(current.getAuthorities().stream()
+                        .map(Object::toString).toList());
+                    seenSession.set(SessionKeys.current());
+                });
+            }
             assertThat(submitted.await(5, TimeUnit.SECONDS)).isTrue();
 
             // Субъект и его права меняются уже после постановки задачи: снимок обязан
@@ -70,9 +78,10 @@ class ReportTaskExecutorTest {
             mutableAuthorities.clear();
             release.countDown();
 
-            assertThat(pool.submit(() -> null).get(5, TimeUnit.SECONDS)).isNull();
+            assertThat(pool.submit(SessionKeys::current).get(5, TimeUnit.SECONDS)).isNull();
             assertThat(seenName.get()).isEqualTo("alice");
             assertThat(seenAuthorities.get()).containsExactly("ROLE_USER");
+            assertThat(seenSession.get()).isEqualTo(sessionKey);
         } finally {
             pool.shutdownNow();
         }
