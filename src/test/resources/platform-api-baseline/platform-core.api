@@ -133,6 +133,10 @@ class public final org.ipro.data.FetchPlanInspection
   method public java.util.List<org.ipro.data.FetchPlanInspection$Path> pathsOf(java.lang.Class<?>, org.ipro.fetch.plan.FetchScenario)
   method public java.util.List<org.ipro.data.FetchPlanInspection$Scenario> scenariosOf(java.lang.Class<?>)
 
+class public final org.ipro.data.PersistentIdentity
+  method public static boolean isPropertyLoaded(java.lang.Object, java.lang.String)
+  method public static java.lang.Long longId(java.lang.Object)
+
 class public final org.ipro.data.PresentationResolver
   ctor public(org.ipro.metadata.MetadataResolver)
   ctor public(org.ipro.metadata.MetadataResolver, org.ipro.fetch.instance.InstanceNameResolver)

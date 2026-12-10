@@ -373,7 +373,14 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
         String label = null;
         if (presentations != null) {
             var ref = new org.ipro.data.presentation.EntityPresentationService.Reference(entityClass, entity.getId());
-            label = presentations.resolve(java.util.List.of(ref)).get(ref);
+            try {
+                label = presentations.resolve(java.util.List.of(ref)).get(ref);
+            } catch (RuntimeException unavailable) {
+                // The record is already access-checked and loaded. Its optional label must not
+                // prevent opening it (e.g. a legacy display getter needs a detached relation).
+                org.slf4j.LoggerFactory.getLogger(ItemFormWrapperView.class)
+                    .warn("Card title unavailable for {} #{}; using ID", entityClass.getName(), entity.getId(), unavailable);
+            }
         }
         if (label == null || label.isBlank()) label = "#" + entity.getId();
         return label + " (" + card + ")" + (readOnly ? " (просмотр)" : "");

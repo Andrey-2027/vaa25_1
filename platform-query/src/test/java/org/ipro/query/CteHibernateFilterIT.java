@@ -37,7 +37,8 @@ class CteHibernateFilterIT {
     static class TestApplication {
         @org.springframework.context.annotation.Bean
         org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes persistenceManagedTypes() {
-            return org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes.of(FilteredCteRow.class.getName());
+            return org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes.of(
+                FilteredCteRow.class.getName(), "org.ipro.query.list.QueryListEntity");
         }
     }
 

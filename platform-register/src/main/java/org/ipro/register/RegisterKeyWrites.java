@@ -20,6 +20,7 @@ import org.ipro.rls.RlsCurrentUser;
 import org.ipro.rls.RlsPolicyEnforcer;
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.FieldChangeRecord;
+import org.ipro.telemetry.core.FieldAuditBridge;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -422,10 +423,10 @@ public final class RegisterKeyWrites {
             List<Map<String, String>> changes, EventContext context) {
         if (audit.isEmpty() || changes.isEmpty() || id == null) return; // та же необязательность, что у остальных canonical write
         try {
-            audit.orElseThrow().acceptFieldChangeDurable(new FieldChangeRecord(Instant.now(), verb,
+            FieldAuditBridge.publishAfterCommit(new FieldChangeRecord(Instant.now(), verb,
                 descriptor.entityType().getSimpleName(), id.toString(),
                 currentUser.requireAuthenticatedUsername(), context.correlationId(), changes.size(),
-                new ObjectMapper().writeValueAsString(changes)));
+                new ObjectMapper().writeValueAsString(changes)), audit.orElseThrow());
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("Не удалось записать аудит записи регистра по ключу", failure);
         }

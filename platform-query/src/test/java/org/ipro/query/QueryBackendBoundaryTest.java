@@ -96,11 +96,12 @@ class QueryBackendBoundaryTest {
 
     /** Артефакт не объявляет бины отчётного UI: только query-механизм. */
     @Test
-    void moduleRegistryContainsOnlyTheQueryAutoConfiguration() throws IOException {
+    void moduleRegistryContainsOnlyQueryAutoConfigurations() throws IOException {
         String imports = read(Path.of(
                 "src/main/resources/META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports"));
-        assertThat(imports.strip())
-                .isEqualTo("org.ipro.query.config.QueryAutoConfiguration");
+        assertThat(imports.strip().lines().toList()).containsExactly(
+                "org.ipro.query.config.QueryAutoConfiguration",
+                "org.ipro.query.config.QueryListAutoConfiguration");
     }
 
     /**

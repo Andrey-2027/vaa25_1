@@ -4,7 +4,9 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
 
+import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.FieldAudit;
+import org.ipro.telemetry.api.FieldChangeRecord;
 
 /**
  * Статический мост конфигурации field-level аудита: листенеры Hibernate
@@ -32,6 +34,19 @@ public final class FieldAuditBridge {
         redactFields = Set.copyOf(normalize(redacted));
     }
 
+    /**
+     * Публикация готового снимка аудита после успешного commit бизнес-транзакции: внутри
+     * транзакции запись откладывается до {@code afterCommit} и отбрасывается при rollback,
+     * вне транзакции пишется сразу. Сбой записи не откатывает бизнес-изменение — он
+     * отражается в health sink.
+     */
+    public static void publishAfterCommit(FieldChangeRecord change, EventSink sink) {
+        if (change == null || sink == null) {
+            return;
+        }
+        FieldAuditPublisher.publish(change, sink);
+    }
+
     public static void setQueryService(FieldAuditQueryService service) {
         queryService = service;
     }
@@ -39,6 +54,11 @@ public final class FieldAuditBridge {
     /** Сервис чтения журнала изменений для UI (null, пока не настроен). */
     public static FieldAuditQueryService queryService() {
         return queryService;
+    }
+
+    /** Same configured root policy as the listener, without loading records or querying history. */
+    public static boolean captures(Class<?> rootEntityType) {
+        return rootEntityType != null && isAudited(rootEntityType, rootEntityType.getSimpleName());
     }
 
     static boolean isAudited(Class<?> entityClass, String simpleName) {

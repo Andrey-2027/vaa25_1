@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import org.springframework.transaction.TransactionDefinition;
 
 /** The JDBC operations selected for one database product. */
 record TelemetrySqlDialect(String product, String version, ClockSql clock, DiagnosticRegistry registry,
@@ -59,6 +60,17 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
             case "PostgreSQL" -> FieldAuditSearchSql.postgresql();
             case "H2" -> FieldAuditSearchSql.h2();
             case null, default -> throw new IllegalStateException("Unsupported database for history search: " + product + " " + version);
+        };
+    }
+
+    HistoryReadPolicy requireHistoryReadPolicy() {
+        return switch(product) {
+            case "PostgreSQL" -> new HistoryReadPolicy.Isolation("PostgreSQL repeatable read",
+                    TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            case "H2" -> new HistoryReadPolicy.Isolation("H2 serializable",
+                    TransactionDefinition.ISOLATION_SERIALIZABLE);
+            case null, default -> throw new IllegalStateException(
+                    "Unsupported database for history read: " + product + " " + version);
         };
     }
 

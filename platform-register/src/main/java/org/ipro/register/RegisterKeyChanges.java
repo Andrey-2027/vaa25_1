@@ -19,6 +19,7 @@ import org.ipro.rls.RlsCurrentUser;
 import org.ipro.rls.RlsPolicyEnforcer;
 import org.ipro.telemetry.api.EventSink;
 import org.ipro.telemetry.api.FieldChangeRecord;
+import org.ipro.telemetry.core.FieldAuditBridge;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -159,9 +160,9 @@ public final class RegisterKeyChanges {
             }
         }
         try {
-            audit.orElseThrow().acceptFieldChangeDurable(new FieldChangeRecord(Instant.now(), "UPDATE", descriptor.entityType().getSimpleName(),
+            FieldAuditBridge.publishAfterCommit(new FieldChangeRecord(Instant.now(), "UPDATE", descriptor.entityType().getSimpleName(),
                 id.toString(), currentUser.requireAuthenticatedUsername(), context.correlationId(), changes.size(),
-                new ObjectMapper().writeValueAsString(changes)));
+                new ObjectMapper().writeValueAsString(changes)), audit.orElseThrow());
         } catch (JsonProcessingException failure) {
             throw new IllegalStateException("Не удалось записать аудит изменения ключа", failure);
         }

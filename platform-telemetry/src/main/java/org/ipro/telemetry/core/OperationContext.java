@@ -34,10 +34,8 @@ public final class OperationContext {
     private int activeRoots;
 
     /**
-     * traceId последней завершённой операции потока. Нужен событиям, которые
-     * срабатывают ПОСЛЕ финализации операции: flush сущностей в UI-потоке
-     * происходит при коммите транзакции (после очистки MDC) — поле аудита
-     * обязано сохранить привязку к traceId.
+     * Совместимый диагностический accessor последней завершённой операции.
+     * Аудит не использует его для корреляции: поток может выполнять другую транзакцию.
      */
     private static final ThreadLocal<String> lastCompletedTraceId = new ThreadLocal<>();
     private static final ThreadLocal<String> lastCompletedOperationId = new ThreadLocal<>();
@@ -177,6 +175,7 @@ public final class OperationContext {
             if (presence != null) {
                 presence.rootStarted(sessionKey, operation.getOperationId(), name, operation.startNanos());
             }
+            FieldAuditCorrelation.participate(operation);
             return operation;
         } catch (RuntimeException | Error failure) {
             stack.remove();
@@ -209,6 +208,7 @@ public final class OperationContext {
 
         if (frame instanceof Operation operation) {
             boolean admittedHere = currentOperation.get() == operation;
+            if (admittedHere) FieldAuditCorrelation.participate(operation);
             Scope scope = operation.getName().startsWith("listPage:") ? Scope.LIST_PAGE
                     : operation.getEventType() == EventType.ACTION ? Scope.ACTION : Scope.SERVICE;
             try {

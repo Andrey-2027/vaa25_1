@@ -136,6 +136,36 @@ class FormResolverTest {
         verify(tableSectionFactory, never()).attachTableSections(any(), any());
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"named", "default", "generic"})
+    void historyExtensionIsInstalledForEveryItemResolutionBranch(String branch) {
+        var opener = mock(org.ipro.form.spi.RecordHistoryOpener.class);
+        @SuppressWarnings("unchecked")
+        org.springframework.beans.factory.ObjectProvider<org.ipro.form.spi.RecordHistoryOpener> provider =
+                mock(org.springframework.beans.factory.ObjectProvider.class);
+        when(applicationContext.getBeanProvider(org.ipro.form.spi.RecordHistoryOpener.class)).thenReturn(provider);
+        when(provider.getIfAvailable()).thenReturn(opener);
+        when(opener.supports(PlainEntity.class)).thenReturn(true);
+        var rowMetadata = rowMetadataFor();
+        when(metadataResolver.resolveRowMetadata(PlainEntity.class)).thenReturn(rowMetadata);
+        if (!"generic".equals(branch)) {
+            var custom = new ItemForm<PlainEntity>(entityMetadataFor(PlainEntity.class), fieldFactory);
+            when(registry.findItemForm(PlainEntity.class, "named".equals(branch) ? "brief" : null))
+                    .thenReturn(context -> custom);
+        }
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "admin", "unused", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN"))));
+        try {
+            var result = resolver.resolveItemForm(PlainEntity.class, "named".equals(branch) ? "brief" : null, null, null);
+            var entity = new PlainEntity(); entity.setId(21L); result.setEntity(entity);
+            assertThat(org.ipro.form.CommandBar.forForm(result).command(
+                    org.ipro.form.action.ActionId.of("item.history")).isVisible()).isTrue();
+            verify(opener, org.mockito.Mockito.atLeastOnce()).supports(PlainEntity.class);
+            verify(opener, never()).open(any(), any());
+        } finally { org.springframework.security.core.context.SecurityContextHolder.clearContext(); }
+    }
+
     // === LIST ===
 
     @Test

@@ -44,5 +44,11 @@ class ItemFormTitleTest {
         form.setReadOnly(true);
         assertThat(ItemFormWrapperView.titleFor(context, form, null))
             .isEqualTo("Болт М8 (Номенклатура) (просмотр)");
+        // A failed optional presentation (including a detached legacy display getter)
+        // must not prevent opening the already-loaded, access-checked card.
+        when(presentations.resolve(List.of(ref))).thenThrow(new IllegalStateException("private backend details"));
+        assertThat(ItemFormWrapperView.titleFor(context, form, null))
+            .isEqualTo("#42 (Номенклатура) (просмотр)");
+        assertThat(form.peekEntity()).isSameAs(saved);
     }
 }

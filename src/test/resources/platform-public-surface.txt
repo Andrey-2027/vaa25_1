@@ -110,6 +110,18 @@ API org.ipro.filtergrid.FilterGrid
 API org.ipro.filtergrid.FieldFilter
 API org.ipro.filtergrid.FilterSpecification
 API org.ipro.filtergrid.TextFilter
+# Server history uses the supported visual editor and its neutral condition tree.
+API org.ipro.filtergrid.ActiveFilterChip
+API org.ipro.filtergrid.ComboBoxFilter
+API org.ipro.filtergrid.VisualFilterDialog
+API org.ipro.filtergrid.filter.FilterCondition
+API org.ipro.filtergrid.filter.FilterConditionNode
+API org.ipro.filtergrid.filter.FilterDataType
+API org.ipro.filtergrid.filter.FilterFieldResolver
+API org.ipro.filtergrid.filter.FilterGroup
+API org.ipro.filtergrid.filter.FilterNode
+API org.ipro.filtergrid.filter.FilterOperator
+API org.ipro.filtergrid.filter.LogicalOperator
 API org.ipro.filtergrid.inmemory.InMemoryFilterGrid
 API org.ipro.filtergrid.jpa.JpaFilterGrid
 API org.ipro.form.BindingDescriptor
@@ -152,6 +164,7 @@ API org.ipro.form.host.FormRouteUrlBridge
 API org.ipro.form.host.RouteStatePage
 API org.ipro.form.link.EntityExplorerAddress
 API org.ipro.form.link.FormRouteCatalog
+API org.ipro.form.link.FormRoute
 API org.ipro.form.link.FormRouteOpener
 API org.ipro.form.link.OpenResult
 API org.ipro.form.link.FormRouteKind
@@ -252,6 +265,8 @@ API org.ipro.telemetry.api.Measured
 API org.ipro.telemetry.api.OperationDetails
 API org.ipro.telemetry.api.OperationJournal
 API org.ipro.telemetry.api.FieldHistory
+API org.ipro.telemetry.api.FieldHistoryDetails
+API org.ipro.telemetry.api.FieldHistoryDetailsReader
 API org.ipro.form.DialogForm
 API org.ipro.telemetry.api.RegistryHealth
 API org.ipro.telemetry.api.SessionKeys
@@ -308,9 +323,6 @@ API org.ipro.register.RegisterRecords
 # носитель определений вместе с подписями; сами строки прав уходят вместе с прикладными бинами.
 API org.ipro.register.RegisterNamedOperations
 API org.ipro.register.RegisterKeyChangeScope
-legacy-internal org.ipro.telemetry.core.FieldAuditQueryService org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/HistoryPanel.java
-legacy-internal org.ipro.telemetry.core.FieldAuditQueryService.ChangeFilter org/ip/views/admin/HistoryPanel.java
-legacy-internal org.ipro.telemetry.core.FieldAuditQueryService.ChangeRow org/ip/views/admin/HistoryPanel.java
 legacy-internal org.ipro.telemetry.core.JournalQueryService org/ip/views/admin/AggregatesPanel.java org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/PayloadDialog.java org/ip/views/admin/TelemetryUi.java org/ip/views/admin/TracePanel.java
 legacy-internal org.ipro.telemetry.core.JournalQueryService.AggRow org/ip/views/admin/AggregatesPanel.java
 legacy-internal org.ipro.telemetry.core.JournalSearchService org/ip/views/admin/DiagnosticsView.java org/ip/views/admin/ErrorsPanel.java org/ip/views/admin/TracePanel.java
@@ -559,3 +571,7 @@ API org.ipro.utr.UtrFileStore
 API org.ipro.utr.UtrStoreException
 API org.ipro.utr.ui.UtrUiEnvironment
 API org.ipro.utr.ui.UtrEditorPanel
+
+# DG2-14.3: card adapter consumes the history SPI and readonly capture policy.
+SPI org.ipro.form.spi.RecordHistoryOpener
+API org.ipro.telemetry.api.FieldAuditPolicy

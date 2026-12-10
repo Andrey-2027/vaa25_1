@@ -13,6 +13,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -20,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -247,7 +249,7 @@ class WorkspaceManifestTest {
                 inputs.add(input.asText());
             }
 
-            Fingerprint actual = fingerprint(basePath, inputs);
+            Fingerprint actual = fingerprint(basePath, inputs, IN_REPO_KIND.equals(kind));
             String expectedHash = project.get("fingerprint").get("sha256").asText();
             int expectedCount = project.get("fingerprint").get("fileCount").asInt();
             if (!expectedHash.equals(actual.sha256()) || expectedCount != actual.fileCount()) {
@@ -453,7 +455,7 @@ class WorkspaceManifestTest {
      * LF, затем sha256 от всего потока. Ровно это считает скрипт бутстрапа, поэтому значения
      * сравнимы: запись манифеста перепроверяется независимой реализацией, а не сама собой.
      */
-    private static Fingerprint fingerprint(Path basePath, List<String> inputs) {
+    private static Fingerprint fingerprint(Path basePath, List<String> inputs, boolean inRepo) {
         List<Path> collected = new ArrayList<>();
         for (String input : inputs) {
             Path resolved = basePath.resolve(input).normalize();
@@ -472,11 +474,15 @@ class WorkspaceManifestTest {
 
         record Entry(String relativePath, Path file) {
         }
+        Set<String> ignored = inRepo ? ignoredPaths(basePath) : null;
         List<Entry> entries = new ArrayList<>();
         for (Path file : collected) {
             String relativePath = basePath.toAbsolutePath().normalize()
                 .relativize(file.toAbsolutePath().normalize()).toString().replace('\\', '/');
             if (EXCLUDED_SEGMENT.matcher("/" + relativePath + "/").find()) {
+                continue;
+            }
+            if (ignored != null && ignored.contains(relativePath)) {
                 continue;
             }
             entries.add(new Entry(relativePath, file));
@@ -497,6 +503,38 @@ class WorkspaceManifestTest {
         }
 
         return new Fingerprint(sha256(content.toString().getBytes(StandardCharsets.UTF_8)), fileCount);
+    }
+
+    /**
+     * Игнорируемые git файлы — локальные артефакты (например, манифесты classpath в
+     * src/test/resources), которых на другой машине нет: их включение делало отпечаток
+     * невоспроизводимым. Untracked-исходники при этом остаются входом отпечатка.
+     * null — git недоступен, тогда поведение прежнее.
+     */
+    private static Set<String> ignoredPaths(Path basePath) {
+        try {
+            Process process = new ProcessBuilder("git", "-C", basePath.toString(),
+                "ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", ".")
+                .redirectErrorStream(true)
+                .start();
+            byte[] output = process.getInputStream().readAllBytes();
+            if (!process.waitFor(30, TimeUnit.SECONDS) || process.exitValue() != 0) {
+                process.destroyForcibly();
+                return null;
+            }
+            Set<String> tracked = new HashSet<>();
+            for (String path : new String(output, StandardCharsets.UTF_8).split("\0")) {
+                if (!path.isEmpty()) {
+                    tracked.add(path.replace('\\', '/'));
+                }
+            }
+            return tracked;
+        } catch (IOException e) {
+            return null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        }
     }
 
     private static String sha256(byte[] bytes) {

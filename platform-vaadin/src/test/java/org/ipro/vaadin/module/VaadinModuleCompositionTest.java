@@ -237,6 +237,7 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.spi.FormSettingsStore",
         "org.ipro.form.spi.GridView",
         "org.ipro.form.spi.GridViewStore",
+        "org.ipro.form.spi.RecordHistoryOpener",
         "org.ipro.form.spi.WorkspaceGateway",
         "org.ipro.vaadin.explorer.EntityStructureFactsAssembler",
         "org.ipro.vaadin.explorer.EntitySummary",
@@ -388,8 +389,8 @@ class VaadinModuleCompositionTest {
                 + " ДФ-5 добавила `UnsavedChangesGuard` (общий вопрос о несохранённых изменениях) — итого 197;"
                 + " ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила узел queryList"
                 + " и два порта встроенного содержимого — итого 203; FQ-10 добавила ListDetailLayout"
-                + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206.")
-            .hasSize(206);
+                + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206; ДГ2-14.2 добавил RecordHistoryOpener — итого 207.")
+            .hasSize(207);
     }
 
     @Test

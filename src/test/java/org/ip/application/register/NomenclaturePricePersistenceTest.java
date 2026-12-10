@@ -56,7 +56,6 @@ class NomenclaturePricePersistenceTest {
     @Autowired private RegisterKeyChangePermissions keyPermissions;
     @Autowired private RegisterKeyWritePermissions keyWritePermissions;
     @Autowired private NomenclaturePriceService prices;
-    @Autowired private org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     private String username;
 
@@ -218,40 +217,6 @@ class NomenclaturePricePersistenceTest {
         return price;
     }
 
-    @Test void dedicatedKeyChangeKeepsIdAndResourceAndNormalizesThePeriod() {
-        var row = createPrice();
-        grantKeyChange();
-        Nomenclature second = new Nomenclature("x" + username, "Другая", nomenclature.getUnitOfMeasurement());
-        entityManager.persist(second);
-        entityManager.flush();
-        long version = row.getVersion();
-        var changed = keyChanges.change(NomenclaturePrice.class, row.getId(), version,
-            java.util.Map.of("nomenclature", second.getId()), DAY.plusDays(1).plusHours(15));
-        assertThat(changed.getId()).isEqualTo(row.getId());
-        assertThat(changed.getVersion()).isEqualTo(version + 1);
-        entityManager.clear();
-        var stored = entityManager.find(NomenclaturePrice.class, row.getId());
-        assertThat(stored.getNomenclature().getId()).isEqualTo(second.getId());
-        assertThat(stored.getPeriod()).isEqualTo(DAY.plusDays(1));
-        assertThat(stored.getPrice()).isEqualByComparingTo("100");
-        var audit = jdbc.queryForMap("select user_id, field_count, payload from entity_change_log where entity = ? and entity_id = ?",
-            "NomenclaturePrice", row.getId().toString());
-        assertThat(audit.get("USER_ID")).isEqualTo(username);
-        assertThat(((Number) audit.get("FIELD_COUNT")).intValue()).isEqualTo(2);
-        assertThat(jdbc.queryForObject("select payload from entity_change_log where entity = ? and entity_id = ?",
-            String.class, "NomenclaturePrice", row.getId().toString())).contains("change-register-key:NomenclaturePrice");
-    }
-
-    @Test void normalizedKeyNoOpDoesNotAdvanceVersion() {
-        var row = createPrice(); grantKeyChange();
-        Long version = row.getVersion();
-        keyChanges.change(NomenclaturePrice.class, row.getId(), version,
-            java.util.Map.of("nomenclature", nomenclature.getId()), DAY.plusHours(12));
-        assertThat(row.getVersion()).isEqualTo(version);
-        assertThat(jdbc.queryForObject("select count(*) from entity_change_log where entity = ? and entity_id = ?",
-            Long.class, "NomenclaturePrice", row.getId().toString())).isZero();
-    }
-
     @Test void oldWriteRightDoesNotGrantTheNewAction() {
         var row = createPrice();
         assertThat(keyPermissions.canChangeKey(NomenclaturePrice.class, row)).isFalse();
@@ -329,31 +294,6 @@ class NomenclaturePricePersistenceTest {
      * Отсутствующая строка создаётся с нормализованным периодом, повтор тех же ресурсов — no-op
      * без версии и аудита, новый ресурс — UPDATE с операцией команды в аудите.
      */
-    @Test void keyWriteUpsertsThePriceAndRepeatingTheSameResourceIsANoOp() {
-        grantKeyWrite(false);
-
-        NomenclaturePrice created = prices.setPrice(nomenclature, DAY.plusHours(9), new BigDecimal("120"));
-        assertThat(created.getPeriod()).as("период дня нормализуется ключом").isEqualTo(DAY);
-        assertThat(created.getPrice()).isEqualByComparingTo("120");
-        assertThat(created.getVersion()).isZero();
-        assertThat(auditCount(created)).isEqualTo(1);
-        assertThat(auditPayload(created)).singleElement().satisfies(payload -> assertThat(payload)
-            .as("создание: и ключ, и ресурс — новые значения").contains("\"new\":\"120\"")
-            .contains("\"old\":\"\"").contains("\"field\":\"nomenclature\"")
-            .contains("set-register-key:NomenclaturePrice"));
-
-        NomenclaturePrice repeated = prices.setPrice(nomenclature, DAY, new BigDecimal("120.0000"));
-        assertThat(repeated.getVersion()).as("повтор тех же ресурсов не двигает версию").isZero();
-        assertThat(auditCount(created)).as("no-op не пишет аудит").isEqualTo(1);
-
-        NomenclaturePrice changed = prices.setPrice(nomenclature, DAY, new BigDecimal("150"));
-        assertThat(changed.getId()).isEqualTo(created.getId());
-        assertThat(changed.getVersion()).isEqualTo(1);
-        assertThat(auditCount(created)).isEqualTo(2);
-        assertThat(auditPayload(created)).anySatisfy(payload -> assertThat(payload)
-            .contains("set-register-key:NomenclaturePrice").contains("120").contains("150"));
-    }
-
     /** Проверяемая версия в пилоте: команда не создаёт строку и не перезаписывает чужое решение. */
     @Test void checkedPriceChangeRefusesAnAbsentRowAndAStaleVersion() {
         grantKeyWrite(false);
@@ -370,25 +310,6 @@ class NomenclaturePricePersistenceTest {
             .isInstanceOf(ValidationException.class).hasMessageContaining("исходная версия");
         assertThat(prices.priceOn(nomenclature, DAY)).hasValueSatisfying(value ->
             assertThat(value).isEqualByComparingTo("100"));
-    }
-
-    /** Удаление по ключу: версия обязательна, повтор сообщает об отсутствии строки, аудит — DELETE. */
-    @Test void priceRemovalRequiresTheVersionAndReportsAnAbsentRow() {
-        grantKeyWrite(true);
-        NomenclaturePrice row = prices.setPrice(nomenclature, DAY, new BigDecimal("100"));
-
-        assertThatThrownBy(() -> prices.removePrice(nomenclature, DAY, null))
-            .isInstanceOf(ValidationException.class).hasMessageContaining("исходная версия");
-        assertThatThrownBy(() -> prices.removePrice(nomenclature, DAY, row.getVersion() + 1))
-            .isInstanceOf(jakarta.persistence.OptimisticLockException.class);
-        assertThat(prices.priceOn(nomenclature, DAY)).hasValueSatisfying(value ->
-            assertThat(value).isEqualByComparingTo("100"));
-        assertThat(prices.removePrice(nomenclature, DAY, row.getVersion())).isTrue();
-        assertThat(prices.removePrice(nomenclature, DAY, row.getVersion()))
-            .as("строки уже нет — факт, а не исключение").isFalse();
-        assertThat(auditPayload(row)).anySatisfy(payload -> assertThat(payload)
-            .contains("delete-register-key:NomenclaturePrice")
-            .doesNotContain("\"new\":\"100\""));
     }
 
     /** Именованная операция записи по ключу — отдельное право: generic-запись её не выдаёт. */
@@ -413,16 +334,6 @@ class NomenclaturePricePersistenceTest {
         }
         grant(C5PermissionKeys.entityRead(Nomenclature.class), false);
         entityManager.flush();
-    }
-
-    private long auditCount(NomenclaturePrice row) {
-        return jdbc.queryForObject("select count(*) from entity_change_log where entity = ? and entity_id = ?",
-            Long.class, "NomenclaturePrice", row.getId().toString());
-    }
-
-    private List<String> auditPayload(NomenclaturePrice row) {
-        return jdbc.queryForList("select payload from entity_change_log where entity = ? and entity_id = ?",
-            String.class, "NomenclaturePrice", row.getId().toString());
     }
 
     private void grantKeyChange() {

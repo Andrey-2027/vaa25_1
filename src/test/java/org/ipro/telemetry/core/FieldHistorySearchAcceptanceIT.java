@@ -128,6 +128,20 @@ class FieldHistorySearchAcceptanceIT {
             var pastEnd=service.search(bulk,new Offset(VOLUME,50,Sort.unsorted()));
             assertThat(pastEnd.getTotalElements()).isEqualTo(VOLUME);assertThat(pastEnd).isEmpty();
 
+            // Record extent, stable navigation, filter options and count-free fetch are read paths too.
+            var extent=service.range("Bulk","1").orElseThrow();
+            assertThat(extent.total()).isEqualTo(1);assertThat(extent.first()).isEqualTo(extent.last());
+            var located=service.locate(bulk,Sort.unsorted(),first.getContent().get(0).id(),0).orElseThrow();
+            assertThat(located.index()).isZero();assertThat(located.total()).isEqualTo(VOLUME);
+            var nextLocated=service.locate(bulk,Sort.unsorted(),first.getContent().get(0).id(),1).orElseThrow();
+            assertThat(nextLocated.index()).isEqualTo(1);
+            assertThat(service.options(FieldHistory.Option.ENTITY,"Bulk",Set.of(),0,20)).containsExactly("Bulk");
+            assertThat(service.options(FieldHistory.Option.USER_ID,"bulk",Set.of(),0,20)).contains("bulk-user");
+            assertThat(service.options(FieldHistory.Option.ENTITY,"",Set.of("Bulk"),0,20)).containsExactly("Bulk");
+            probe.reset();
+            assertThat(service.fetch(bulk,new Offset(0,50,Sort.unsorted()))).hasSize(50);
+            assertThat(probe.counts.get()).isZero();assertThat(probe.selects.get()).isEqualTo(1);
+
             // The unique match is the oldest row, outside the first 2000 by changed_at DESC.
             var beyond2000=service.search(filter(null,null,null,null,null,Set.of(),null,null,"status","Черновик",null,null),
                     new Offset(0,20,Sort.unsorted()));
@@ -212,6 +226,11 @@ class FieldHistorySearchAcceptanceIT {
             assertThat(probe.sql).allSatisfy(sql->assertThat(sql.toLowerCase(Locale.ROOT))
                     .contains("entity_change_log").doesNotContain("setting_value"));
             probe.reset();
+            service.range("Bulk","1");service.locate(bulk,Sort.unsorted(),first.getContent().get(0).id(),0);
+            service.fetch(bulk,new Offset(0,50,Sort.unsorted()));service.options(FieldHistory.Option.ENTITY,"Bulk",Set.of(),0,20);
+            assertThat(probe.sql).allSatisfy(sql->assertThat(sql.toLowerCase(Locale.ROOT))
+                    .contains("entity_change_log").doesNotContain("setting_value"));
+            probe.reset();
             assertThat(service.details(target)).isPresent();assertThat(probe.selects.get()).isEqualTo(1);
             probe.reset();
             assertThat(service.summaries(List.of(target,masked,legacy))).hasSize(3);assertThat(probe.selects.get()).isEqualTo(1);
@@ -225,9 +244,17 @@ class FieldHistorySearchAcceptanceIT {
             assertThatThrownBy(()->service.details(target)).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->service.summaries(List.of(target))).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->service.summaries(List.of())).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.range("Bulk","1")).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.locate(Filter.all(),Sort.unsorted(),target,0)).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.fetch(Filter.all(),new Offset(0,20,Sort.unsorted()))).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.options(FieldHistory.Option.ENTITY,"Bulk",Set.of(),0,20)).isInstanceOf(AccessDeniedException.class);
             SecurityContextHolder.clearContext();probe.reset();
             assertThatThrownBy(()->service.count(Filter.all())).isInstanceOf(AccessDeniedException.class);
             assertThatThrownBy(()->service.search(Filter.all(),new Offset(0,20,Sort.unsorted()))).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.range("Bulk","1")).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.locate(Filter.all(),Sort.unsorted(),target,0)).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.fetch(Filter.all(),new Offset(0,20,Sort.unsorted()))).isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(()->service.options(FieldHistory.Option.ENTITY,"Bulk",Set.of(),0,20)).isInstanceOf(AccessDeniedException.class);
             assertThat(probe.total()).isZero();
             SecurityContextHolder.setContext(admin);
 

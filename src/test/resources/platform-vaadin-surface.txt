@@ -318,7 +318,7 @@ APP_API org.ipro.vaadin.explorer.ExplorerSnapshot
 APP_API org.ipro.vaadin.explorer.SubsystemSummaryAssembler
 APP_API org.ipro.vaadin.search.GlobalSearchHeader
 
-# ---- APP_SPI (19)
+# ---- APP_SPI (20)
 APP_SPI org.ipro.form.coordinator.FormOpenObserver
 APP_SPI org.ipro.vaadin.explorer.ui.ExplorerFormPreviewPort
 APP_SPI org.ipro.vaadin.explorer.ui.ExplorerSourcePort
@@ -338,6 +338,8 @@ APP_SPI org.ipro.form.link.EntityStructureNavigation
 APP_SPI org.ipro.form.spi.FormSettingsStore
 APP_SPI org.ipro.form.spi.GridViewStore
 APP_SPI org.ipro.form.spi.WorkspaceGateway
+# ДГ2-14.2: узкий контракт открытия истории из карточки; реализация — адаптер приложения.
+APP_SPI org.ipro.form.spi.RecordHistoryOpener
 # Consumer P2: ItemFormVariants.addDefault requires this callback in application bytecode.
 # Its signature is closed over APP_API FormContext and Vaadin Component; the registry stays MODULE_API.
 APP_SPI org.ipro.form.registry.FormFactory
@@ -456,7 +458,7 @@ INTERNAL org.ipro.form.registry.SelectionFilter
 INTERNAL org.ipro.vaadin.explorer.config.EntityExplorerAutoConfiguration
 INTERNAL org.ipro.vaadin.search.config.GlobalSearchVaadinAutoConfiguration
 
-# ---- test-usage overlay (25)
+# ---- test-usage overlay (27)
 # AF6 stage 2: test-only card exercises the real nested-list factory and read boundary.
 test-usage org.ipro.form.registry.EmbeddedListFactory org/ip/form/EmbeddedListRuntimeIT.java org/ip/form/ItemFormConstructionTest.java
 # AF5.3: compare the generic renderer with the new remaining-fields node.
@@ -472,6 +474,9 @@ test-usage org.ipro.form.builder.layout.RemainingFieldsNode org/ip/form/ItemForm
 #
 # FieldRenderer: пилот instance-name проверяет рендер ссылки вызовом renderer'а напрямую.
 test-usage org.ipro.form.FieldRenderer org/ipro/fetch/instance/InstanceNamePilotIT.java
+# ДГ2-14.5: интеграционные assertions истории читают компоненты карточки напрямую.
+test-usage org.ipro.form.CommandBar org/ip/views/admin/CardHistoryIntegrationAssertions.java
+test-usage org.ipro.form.FormBinding org/ip/views/admin/CardHistoryCardStateTest.java org/ip/views/admin/CardHistoryIntegrationAssertions.java
 # П.2: снимок сверяет поля поиска панели отборов с двумя другими путями автокомплита.
 test-usage org.ipro.form.builder.ContextFilterPanel org/ip/form/FormSettingsSnapshotTest.java org/ip/form/AutoformFilterPanelTest.java
 # TableSectionFactory: startup-валидация секций проверяется на реальной метаданных приложения.

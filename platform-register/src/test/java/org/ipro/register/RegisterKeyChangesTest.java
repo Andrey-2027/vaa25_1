@@ -44,9 +44,13 @@ class RegisterKeyChangesTest {
     private Long id;
 
     @BeforeEach void setUp() {
+        String postgres = System.getenv("REGISTER_AUDIT_TEST_DATABASE_URL");
+        if (postgres != null && !postgres.equals("jdbc:postgresql://127.0.0.1:15489/diagnostics_dg2063")) throw new IllegalArgumentException("Expected isolated diagnostics PostgreSQL");
         hibernate = new StandardServiceRegistryBuilder()
-            .applySetting("hibernate.connection.driver_class", "org.h2.Driver")
-            .applySetting("hibernate.connection.url", "jdbc:h2:mem:key_" + UUID.randomUUID())
+            .applySetting("hibernate.connection.driver_class", postgres == null ? "org.h2.Driver" : "org.postgresql.Driver")
+            .applySetting("hibernate.connection.url", postgres == null ? "jdbc:h2:mem:key_" + UUID.randomUUID() : postgres)
+            .applySetting("hibernate.connection.username", postgres == null ? "sa" : System.getenv("DIAGNOSTICS_TEST_DATABASE_USER"))
+            .applySetting("hibernate.connection.password", postgres == null ? "" : System.getenv("DIAGNOSTICS_TEST_DATABASE_PASSWORD"))
             .applySetting("hibernate.hbm2ddl.auto", "create-drop")
             .applySetting("hibernate.show_sql", "false").build();
         factory = new MetadataSources(hibernate).addAnnotatedClass(KeyRow.class)
@@ -100,13 +104,23 @@ class RegisterKeyChangesTest {
         verifyNoInteractions(audit); assertThat(published).isEmpty();
     }
 
-    @Test void auditFailureRollsBackTheKeyAndDoesNotPublishACommittedChange() {
-        doThrow(new IllegalStateException("audit-store-failed")).when(audit).acceptFieldChangeDurable(any());
-        assertThatThrownBy(() -> command.change(KeyRow.class, id, 0L, Map.of("code", "after"), null))
-            .hasMessageContaining("audit-store-failed");
+    @Test void outerRollbackPublishesNoAuditAndKeepsTheKey() {
+        assertThatThrownBy(() -> new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            command.change(KeyRow.class, id, 0L, Map.of("code", "after"), null);
+            throw new IllegalStateException("outer-rollback");
+        })).hasMessageContaining("outer-rollback");
         assertThat(load().code).isEqualTo("before");
         assertThat(load().getVersion()).isZero();
+        verifyNoInteractions(audit);
         assertThat(published).noneMatch(EntityChangedEvent.class::isInstance);
+    }
+
+    @Test void auditFailureAfterCommitDoesNotRollBackTheCommittedKey() {
+        doThrow(new IllegalStateException("audit-store-failed")).when(audit).acceptFieldChangeDurable(any());
+        var changed = command.change(KeyRow.class, id, 0L, Map.of("code", "after"), null);
+        assertThat(changed.getVersion()).isEqualTo(1L);
+        assertThat(load().code).as("сбой публикации не откатывает уже принятую запись").isEqualTo("after");
+        assertThat(published).anyMatch(EntityChangedEvent.class::isInstance);
     }
 
     @Test void aDeniedNewStateRollsBackAndPublishesNoAudit() {

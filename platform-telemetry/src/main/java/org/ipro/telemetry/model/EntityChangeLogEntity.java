@@ -68,6 +68,20 @@ public class EntityChangeLogEntity {
     @Column(name = "trace_id", length = 40)
     private String traceId;
 
+    @Column(name = "operation_id", length = 64)
+    private String operationId;
+    @Column(name = "instance_id", length = 256)
+    private String instanceId;
+    @Column(name = "run_id", length = 256)
+    private String runId;
+
+    public String getOperationId() { return operationId; }
+    public void setOperationId(String value) { operationId = value; }
+    public String getInstanceId() { return instanceId; }
+    public void setInstanceId(String value) { instanceId = value; }
+    public String getRunId() { return runId; }
+    public void setRunId(String value) { runId = value; }
+
     @Column(name = "field_count")
     private Integer fieldCount;
 

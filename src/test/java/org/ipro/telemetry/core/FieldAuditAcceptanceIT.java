@@ -49,7 +49,9 @@ class FieldAuditAcceptanceIT {
     private void specification(FieldAuditTransactionsIT.Fixture f,Seed seed) throws Exception {
         f.jdbc.update("DELETE FROM entity_change_log");
         long[] ids=new long[3];
+        FieldAuditCorrelation[] correlation={null};
         f.tx.executeWithoutResult(s->{try(var scope=f.operations.beginOperation("accept:specification")){
+            correlation[0]=FieldAuditCorrelation.of(f.operations.currentOperation());
             var nominal=f.em.find(Nomenclature.class,seed.specNom());var journal=f.em.find(Journal.class,seed.journal());
             var spec=new PrdSpec();spec.setCodeSpec("SPEC-1");spec.setNomenclature(nominal);spec.setJournal(journal);spec.setComment("DO-NOT-STORE-COMMENT");
             long before=sql(f);f.em.persist(spec);
@@ -59,7 +61,9 @@ class FieldAuditAcceptanceIT {
             ids[0]=spec.getId();ids[1]=material.getId();ids[2]=operation.getId();
         }});
         assertThat(f.count()).isEqualTo(1);
-        var stored=f.jdbc.queryForMap("SELECT id,entity,entity_id,record_code,record_name,payload_version FROM entity_change_log");
+        var stored=f.jdbc.queryForMap("SELECT id,entity,entity_id,record_code,record_name,payload_version,operation_id,instance_id,run_id FROM entity_change_log");
+        assertThat(stored.get("operation_id")).isEqualTo(correlation[0].operationId());
+        assertThat(stored.get("instance_id")).isEqualTo(correlation[0].instanceId());assertThat(stored.get("run_id")).isEqualTo(correlation[0].runId());
         assertThat(stored.get("entity")).isEqualTo("PrdSpec");assertThat(stored.get("entity_id")).isEqualTo(String.valueOf(ids[0]));
         assertThat(stored.get("record_code")).isEqualTo("SPEC-1");assertThat(stored.get("record_name")).isEqualTo("Original specification name");
         assertThat(((Number)stored.get("payload_version")).intValue()).isEqualTo(2);
@@ -74,12 +78,14 @@ class FieldAuditAcceptanceIT {
 
         f.jdbc.update("DELETE FROM entity_change_log WHERE id<>?",stored.get("id"));
         f.tx.executeWithoutResult(s->{try(var scope=f.operations.beginOperation("accept:repeat")){
+            correlation[0]=FieldAuditCorrelation.of(f.operations.currentOperation());
             var value=f.em.find(PrdSpecMtr.class,ids[1]);var parent=value.getPrdSpec();var reference=value.getNomenclature();
             assertThat(Hibernate.isInitialized(parent)).isFalse();assertThat(Hibernate.isInitialized(reference)).isFalse();
             long before=sql(f);value.setQt(new BigDecimal("2.000"));f.em.flush();value.setQt(new BigDecimal("3.000"));f.em.flush();
             assertThat(sql(f)-before).isEqualTo(2);assertThat(Hibernate.isInitialized(parent)).isFalse();assertThat(Hibernate.isInitialized(reference)).isFalse();
         }});
         var updated=JSON.readTree(f.jdbc.queryForObject("SELECT payload FROM entity_change_log WHERE change_type='UPDATE'",String.class));
+        assertThat(f.jdbc.queryForObject("SELECT operation_id FROM entity_change_log WHERE change_type='UPDATE'",String.class)).isEqualTo(correlation[0].operationId());
         var summary=field(updated,"PrdSpecMtr");assertThat(summary.path("changed").asInt()).isEqualTo(1);assertThat(summary.path("rows")).hasSize(1);
         var quantity=field(summary.path("rows").get(0).path("changes"),"qt");
         assertThat(quantity.path("old").asText()).isEqualTo("1.000");assertThat(quantity.path("new").asText()).isEqualTo("3.000");
@@ -158,7 +164,18 @@ class FieldAuditAcceptanceIT {
         assertThat(f.jdbc.queryForObject("SELECT payload_version FROM entity_change_log",Integer.class)).isEqualTo(2);
     }
     private static long sql(FieldAuditTransactionsIT.Fixture f){return f.factory.getStatistics().getPrepareStatementCount();}
-    private static String payload(FieldAuditTransactionsIT.Fixture f){return f.jdbc.queryForObject("SELECT payload FROM entity_change_log",String.class);}
+    private static String payload(FieldAuditTransactionsIT.Fixture f){
+        String payload=f.jdbc.queryForObject("SELECT payload FROM entity_change_log",String.class);
+        var summary=org.ipro.telemetry.api.FieldHistoryDetailsReader.summarize(1,2,payload);
+        var details=org.ipro.telemetry.api.FieldHistoryDetailsReader.read(2,payload);
+        assertThat(summary.state()).isEqualTo(org.ipro.telemetry.api.FieldHistory.SummaryState.READABLE);
+        assertThat(summary.sections()).hasSameSizeAs(details.sections());
+        for(int i=0;i<summary.sections().size();i++){
+            assertThat(summary.sections().get(i).path()).isEqualTo(details.sections().get(i).path());
+            assertThat(summary.sections().get(i).rows()).isEqualTo(details.sections().get(i).rows());
+        }
+        return payload;
+    }
     private static JsonNode field(JsonNode fields,String name){for(var value:fields)if(value.path("field").asText().equals(name))return value;throw new AssertionError("Missing field "+name);}
     private static JsonNode row(JsonNode fields,String section){return field(fields,section).path("rows").get(0);}
     private static List<String> names(JsonNode fields){List<String> result=new ArrayList<>();fields.forEach(field->result.add(field.path("field").asText()));return result;}

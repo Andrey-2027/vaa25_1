@@ -3,7 +3,7 @@ package org.ip.views.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
 import java.util.List;
-import org.ipro.telemetry.core.FieldAuditQueryService;
+import org.ipro.telemetry.api.FieldHistory;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,7 +11,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 class HistoryPanelCompatibilityTest {
     @Test void oldViewerPreservesScalarValuesAndSectionCountersInExtendedArray() throws Exception {
-        var service=mock(FieldAuditQueryService.class);when(service.queryChanges(any())).thenReturn(List.of());
+        var service=mock(FieldHistory.class);
         var panel=new HistoryPanel(service);
         String legacy="[{\"field\":\"price\",\"old\":\"1\",\"new\":\"2\"},{\"field\":\"Rows\",\"added\":2,\"removed\":1,\"changed\":3}]";
         var json=new ObjectMapper().readTree(legacy);
@@ -26,6 +26,6 @@ class HistoryPanelCompatibilityTest {
         assertThat(ReflectionTestUtils.getField(newRows.getFirst(),"newValue")).isEqualTo("2");
         assertThat(ReflectionTestUtils.getField(newRows.getLast(),"newValue")).isEqualTo("добавлено: 2, удалено: 1, изменено: 3");
         // The metadata remains inside its real element, never a fake field in the old grid.
-        verify(service).queryChanges(any());verifyNoMoreInteractions(service);
+        verifyNoInteractions(service);
     }
 }

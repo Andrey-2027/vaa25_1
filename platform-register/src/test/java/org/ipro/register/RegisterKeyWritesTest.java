@@ -89,9 +89,13 @@ class RegisterKeyWritesTest {
 
     @BeforeEach
     void setUp() {
+        String postgres = System.getenv("REGISTER_AUDIT_TEST_DATABASE_URL");
+        if (postgres != null && !postgres.equals("jdbc:postgresql://127.0.0.1:15489/diagnostics_dg2063")) throw new IllegalArgumentException("Expected isolated diagnostics PostgreSQL");
         hibernate = new StandardServiceRegistryBuilder()
-            .applySetting("hibernate.connection.driver_class", "org.h2.Driver")
-            .applySetting("hibernate.connection.url", "jdbc:h2:mem:keywrite_" + UUID.randomUUID())
+            .applySetting("hibernate.connection.driver_class", postgres == null ? "org.h2.Driver" : "org.postgresql.Driver")
+            .applySetting("hibernate.connection.url", postgres == null ? "jdbc:h2:mem:keywrite_" + UUID.randomUUID() : postgres)
+            .applySetting("hibernate.connection.username", postgres == null ? "sa" : System.getenv("DIAGNOSTICS_TEST_DATABASE_USER"))
+            .applySetting("hibernate.connection.password", postgres == null ? "" : System.getenv("DIAGNOSTICS_TEST_DATABASE_PASSWORD"))
             .applySetting("hibernate.hbm2ddl.auto", "create-drop")
             .applySetting("hibernate.show_sql", "false").build();
         factory = new MetadataSources(hibernate).addAnnotatedClass(PeriodRow.class)
@@ -164,6 +168,18 @@ class RegisterKeyWritesTest {
         assertThat(auditChanges("CREATE")).singleElement().satisfies(payload ->
             assertThat(payload).contains("amount").contains("10"));
         verify(policies, atLeastOnce()).recordCanonicalWrite(any());
+    }
+
+    @Test
+    void outerRollbackPublishesNoAuditAndKeepsTheRow() {
+        assertThatThrownBy(() -> new TransactionTemplate(manager).executeWithoutResult(status -> {
+            command.set(PeriodRow.class, Map.of("code", "sku-rollback"),
+                Map.of("amount", new BigDecimal("10")), PERIOD);
+            throw new IllegalStateException("outer-rollback");
+        })).hasMessageContaining("outer-rollback");
+        assertThat(load("sku-rollback")).isNull();
+        verifyNoInteractions(audit);
+        assertThat(published).noneMatch(EntityChangedEvent.class::isInstance);
     }
 
     @Test

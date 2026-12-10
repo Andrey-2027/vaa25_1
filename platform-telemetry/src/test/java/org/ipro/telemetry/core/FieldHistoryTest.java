@@ -48,6 +48,11 @@ class FieldHistoryTest {
                 var context=SecurityContextHolder.createEmptyContext();context.setAuthentication(auth);SecurityContextHolder.setContext(context);
                 assertThatThrownBy(()->service.search(Filter.all(),PageRequest.of(0,20))).isInstanceOf(AccessDeniedException.class);
                 assertThatThrownBy(()->service.count(Filter.all())).isInstanceOf(AccessDeniedException.class);
+                assertThatThrownBy(()->service.range("Document","1")).isInstanceOf(AccessDeniedException.class);
+                assertThatThrownBy(()->service.locate(Filter.all(),Sort.unsorted(),1,0)).isInstanceOf(AccessDeniedException.class);
+                assertThatThrownBy(()->service.fetch(Filter.all(),PageRequest.of(0,20))).isInstanceOf(AccessDeniedException.class);
+                assertThatThrownBy(()->service.options(FieldHistory.Option.ENTITY,"",Set.of(),0,20)).isInstanceOf(AccessDeniedException.class);
+
                 assertThatThrownBy(()->service.details(1)).isInstanceOf(AccessDeniedException.class);
                 assertThatThrownBy(()->service.summaries(List.of(1L))).isInstanceOf(AccessDeniedException.class);
                 assertThatThrownBy(()->service.summaries(List.of())).isInstanceOf(AccessDeniedException.class);
@@ -74,6 +79,10 @@ class FieldHistoryTest {
             assertThatThrownBy(()->service.search(Filter.all(),Pageable.unpaged())).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(()->service.search(Filter.all(),PageRequest.of(0,201))).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(()->service.details(0)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->service.range("", "1")).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->service.locate(Filter.all(),Sort.by("id; DROP TABLE entity_change_log"),1,0)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->service.locate(Filter.all(),Sort.unsorted(),0,0)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(()->service.locate(Filter.all(),Sort.unsorted(),1,2)).isInstanceOf(IllegalArgumentException.class);
             assertThat(service.summaries(List.of())).isEmpty();
             for(var ids:List.of(List.of(0L),List.of(-1L),List.of(1L,1L),
                     java.util.stream.LongStream.rangeClosed(1,201).boxed().toList(),java.util.Arrays.asList(1L,null)))

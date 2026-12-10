@@ -170,6 +170,7 @@ org.ipro.form.registry -> org.ipro.form.action
 org.ipro.form.registry -> org.ipro.form.builder
 org.ipro.form.registry -> org.ipro.form.builtin
 org.ipro.form.registry -> org.ipro.form.coordinator
+org.ipro.form.registry -> org.ipro.form.spi
 org.ipro.form.registry -> org.ipro.metadata
 org.ipro.jr -> org.ipro.jr.dom
 org.ipro.jr.config -> org.ipro.crud
@@ -276,6 +277,7 @@ org.ipro.register -> org.ipro.register.persistence
 org.ipro.register -> org.ipro.rls
 org.ipro.register -> org.ipro.rls.c5
 org.ipro.register -> org.ipro.telemetry.api
+org.ipro.register -> org.ipro.telemetry.core
 org.ipro.register.config -> org.ipro.crud
 org.ipro.register.config -> org.ipro.data
 org.ipro.register.config -> org.ipro.events
@@ -495,3 +497,18 @@ org.ipro.unidr.render -> org.ipro.rls
 
 # Card titles resolve persisted entity captions through the bounded canonical presentation service.
 org.ipro.form.coordinator -> org.ipro.data.presentation
+
+# Diagnostics/presence: form controls report observed actions through VaadinPresence.
+org.ipro.form -> org.ipro.vaadin.telemetry
+org.ipro.form.builtin -> org.ipro.vaadin.telemetry
+org.ipro.form.coordinator -> org.ipro.vaadin.telemetry
+
+# Presence labels read form wrappers and their metadata.
+org.ipro.vaadin.telemetry -> org.ipro.form.builtin
+org.ipro.vaadin.telemetry -> org.ipro.form.coordinator
+org.ipro.vaadin.telemetry -> org.ipro.metadata
+
+# Diagnostics: report task propagates session trace; C5 denial records security events.
+org.ipro.report.task -> org.ipro.telemetry.api
+org.ipro.rls.c5 -> org.ipro.telemetry.api
+org.ipro.rls.c5 -> org.ipro.telemetry.core

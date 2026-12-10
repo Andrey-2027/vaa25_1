@@ -555,6 +555,7 @@ class public org.ipro.form.builtin.ItemForm
   method public final void setEmbeddedListFactory(org.ipro.form.registry.EmbeddedListFactory)
   method public final void setEmbeddedQueryListFactory(org.ipro.form.registry.EmbeddedQueryListFactory)
   method public final void setOpeningParameters(java.util.Map<java.lang.String, java.lang.Object>)
+  method public final void setRecordHistoryOpener(java.util.function.Supplier<org.ipro.form.spi.RecordHistoryOpener>)
   method public final void validateDescriptionBehavior(org.ipro.form.builder.layout.ItemFormLayout)
   method public java.lang.Class<T> getEntityClass()
   method public java.lang.Runnable getOnCancel()
@@ -1354,6 +1355,10 @@ interface public abstract interface org.ipro.form.spi.GridViewStore
   method public abstract org.ipro.form.spi.GridView createView(java.lang.String, java.lang.String, java.lang.String, boolean)
   method public abstract org.ipro.form.spi.GridView updateView(org.ipro.form.spi.GridView)
   method public abstract void deleteView(java.lang.Long)
+
+interface public abstract interface org.ipro.form.spi.RecordHistoryOpener
+  method public abstract boolean supports(java.lang.Class<?>)
+  method public abstract void open(java.lang.Class<?>, java.lang.Long)
 
 interface public abstract interface org.ipro.form.spi.WorkspaceGateway
   method public abstract <T extends com.vaadin.flow.component.Component> void open(java.lang.Class<T>, java.lang.String, java.lang.String, java.util.function.Consumer<T>)

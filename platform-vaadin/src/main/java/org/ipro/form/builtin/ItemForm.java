@@ -227,6 +227,13 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
 
     /** История изменений записи (этап 10): кнопкой владеет хост, см. {@link ItemHistory}. */
     private ItemHistory<T> history;
+    private Supplier<org.ipro.form.spi.RecordHistoryOpener> recordHistoryOpener = () -> null;
+
+    /** Infrastructure extension; does not change entity bindings or persistence state. */
+    public final void setRecordHistoryOpener(Supplier<org.ipro.form.spi.RecordHistoryOpener> opener) {
+        recordHistoryOpener = java.util.Objects.requireNonNull(opener);
+        if (history != null) history.update();
+    }
 
     /** New API: an empty shell. The resolver builds it after the subclass constructor returns. */
     protected ItemForm() { descriptionForm = true; }
@@ -488,8 +495,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         add(commands.bar());
         add(readOnlyNotice);
 
-        history = new ItemHistory<>(entityClass, () -> entity, this::peekEntity,
-            commands);
+        history = new ItemHistory<>(entityClass, () -> entity, commands,
+            () -> recordHistoryOpener.get(), message -> Notification.show(message));
+        history.update();
+        addAttachListener(event -> history.update());
     }
 
     private static List<FieldMetadataInfo> filterFields(List<FieldMetadataInfo> allFields, List<String> fieldNames) {

@@ -235,6 +235,7 @@ public class FormResolver {
                 Component component = factory.create(context);
                 if (component instanceof ItemForm) {
                     ItemForm<T> form = (ItemForm<T>) component;
+                    configureHistory(form);
                     prepareDescription(form, entityClass);
                     applyItemCustomizers(entityClass, variant, id, form, parameters);
                     tableSectionFactory.attachTableSections(form, entityClass);
@@ -254,6 +255,7 @@ public class FormResolver {
             Component component = factory.create(context);
                 if (component instanceof ItemForm) {
                     ItemForm<T> form = (ItemForm<T>) component;
+                    configureHistory(form);
                     prepareDescription(form, entityClass);
                     applyItemCustomizers(entityClass, null, id, form, parameters);
                     tableSectionFactory.attachTableSections(form, entityClass);
@@ -266,9 +268,19 @@ public class FormResolver {
 
         // 3. Создать generic форму из метаданных
         ItemForm<T> genericForm = createGenericItemForm(entityClass, parameters);
+        configureHistory(genericForm);
         applyItemCustomizers(entityClass, null, id, genericForm, parameters);
         tableSectionFactory.attachTableSections(genericForm, entityClass);
         return genericForm;
+    }
+
+    private void configureHistory(ItemForm<?> form) {
+        form.setRecordHistoryOpener(() -> {
+            var provider = applicationContext.getBeanProvider(org.ipro.form.spi.RecordHistoryOpener.class);
+            if (provider == null) return null;
+            try { return provider.getIfAvailable(); }
+            catch (org.springframework.beans.factory.support.ScopeNotActiveException inactive) { return null; }
+        });
     }
 
     private void prepareDescription(ItemForm<?> form, Class<?> entityClass) {

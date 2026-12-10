@@ -283,8 +283,15 @@ class DeepLinkTwoUserAccessIT {
             .as("отказ не зависит от строки: он про субъект, а не про запись")
             .isInstanceOf(OpenResult.Forbidden.class);
         assertThat(absent.outcome()).isEqualTo(existing.outcome());
-        assertThat(absent.message()).isEqualTo(existing.message());
+        assertThat(withoutDiagnosticCode(absent.message()))
+            .as("отказ не зависит от строки: различается только уникальный код диагностики")
+            .isEqualTo(withoutDiagnosticCode(existing.message()));
         verify(gateway, never()).open(any(), anyString(), anyString(), any());
+    }
+
+    /** Код диагностики — идентификатор конкретного отказа, а не часть причины. */
+    private static String withoutDiagnosticCode(String message) {
+        return message.replaceAll("Код диагностики: [0-9a-f-]{36}", "Код диагностики: <уникальный>");
     }
 
     /**

@@ -44,7 +44,7 @@ class SubqueryRlsIT {
         @org.springframework.context.annotation.Bean
         org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes persistenceManagedTypes() {
             return org.springframework.orm.jpa.persistenceunit.PersistenceManagedTypes.of(
-                SubOuter.class.getName(), SubInner.class.getName());
+                SubOuter.class.getName(), SubInner.class.getName(), "org.ipro.query.list.QueryListEntity");
         }
     }
 

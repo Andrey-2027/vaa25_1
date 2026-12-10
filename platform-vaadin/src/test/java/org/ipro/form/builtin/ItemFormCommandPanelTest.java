@@ -225,4 +225,38 @@ class ItemFormCommandPanelTest {
         assertThat(CommandBar.forForm(form).hasCommand(ActionId.of("item.close"))).isFalse();
         assertThat(CommandBar.forForm(form).isVisible()).isFalse();
     }
+    @Test
+    void historyMenuUsesTheCurrentPersistedKeyWithoutApplyingBindingsOrSaving() {
+        var security = org.springframework.security.core.context.SecurityContextHolder.getContext();
+        security.setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
+                "admin", "unused", List.of(new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN"))));
+        var previousUi = com.vaadin.flow.component.UI.getCurrent();
+        try {
+            com.vaadin.flow.component.UI.setCurrent(new com.vaadin.flow.component.UI());
+            EntityMetadataInfo metadata = mock(EntityMetadataInfo.class);
+            doReturn(TestDocument.class).when(metadata).getEntityClass();
+            when(metadata.getFormFields()).thenReturn(List.of());
+            var item = new ItemForm<TestDocument>(metadata, mock(FieldFactory.class)) {
+                @Override public TestDocument getEntity() { throw new AssertionError("Bindings must not be applied"); }
+            };
+            var opener = mock(org.ipro.form.spi.RecordHistoryOpener.class);
+            when(opener.supports(TestDocument.class)).thenReturn(true);
+            item.setRecordHistoryOpener(() -> opener);
+            var saved = new TestDocument(); saved.setId(17L); item.setEntity(saved); item.setReadOnly(true);
+            var bar = CommandBar.forForm(item);
+            assertThat(bar.command(ActionId.of("item.history")).isVisible()).isTrue();
+            boolean dirty = item.isDirty();
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(bar,"execute",ActionId.of("item.history"),false);
+            org.mockito.Mockito.verify(opener).open(TestDocument.class,17L);
+            assertThat(item.isDirty()).isEqualTo(dirty);
+            item.applyPersistedEntity(saved);
+            var draft = new TestDocument(); item.setEntity(draft);
+            org.springframework.test.util.ReflectionTestUtils.invokeMethod(bar,"execute",ActionId.of("item.history"),false);
+            org.mockito.Mockito.verify(opener, org.mockito.Mockito.times(1)).open(org.mockito.ArgumentMatchers.any(),org.mockito.ArgumentMatchers.any());
+        } finally {
+            com.vaadin.flow.component.UI.setCurrent(previousUi);
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
 }

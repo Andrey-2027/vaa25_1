@@ -300,6 +300,11 @@ public class TelemetryAutoConfiguration {
     }
 
     @Bean
+    public org.ipro.telemetry.api.FieldAuditPolicy fieldAuditPolicy() {
+        return FieldAuditBridge::captures;
+    }
+
+    @Bean
     public FieldAuditQueryService fieldAuditQueryService(JdbcTemplate jdbcTemplate) {
         FieldAuditQueryService service = new FieldAuditQueryService(jdbcTemplate);
         FieldAuditBridge.setQueryService(service);

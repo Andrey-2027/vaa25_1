@@ -2,6 +2,7 @@ package org.ip.views.admin;
 
 import java.time.*;
 import org.ipro.telemetry.api.OperationJournal;
+import org.ipro.telemetry.api.FieldHistory;
 import org.springframework.data.domain.Sort;
 import org.ipro.filtergrid.FilterSpecification;
 
@@ -28,6 +29,13 @@ final class DiagnosticsState {
     record TracePosition(Long selectedId, Sort sort, Instant from, Instant to, String exactId,
                          String quickSearch, FilterSpecification<?> filters, Viewport viewport, double splitterPosition) { }
     record ErrorKey(Integer version,String fingerprint,String operation) { }
+    record HistoryRecord(String entity,String id) {
+        HistoryRecord {java.util.Objects.requireNonNull(entity);java.util.Objects.requireNonNull(id);}
+    }
+    record HistoryPosition(FieldHistory.Filter filter,Sort sort,Long selectedId,
+                           Viewport viewport,double divider,double verticalDivider,
+                           HistoryDetailsPanel.State details,HistoryRecord record,
+                           HistoryGridAdapter.Controls controls,FieldHistory.Details savedDetails,Period sharedPeriod) { }
     record ErrorPosition(ErrorKey selected, String user, String operation, Instant from, Instant to, Viewport viewport) { }
     private final java.util.Map<ListId,Viewport> viewports=new java.util.EnumMap<>(ListId.class);
     private TracePosition trace;

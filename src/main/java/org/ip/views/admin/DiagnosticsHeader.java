@@ -18,6 +18,7 @@ final class DiagnosticsHeader extends HorizontalLayout {
     private Consumer<String> search;
     private final Button find=new Button("Найти операцию");
     private final DiagnosticsState state;
+    private boolean restoring;
     DiagnosticsHeader(DiagnosticsState state, Consumer<DiagnosticsState.Period> onRefresh){this(state,onRefresh,Clock.systemUTC());}
     DiagnosticsHeader(DiagnosticsState state,Consumer<DiagnosticsState.Period> onRefresh,Clock clock){
         this.state=state;
@@ -32,6 +33,7 @@ final class DiagnosticsHeader extends HorizontalLayout {
         exact.setTooltipText("Точное совпадение в выбранном периоде");
         error.getStyle().set("color","var(--lumo-error-text-color)");
         Runnable apply=()->{
+            if(restoring)return;
             final DiagnosticsState.Period period;
             try {
                 period=DiagnosticsState.Period.capture(preset.getValue(),from.getValue(),to.getValue(),clock);
@@ -49,5 +51,6 @@ final class DiagnosticsHeader extends HorizontalLayout {
     }
     void onSearch(Consumer<String> handler){search=handler;find.setVisible(true);exact.setValueChangeMode(ValueChangeMode.EAGER);exact.setValue(state.searchText());
         exact.setTooltipText(null);}
+    void syncPeriod(){restoring=true;try{var p=state.period();preset.setValue(p.preset());from.setValue(p.from().atZone(TelemetryUi.ZONE).toLocalDate());to.setValue((p.preset()==DiagnosticsState.Preset.CUSTOM?p.to().minusNanos(1):p.to()).atZone(TelemetryUi.ZONE).toLocalDate());from.setVisible(p.preset()==DiagnosticsState.Preset.CUSTOM);to.setVisible(from.isVisible());updated.setText("Выборка на "+TelemetryUi.formatTime(p.refreshedAt())+" МСК");}finally{restoring=false;}}
     private void search(){if(search==null)return;state.searchText(exact.getValue());if(state.searchText().isBlank()){error.setText("Введите код случая, operationId или Trace ID.");return;}error.setText("");search.accept(state.searchText());}
 }

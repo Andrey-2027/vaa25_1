@@ -64,14 +64,14 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
 
     private static final String POSTGRES_CHANGE_SQL = """
             INSERT INTO entity_change_log
-                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?)
+                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version, operation_id, instance_id, run_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, ?)
             """;
 
     private static final String H2_CHANGE_SQL = """
             INSERT INTO entity_change_log
-                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ? FORMAT JSON, ?, ?, ?)
+                (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version, operation_id, instance_id, run_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ? FORMAT JSON, ?, ?, ?, ?, ?, ?)
             """;
 
     private sealed interface Entry permits EventEntry, StatsEntry, FieldAuditEntry {
@@ -470,7 +470,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 change.payload(),
                 change.recordCode(),
                 change.recordName(),
-                change.payloadVersion()
+                change.payloadVersion(), change.operationId(), change.instanceId(), change.runId()
         };
     }
 

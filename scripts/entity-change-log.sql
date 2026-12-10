@@ -12,7 +12,10 @@ CREATE TABLE IF NOT EXISTS entity_change_log (
     record_name   VARCHAR(500),           -- historical name captured at the event
     payload_version INT,                 -- NULL = unversioned; current writer explicitly supplies 2
     user_id       VARCHAR(100),
-    trace_id      VARCHAR(40),            -- связь с operation_log
+    trace_id      VARCHAR(40),            -- request trace; may contain several operations
+    operation_id  VARCHAR(64),            -- confirmed operation identity; NULL for legacy/unknown
+    instance_id   VARCHAR(256),
+    run_id        VARCHAR(256),
     field_count   INT,                    -- число изменённых полей (для грида без разбора JSON)
     payload       JSONB NOT NULL          -- [{"field":"price","old":"100","new":"150"}, ...]
 );

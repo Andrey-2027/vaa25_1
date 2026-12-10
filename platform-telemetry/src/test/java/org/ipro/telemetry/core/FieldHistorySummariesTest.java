@@ -64,4 +64,59 @@ class FieldHistorySummariesTest {
         var overflow=FieldHistorySummaries.read(1,null,"[{\"field\":\"rows\",\"added\":9223372036854775807,\"removed\":1,\"changed\":0}]");
         assertThat(overflow.state()).isEqualTo(SummaryState.UNREADABLE);
     }
+
+    @Test void sectionsMatchDetailsWithoutAddingGlobalCaptureTwiceOrLeakingValues() {
+        String payload="""
+            [{"field":"name","old":"private header"},
+             {"field":"PrdSpecMtr","added":1,"removed":0,"changed":2,"totalRows":3,"storedRows":1,
+              "omittedRows":2,"rows":[{"id":"private row","name":"private name","changes":[
+                {"field":"qt","old":"private value","newValue":{"kind":"SCALAR","truncated":true}}]}],
+              "capture":{"added":1,"removed":0,"changed":3,"totalRows":4,"storedRows":2,"omittedRows":2,
+                "omittedFields":0,"omittedSections":0,"rowsTruncated":true,"payloadTruncated":false}},
+             {"field":"PrdSpecOper","added":0,"removed":0,"changed":1,"rows":[{"id":22}]}]
+            """;
+        var summary=FieldHistorySummaries.read(11,2,payload);
+        var details=org.ipro.telemetry.api.FieldHistoryDetailsReader.read(2,payload);
+        assertThat(summary.rows()).isEqualTo(new RowCounts(1L,0L,3L,4L,2L,2L));
+        assertThat(summary.sections()).extracting(SectionSummary::path).containsExactly("PrdSpecMtr","PrdSpecOper");
+        for(int i=0;i<2;i++){
+            assertThat(summary.sections().get(i).rows()).isEqualTo(details.sections().get(i).rows());
+            assertThat(summary.sections().get(i).key()).isEqualTo(details.sections().get(i).key());
+        }
+        assertThat(summary.sections().get(0).notices()).contains(SummaryNotice.ROWS_OMITTED,SummaryNotice.VALUES_TRUNCATED);
+        assertThat(summary.sections().get(1).notices()).doesNotContain(SummaryNotice.ROWS_OMITTED,SummaryNotice.VALUES_TRUNCATED);
+        assertThat(summary.toString()).doesNotContain("private","qt");
+        assertThatThrownBy(()->summary.sections().clear()).isInstanceOf(UnsupportedOperationException.class);
+        assertThatThrownBy(()->summary.sections().get(0).notices().clear()).isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test void legacyUnknownDistributionAndDuplicateSectionPathsRemainExplicit() {
+        var old=FieldHistorySummaries.read(1,null,"""
+            [{"field":"lines","rows":[{"id":1}]},{"field":"lines","added":2,"removed":0,"changed":0}]
+            """);
+        assertThat(old.sections()).hasSize(2);
+        assertThat(old.sections().get(0).rows()).isEqualTo(new RowCounts(null,null,null,null,1L,null));
+        assertThat(old.sections().get(0).notices()).contains(SummaryNotice.CAPTURE_UNKNOWN);
+        assertThat(old.sections().get(1).key()).isNotEqualTo(old.sections().get(0).key());
+        var compatibility=new Summary(1,SummaryState.READABLE,java.util.List.of(),old.rows(),old.notices());
+        assertThat(compatibility.sections()).isEmpty();
+        var global=FieldHistorySummaries.read(1,2,"""
+            [{"field":"name","capture":{"added":3,"removed":0,"changed":0,"totalRows":3,
+              "storedRows":0,"omittedRows":3,"omittedFields":0,"omittedSections":2,
+              "rowsTruncated":true,"payloadTruncated":true}}]
+            """);
+        assertThat(global.rows().added()).isEqualTo(3);
+        assertThat(global.sections()).isEmpty();
+        assertThat(global.notices()).contains(SummaryNotice.SECTIONS_OMITTED);
+    }
+
+    @Test void sectionBreakdownIsBoundedButOverallCountsStillCoverAllSections() {
+        var sections=new ArrayList<String>();
+        for(int i=0;i<20;i++)sections.add("{\"field\":\"section"+i+"\",\"added\":1,\"removed\":0,\"changed\":0,\"rows\":[]}");
+        var result=FieldHistorySummaries.read(1,2,"["+String.join(",",sections)+"]");
+        assertThat(result.sections()).hasSize(12);assertThat(result.rows().added()).isEqualTo(20);
+        assertThat(result.notices()).contains(SummaryNotice.SUMMARY_TRUNCATED);
+        var longPath=FieldHistorySummaries.read(1,2,"[{\"field\":\""+"x".repeat(513)+"\",\"added\":1}]");
+        assertThat(longPath.sections()).isEmpty();assertThat(longPath.notices()).contains(SummaryNotice.SUMMARY_TRUNCATED);
+    }
 }

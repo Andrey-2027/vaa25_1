@@ -1,192 +1,115 @@
 package org.ipro.form.builtin;
 
+import java.lang.reflect.Field;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.ipro.data.PersistentIdentity;
 import org.ipro.form.CommandPanel;
 import org.ipro.form.FormCommand;
 import org.ipro.form.action.ActionId;
-import com.vaadin.flow.component.button.Button;
-import com.vaadin.flow.component.button.ButtonVariant;
-import com.vaadin.flow.component.dialog.Dialog;
-import com.vaadin.flow.component.grid.Grid;
-import com.vaadin.flow.component.icon.VaadinIcon;
-import com.vaadin.flow.component.notification.Notification;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import org.ipro.form.spi.RecordHistoryOpener;
 import org.ipro.identity.IdentifiableEntity;
-import org.ipro.form.FieldRenderer;
 import org.ipro.metadata.annotation.TableSectionMetadata;
-import org.ipro.telemetry.core.FieldAuditBridge;
-import org.ipro.telemetry.core.FieldAuditQueryService;
-import org.springframework.security.core.Authentication;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.context.SecurityContextHolder;
 
-import java.lang.reflect.Method;
-import java.time.ZoneId;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.Consumer;
-import java.util.function.Supplier;
-
-/**
- * История изменений записи (этап 10): кнопка «История», журнал entity_change_log,
- * drill-down «поле | было | стало». Вынесено из {@link ItemForm} без изменений поведения.
- *
- * Владеет командой целиком (регистрирует в «Ещё» командной панели, переключает видимость).
- * Обновляется вызовом {@link #update()} из путей установки сущности формы.
- */
+/** Owns item.history; delegates display and policy to the application extension. */
 final class ItemHistory<T extends IdentifiableEntity<Long>> {
-
-    private final FormCommand historyCommand;
     private final Class<T> entityClass;
     private final Supplier<T> currentEntity;
-    private final Supplier<T> peekEntity;
+    private final Supplier<RecordHistoryOpener> openers;
+    private final Consumer<String> notice;
+    private final FormCommand command;
 
-    /**
-     * @param entityClass класс сущности формы (для имени в журнале; строкам — имя родителя)
-     * @param currentEntity текущая сущность без побочных эффектов (может быть null)
-     * @param peekEntity сущность с ленивым созданием (как {@code ItemForm.peekEntity()})
-     * @param commands командная панель формы: команда «История» живёт в «Ещё»
-     */
-    ItemHistory(Class<T> entityClass, Supplier<T> currentEntity, Supplier<T> peekEntity,
-                CommandPanel commands) {
+    ItemHistory(Class<T> entityClass, Supplier<T> currentEntity, CommandPanel commands,
+                Supplier<RecordHistoryOpener> openers, Consumer<String> notice) {
         this.entityClass = entityClass;
         this.currentEntity = currentEntity;
-        this.peekEntity = peekEntity;
-        this.historyCommand = commands.addMenu(ActionId.of("item.history"), "История", this::openHistoryDialog);
-        // Видна только ADMIN и только для существующей записи; пересчёт — update().
-        historyCommand.setVisible(false);
+        this.openers = openers;
+        this.notice = notice;
+        command = commands.addMenu(ActionId.of("item.history"), "История изменений", this::open);
+        command.setVisible(false);
     }
 
     void update() {
-        T entity = currentEntity.get();
-        historyCommand.setVisible(isAdmin() && entity != null && entity.getId() != null);
+        boolean visible = false;
+        if (isAdmin()) {
+            var opener = openers.get();
+            visible = opener != null && opener.supports(historyType());
+        }
+        command.setVisible(visible);
     }
 
     private static boolean isAdmin() {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        return auth != null && auth.getAuthorities().stream()
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.isAuthenticated() && auth.getAuthorities().stream()
                 .anyMatch(g -> "ROLE_ADMIN".equals(g.getAuthority()));
     }
 
-    private void openHistoryDialog() {
-        FieldAuditQueryService query = FieldAuditBridge.queryService();
-        if (query == null) {
-            Notification.show("Телеметрия выключена (ipro.telemetry.enabled=false)");
+    void open() {
+        // Repeat the decision here: hiding a command is not server authorization.
+        if (!isAdmin()) throw new AccessDeniedException("История изменений доступна только администратору.");
+        var opener = openers.get();
+        Class<?> type = historyType();
+        if (opener == null || !opener.supports(type)) {
+            notice.accept("История изменений для этого типа сейчас недоступна.");
             return;
         }
-        T current = peekEntity.get();
-        if (current == null || current.getId() == null) {
+        final Long id;
+        try {
+            id = historyId(currentEntity.get());
+        } catch (IllegalStateException failure) {
+            notice.accept("Не удалось определить сохранённого владельца истории.");
             return;
         }
-        String entityName = historyEntityName();
-        String entityId = historyEntityId(current);
-
-        Dialog dialog = new Dialog();
-        dialog.setHeaderTitle("История изменений: " + entityName + " #" + entityId);
-        dialog.setWidth("900px");
-        dialog.setHeight("560px");
-
-        Grid<FieldAuditQueryService.ChangeRow> grid =
-                new Grid<>(FieldAuditQueryService.ChangeRow.class, false);
-        grid.addColumn(r -> FieldRenderer.dateTimeWithSeconds().apply(
-                r.changedAt() == null ? null : r.changedAt().atZone(ZoneId.systemDefault())))
-                .setHeader("Время");
-        grid.addColumn(FieldAuditQueryService.ChangeRow::changeType).setHeader("Тип");
-        grid.addColumn(FieldAuditQueryService.ChangeRow::userId).setHeader("Пользователь");
-        grid.addColumn(FieldAuditQueryService.ChangeRow::fieldCount).setHeader("Полей");
-        grid.addItemDoubleClickListener(e -> openChangeDetail(query, e.getItem().id()));
-        try {
-            grid.setItems(query.queryChanges(new FieldAuditQueryService.ChangeFilter(
-                    entityName, entityId, null, null, null, 200)));
-        } catch (RuntimeException e) {
-            // Vaadin UI-поток может не иметь SecurityContext (ROLE_ADMIN в query.
-            // ShowErrorMessage: вместо пустого грида - понятное сообщение.
-            Notification.show("Нет доступа к журналу: " + e.getMessage());
+        if (id == null) {
+            notice.accept("Сначала сохраните запись. История появляется после сохранения.");
+            return;
         }
-
-        dialog.add(grid);
-        dialog.open();
-    }
-
-    private void openChangeDetail(FieldAuditQueryService query, long changeId) {
-        String payload = query.payloadById(changeId);
-        Dialog dialog = new Dialog();
-        dialog.setHeaderTitle("Изменение полей (id=" + changeId + ")");
-        dialog.setWidth("750px");
-        dialog.setHeight("480px");
-        if (payload == null || payload.isBlank()) {
-            dialog.add(new com.vaadin.flow.component.html.Span("payload отсутствует"));
-        } else {
-            Grid<FieldDiff> grid = new Grid<>(FieldDiff.class, false);
-            grid.addColumn(FieldDiff::field).setHeader("Поле").setAutoWidth(true);
-            grid.addColumn(FieldDiff::oldValue).setHeader("Было").setWidth("280px");
-            grid.addColumn(FieldDiff::newValue).setHeader("Стало").setWidth("280px");
-            grid.setItems(parseDiff(payload));
-            dialog.add(grid);
-        }
-        dialog.open();
-    }
-
-    /** Имя сущности для журнала: для строк табличных частей — имя родителя. */
-    private String historyEntityName() {
-        TableSectionMetadata section = entityClass.getAnnotation(TableSectionMetadata.class);
-        return section != null ? section.parentEntity().getSimpleName() : entityClass.getSimpleName();
-    }
-
-    /** ID записи для журнала: для строк табличных частей — id родителя. */
-    private String historyEntityId(T current) {
-        TableSectionMetadata section = entityClass.getAnnotation(TableSectionMetadata.class);
-        if (section == null) {
-            return String.valueOf(current.getId());
+        if (id <= 0) {
+            notice.accept("Не удалось определить сохранённую запись для истории.");
+            return;
         }
         try {
-            String getter = "get" + Character.toUpperCase(section.parentField().charAt(0))
-                    + section.parentField().substring(1);
-            Method getParent = entityClass.getMethod(getter);
-            Object parent = getParent.invoke(current);
-            if (parent != null) {
-                Object parentId = parent.getClass().getMethod("getId").invoke(parent);
-                if (parentId != null) {
-                    return String.valueOf(parentId);
-                }
+            opener.open(type, id);
+        } catch (AccessDeniedException denied) {
+            notice.accept("Недостаточно прав для просмотра истории изменений.");
+        } catch (RuntimeException failure) {
+            notice.accept("Не удалось открыть историю изменений. Повторите попытку.");
+        }
+    }
+
+    private Class<?> historyType() {
+        var section = entityClass.getAnnotation(TableSectionMetadata.class);
+        return section == null ? entityClass : section.parentEntity();
+    }
+
+    private Long historyId(T current) {
+        var section = entityClass.getAnnotation(TableSectionMetadata.class);
+        if (section == null) return PersistentIdentity.longId(current);
+        if (current == null || !PersistentIdentity.isPropertyLoaded(current, section.parentField())) {
+            throw new IllegalStateException("No loaded section owner");
+        }
+        // Read the mapped field, not an arbitrary getter which could trigger loading or binding.
+        try {
+            Field parentField = field(entityClass, section.parentField());
+            if (!parentField.trySetAccessible()) throw new IllegalStateException("Owner field inaccessible");
+            Object parent = parentField.get(current);
+            if (parent == null || !section.parentEntity().isInstance(parent)) {
+                throw new IllegalStateException("No section owner");
             }
-        } catch (ReflectiveOperationException ignored) {
-            // падение резолва родителя — показываем id строки
-        }
-        return String.valueOf(current.getId());
-    }
-
-    private record FieldDiff(String field, String oldValue, String newValue) {
-    }
-
-    private static List<FieldDiff> parseDiff(String payload) {
-        try {
-            JsonNode root = new ObjectMapper().readTree(payload);
-            List<FieldDiff> result = new ArrayList<>();
-            if (root.isArray()) {
-                for (JsonNode node : root) {
-                    String field = node.get("field") == null ? "" : node.get("field").asText();
-                    if (node.has("added") || node.has("removed") || node.has("changed")) {
-                        String summary = "добавлено: " + num(node, "added")
-                                + ", удалено: " + num(node, "removed")
-                                + ", изменено: " + num(node, "changed");
-                        result.add(new FieldDiff(field, "", summary));
-                    } else {
-                        result.add(new FieldDiff(field, text(node.get("old")), text(node.get("new"))));
-                    }
-                }
-            }
-            return result;
-        } catch (Exception e) {
-            return List.of(new FieldDiff("payload", e.toString(), ""));
+            return PersistentIdentity.longId(parent);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("Cannot resolve section owner", failure);
         }
     }
 
-    private static String text(JsonNode node) {
-        return node == null || node.isNull() ? "" : node.asText();
+    private static Field field(Class<?> type, String name) throws NoSuchFieldException {
+        for (Class<?> cursor = type; cursor != null; cursor = cursor.getSuperclass()) {
+            try { return cursor.getDeclaredField(name); }
+            catch (NoSuchFieldException missing) { /* search the mapped superclass */ }
+        }
+        throw new NoSuchFieldException(name);
     }
 
-    private static String num(JsonNode node, String name) {
-        JsonNode value = node.get(name);
-        return value == null ? "0" : String.valueOf(value.asInt());
-    }
 }

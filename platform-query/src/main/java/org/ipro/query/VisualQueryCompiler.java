@@ -158,8 +158,10 @@ public final class VisualQueryCompiler {
             String predicate = compiledWhere.predicate();
             Map<String, String> runtimeNames = new HashMap<>();
             for (var binding : compiledWhere.bindings().entrySet()) {
-                if (binding.getKey().startsWith("visualFilterParam_") && PENDING_PARAM.equals(binding.getValue())) {
-                    String name = binding.getKey().substring("visualFilterParam_".length());
+                String bindingName = binding.getKey();
+                while (bindingName.startsWith("visualFilterCollision_")) bindingName = bindingName.substring("visualFilterCollision_".length());
+                if (bindingName.startsWith("visualFilterParam_") && PENDING_PARAM.equals(binding.getValue())) {
+                    String name = bindingName.substring("visualFilterParam_".length());
                     runtimeNames.put(binding.getKey(), name);
                     whereBindings.put(name, PENDING_PARAM);
                 } else whereBindings.put(binding.getKey(), binding.getValue());

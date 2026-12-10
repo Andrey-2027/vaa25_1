@@ -51,6 +51,9 @@ final class OperationDetailsView extends DialogForm<Void> {
     static Optional<OperationDetailsView> openOperation(OperationJournal journal, OperationJournal.Row selected) {
         return openOperation(journal, selected, 0);
     }
+    static Optional<OperationDetailsView> openSaved(OperationJournal journal,OperationJournal.Details details,int n1Threshold,TraceActions.Context context){
+        return show(Optional.of(details),journal,details.operation().primaryEventId(),details.operation().matchedEventId(),n1Threshold,context);
+    }
     static Optional<OperationDetailsView> openOperation(OperationJournal journal, OperationJournal.Row selected, int n1Threshold) {
         return show(journal.details(selected.key(), PageRequest.of(0, EVENT_PAGE_SIZE)), journal,
                 selected.primaryEventId(), selected.matchedEventId(), n1Threshold);

@@ -39,6 +39,7 @@ class AccountingObjectPilotIT {
     @Autowired RegisterKeyChanges keyChanges;
     @Autowired RegisterKeyChangePermissions keyPermissions;
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired RegisterRegistry historyRegisters;
     private static final LocalDateTime DATE = LocalDateTime.of(2026, 10, 6, 10, 0);
     @MockitoBean DataInitializer demo;
     @Autowired AccountingObjectSaveService commands;
@@ -497,6 +498,8 @@ class AccountingObjectPilotIT {
         assertThat(jdbc.queryForObject("select payload from entity_change_log where entity = ? and entity_id = ?",
             String.class, "NomenclatureAccountingObject", row.getId().toString()))
             .contains("change-register-key:NomenclatureAccountingObject", "workshop", "nomenclature", "period");
+        org.ip.views.admin.CardHistoryIntegrationAssertions.verify(entityManager.getEntityManagerFactory(),jdbc,
+            historyRegisters,NomenclatureAccountingObject.class,changed,NomenclatureAccountingObject.class,changed.getId(),1);
         assertThat(history()).isEmpty();
         assertThat(clockOrder()).isEqualTo(clock);
         // Owner is read only after restoring the subject that can read it.

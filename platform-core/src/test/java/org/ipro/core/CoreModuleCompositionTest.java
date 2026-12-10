@@ -113,6 +113,7 @@ class CoreModuleCompositionTest {
         "org.ipro.data.ListRead",
         "org.ipro.data.LookupRead",
         "org.ipro.data.PageRead",
+        "org.ipro.data.PersistentIdentity",
         "org.ipro.data.ReadTelemetry",
         "org.ipro.data.RestGraphException",
         "org.ipro.data.ScenarioFetchGraphResolver",

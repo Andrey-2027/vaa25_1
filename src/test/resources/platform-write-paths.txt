@@ -49,3 +49,9 @@ EXCEPTION platform-telemetry org.ipro.telemetry.core.AsyncEventSink — запи
 EXCEPTION platform-telemetry org.ipro.telemetry.core.RetentionPurgeJob — ретенция журнала: удаляет строки журнала по политике хранения; решение: d3-subsystem-extraction.md §8а
 EXCEPTION platform-telemetry org.ipro.telemetry.core.TraceServiceImpl — таблица настроек трассировки: техническая настройка контура, не сущность; решение: d3-subsystem-extraction.md §8а
 EXCEPTION platform-telemetry org.ipro.telemetry.config.FieldAuditSelfTest — самопроверка аудита на старте: пишет и откатывает в одной транзакции; решение: d3-subsystem-extraction.md §8а
+
+EXCEPTION platform-telemetry org.ipro.telemetry.core.DbClock — чтение времени БД через JdbcTemplate.execute, строк сущностей не пишет; решение: d3-subsystem-extraction.md §8а
+EXCEPTION platform-telemetry org.ipro.telemetry.core.FieldAuditQueryService — поиск истории изменений только читает entity_change_log, execute выбирает диалект; решение: d3-subsystem-extraction.md §8а
+EXCEPTION platform-telemetry org.ipro.telemetry.core.JournalSearchService — группировка ошибок только читает журнал, execute проверяет PostgreSQL; решение: d3-subsystem-extraction.md §8а
+EXCEPTION platform-telemetry org.ipro.telemetry.core.RegistryPublication — обслуживает диагностический реестр diag_session/diag_instance, технические таблицы; решение: d3-subsystem-extraction.md §8а
+EXCEPTION platform-telemetry org.ipro.telemetry.core.RetentionJobLease — аренда и результаты ретенции в diag_job_lease, техническая таблица; решение: d3-subsystem-extraction.md §8а

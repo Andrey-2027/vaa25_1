@@ -7,6 +7,7 @@ import java.sql.SQLException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.TransactionDefinition;
 import static org.mockito.Mockito.*;
 
 class FieldAuditSearchValuesTest {
@@ -37,8 +38,18 @@ class FieldAuditSearchValuesTest {
             var connection=mock(Connection.class);var metadata=mock(DatabaseMetaData.class);
             when(connection.getMetaData()).thenReturn(metadata);when(metadata.getDatabaseProductName()).thenReturn(product);
             var dialect=TelemetrySqlDialect.detect(connection);
-            if(product.equals("PostgreSQL")||product.equals("H2"))assertThat(dialect.requireHistorySearch()).isNotNull();
-            else assertThatThrownBy(dialect::requireHistorySearch).isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+            if(product.equals("PostgreSQL")) {
+                assertThat(dialect.requireHistorySearch()).isNotNull();
+                assertThat(dialect.requireHistoryReadPolicy().isolationLevel())
+                        .isEqualTo(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+            } else if(product.equals("H2")) {
+                assertThat(dialect.requireHistorySearch()).isNotNull();
+                assertThat(dialect.requireHistoryReadPolicy().isolationLevel())
+                        .isEqualTo(TransactionDefinition.ISOLATION_SERIALIZABLE);
+            } else {
+                assertThatThrownBy(dialect::requireHistorySearch).isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+                assertThatThrownBy(dialect::requireHistoryReadPolicy).isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+            }
         }
     }
 

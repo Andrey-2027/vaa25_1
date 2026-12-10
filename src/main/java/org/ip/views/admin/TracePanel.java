@@ -299,6 +299,21 @@ final class TracePanel extends VerticalLayout {
         return TraceActions.download(actionsContext(journal,traceService),id,json);
     }
 
+    /** Reuses this existing journal boundary for callers that only need navigation actions. */
+    @org.springframework.stereotype.Component
+    static final class ContextFactory {
+        private final org.springframework.beans.factory.ObjectProvider<JournalQueryService> journals;
+        private final org.springframework.beans.factory.ObjectProvider<TraceService> traces;
+        ContextFactory(org.springframework.beans.factory.ObjectProvider<JournalQueryService> journals,
+                       org.springframework.beans.factory.ObjectProvider<TraceService> traces) {
+            this.journals=journals;this.traces=traces;
+        }
+        TraceActions.Context create(){
+            var journal=journals.getIfAvailable();
+            return journal==null?null:actionsContext(journal,traces.getIfAvailable());
+        }
+    }
+
     static TraceActions.Context actionsContext(JournalQueryService journal,TraceService trace) {
         return new TraceActions.Context(trace,journal::tracePayloadById,journal::exportTrace,()->{
             var h=journal.sinkHealth();

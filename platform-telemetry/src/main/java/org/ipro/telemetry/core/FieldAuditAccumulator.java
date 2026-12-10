@@ -37,6 +37,7 @@ final class FieldAuditAccumulator {
     private final Instant changedAt;
     private final String userId;
     private final String traceId;
+    private final FieldAuditCorrelation correlation;
     private record Scalar(FieldChange change, FieldAuditLabels.Reference oldReference, FieldAuditLabels.Reference newReference,
                           Map<String,Object> oldValue,Map<String,Object> newValue) { }
     private final Map<String,Scalar> scalars = new LinkedHashMap<>();
@@ -93,11 +94,16 @@ final class FieldAuditAccumulator {
     private int detailedRows;
 
     FieldAuditAccumulator(String entity, String entityId) {
+        this(entity, entityId, FieldAuditCorrelation.capture(SqlTimingBridge.currentOperation()));
+    }
+
+    FieldAuditAccumulator(String entity, String entityId, FieldAuditCorrelation correlation) {
         this.entity = entity;
         this.entityId = entityId;
         this.changedAt = Instant.now();
         this.userId = resolveUser();
-        this.traceId = resolveTraceId();
+        this.correlation = correlation;
+        this.traceId = correlation == null ? MDC.get(MdcKeys.TRACE_ID) : correlation.traceId();
     }
 
     /**
@@ -117,12 +123,6 @@ final class FieldAuditAccumulator {
         } catch (RuntimeException e) {
             return null;
         }
-    }
-
-    /** trace_id: MDC (активная операция) или traceId операции, только что завершившейся на этом потоке. */
-    private static String resolveTraceId() {
-        String traceId = MDC.get(MdcKeys.TRACE_ID);
-        return traceId != null ? traceId : OperationContext.lastCompletedTraceId();
     }
 
     void setType(String type) {
@@ -196,7 +196,8 @@ final class FieldAuditAccumulator {
         String payload=toJson(items);
         if(payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>MAX_PAYLOAD_BYTES)throw new IllegalStateException("Field audit summary exceeds payload limit");
         return new FieldChangeRecord(changedAt,changeType,entity,entityId,userId,traceId,items.size(),payload,recordCode,recordName,
-                FieldChangeRecord.CURRENT_PAYLOAD_VERSION);
+                FieldChangeRecord.CURRENT_PAYLOAD_VERSION, correlation == null ? null : correlation.operationId(),
+                correlation == null ? null : correlation.instanceId(), correlation == null ? null : correlation.runId());
     }
 
     private List<Map<String,Object>> compose(int scalarLimit,int rowLimit,int sectionLimit) {

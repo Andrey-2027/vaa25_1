@@ -260,7 +260,7 @@ public final class Operation extends Frame {
      */
     public FieldAuditAccumulator fieldAudit(String entity, String entityId) {
         return fieldAuditChanges.computeIfAbsent(entity + "#" + entityId,
-                k -> new FieldAuditAccumulator(entity, entityId));
+                k -> new FieldAuditAccumulator(entity, entityId, FieldAuditCorrelation.of(this)));
     }
 
     /** Забрать накопленные изменения (и очистить) — для FieldAuditOperationHandler. */

@@ -35,10 +35,14 @@ class FieldHistorySummariesPersistenceIT {
         try {
             jdbc.execute("CREATE TABLE entity_change_log(id bigint PRIMARY KEY,changed_at timestamp with time zone NOT NULL,"
                     +"change_type varchar(10),entity varchar(200),entity_id varchar(100),user_id varchar(100),trace_id varchar(40),"
-                    +"field_count int,record_code varchar(200),record_name varchar(500),payload_version int,payload "
+                    +"field_count int,record_code varchar(200),record_name varchar(500),payload_version int,operation_id varchar(64),instance_id varchar(256),run_id varchar(256),payload "
                     +(url.startsWith("jdbc:h2:")?"JSON":"JSONB")+")");
             var args=new ArrayList<Object[]>();
-            for(int i=1;i<=200;i++)args.add(new Object[]{(long)i,"[{\"field\":\"status\",\"old\":\"secret\",\"new\":\"***\"}]"});
+            for(int i=1;i<=200;i++)args.add(new Object[]{(long)i,"""
+                [{"field":"status","old":"secret","new":"***"},
+                 {"field":"PrdSpecMtr","added":1,"removed":0,"changed":2,"rows":[{"id":"private-id","name":"private-name"}]},
+                 {"field":"PrdSpecOper","added":0,"removed":0,"changed":1,"rows":[]}]
+                """});
             jdbc.batchUpdate("INSERT INTO entity_change_log(id,changed_at,entity,entity_id,record_name,payload) VALUES(?,CURRENT_TIMESTAMP,'DeletedDocument','gone','Старое имя',"
                     +(url.startsWith("jdbc:h2:")?"? FORMAT JSON":"CAST(? AS jsonb)")+")",args);
             var context=SecurityContextHolder.createEmptyContext();context.setAuthentication(new UsernamePasswordAuthenticationToken("admin","unused",List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
@@ -58,8 +62,12 @@ class FieldHistorySummariesPersistenceIT {
                 assertThat(page.getContent()).allSatisfy(row->assertThat(row.recordName()).isEqualTo("Старое имя"));
                 assertThat(summaries.values()).allSatisfy(s->{
                     assertThat(s.state()).isEqualTo(SummaryState.READABLE);
-                    assertThat(s.fields()).containsExactly("status");
-                    assertThat(s.toString()).doesNotContain("secret","***");
+                    assertThat(s.fields()).containsExactly("status","PrdSpecMtr","PrdSpecOper");
+                    assertThat(s.sections()).extracting(FieldHistory.SectionSummary::path).containsExactly("PrdSpecMtr","PrdSpecOper");
+                    assertThat(s.sections().get(0).rows().changed()).isEqualTo(2);
+                    assertThat(s.sections().get(1).rows().changed()).isEqualTo(1);
+                    assertThat(s.rows().changed()).isEqualTo(3);
+                    assertThat(s.toString()).doesNotContain("secret","***","private");
                 });
                 assertThatThrownBy(()->summaries.clear()).isInstanceOf(UnsupportedOperationException.class);
             }

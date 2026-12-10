@@ -2,6 +2,7 @@ package org.ipro.telemetry.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.List;
 import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
@@ -12,6 +13,7 @@ import org.hibernate.boot.registry.StandardServiceRegistryBuilder;
 import org.hibernate.SessionFactory;
 import org.ipro.settings.SettingValue;
 import org.ipro.telemetry.model.EntityChangeLogEntity;
+import org.ipro.telemetry.model.OperationLogEntity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.assertj.core.api.SoftAssertions;
@@ -49,6 +51,8 @@ class FieldAuditTransactionsIT {
                 System.out.println("AUDIT_BOUNDARY "+label+" beforeCommit="+before[0]+" afterCompletion="+after);
                 softly.assertThat(before[0]).as(label+" must not publish before commit").isZero();
                 softly.assertThat(after).as(label+" committed changes only").isEqualTo(rollback?0:1);
+                if(!rollback)softly.assertThat(f.jdbc.queryForObject("SELECT operation_id FROM entity_change_log",String.class))
+                        .as(label+" confirmed operation only").matches(value->operation?value!=null:value==null);
                 long business=f.jdbc.queryForObject("SELECT count(*) FROM setting_value",Long.class);
                 softly.assertThat(business).as(label+" business outcome").isEqualTo(type.equals("INSERT")?(rollback?0:1):type.equals("DELETE")?(rollback?1:0):1);
             }
@@ -177,6 +181,9 @@ class FieldAuditTransactionsIT {
         @SuppressWarnings("unchecked") private final Set<String> oldEntities=(Set<String>)ReflectionTestUtils.getField(FieldAuditBridge.class,"entities");
         @SuppressWarnings("unchecked") private final Set<String> oldRedaction=(Set<String>)ReflectionTestUtils.getField(FieldAuditBridge.class,"redactFields");
         Fixture(String url,String user,String password,Class<?>... extraTypes) {
+            this(false,url,user,password,extraTypes);
+        }
+        Fixture(boolean journal,String url,String user,String password,Class<?>... extraTypes) {
             source=new DriverManagerDataSource(url,user,password);jdbc=new JdbcTemplate(source);
             schema="audit_"+UUID.randomUUID().toString().replace("-","");jdbc.execute("CREATE SCHEMA "+schema);source.setSchema(schema);
             var bootstrap=new BootstrapServiceRegistryBuilder().applyIntegrator(new FieldAuditIntegrator()).build();
@@ -185,11 +192,15 @@ class FieldAuditTransactionsIT {
                     "hibernate.hbm2ddl.auto","create","hibernate.hbm2ddl.halt_on_error","true","hibernate.generate_statistics","true",
                     "hibernate.jpa.compliance.proxy","true")).build();
             var metadata=new MetadataSources(registry).addAnnotatedClass(SettingValue.class).addAnnotatedClass(EntityChangeLogEntity.class);
+            if(journal)metadata.addAnnotatedClass(OperationLogEntity.class);
             for(Class<?> type:extraTypes)metadata.addAnnotatedClass(type);
             factory=metadata.buildMetadata().buildSessionFactory();
             manager=new JpaTransactionManager(factory);manager.setDataSource(source);tx=new TransactionTemplate(manager);em=SharedEntityManagerCreator.createSharedEntityManager(factory);
             sink=new AsyncEventSink(jdbc,new DataSourceTransactionManager(source),64);TelemetryBridge.setSink(sink);
-            operations=new OperationContext(new PerfCounterStore(60),()->"audit-user",new FieldAuditOperationHandler(sink),64);
+            OperationCompletionHandler completion=journal
+                    ?new CompositeOperationHandler(List.of(new SlowOperationHandler(1000,1000,5,sink),new FieldAuditOperationHandler(sink)))
+                    :new FieldAuditOperationHandler(sink);
+            operations=new OperationContext(new PerfCounterStore(60),()->"audit-user",completion,64);
             SqlTimingBridge.setOperationContext(operations);FieldAuditBridge.configure(Set.of("SettingValue"),Set.of());
         }
         void mutate(String type,Long id) {

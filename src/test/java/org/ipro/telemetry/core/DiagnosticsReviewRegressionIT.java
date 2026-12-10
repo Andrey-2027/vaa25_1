@@ -16,6 +16,11 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class DiagnosticsReviewRegressionIT {
+    private static com.fasterxml.jackson.databind.JsonNode changeOf(com.fasterxml.jackson.databind.JsonNode payload,String field){
+        for(var node:payload)if(field.equals(node.path("field").asText()))return node;
+        throw new AssertionError("В payload нет изменения поля "+field+": "+payload);
+    }
+
     private FieldAuditTransactionsIT.Fixture fixture(Class<?>... types) {
         return new FieldAuditTransactionsIT.Fixture(
                 System.getenv().getOrDefault("DIAGNOSTICS_TEST_DATABASE_URL",
@@ -78,8 +83,10 @@ class DiagnosticsReviewRegressionIT {
             });
             assertThat(f.count()).isEqualTo(1);
             var payload=new ObjectMapper().readTree(f.jdbc.queryForObject("SELECT payload FROM entity_change_log",String.class));
-            assertThat(payload.get(0).path("old").asText()).isEqualTo("before");
-            assertThat(payload.get(0).path("new").asText()).isEqualTo("after");
+            var stringValue=changeOf(payload,"stringValue");
+            assertThat(stringValue.path("old").asText())
+                .as("служебные поля вроде modifiedAt могут идти в payload раньше бизнес-поля").isEqualTo("before");
+            assertThat(stringValue.path("new").asText()).isEqualTo("after");
             f.jdbc.update("DELETE FROM entity_change_log");
             f.tx.executeWithoutResult(status->{
                 for(String value:List.of("independent-1","independent-2"))

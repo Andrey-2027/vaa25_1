@@ -23,9 +23,19 @@ public record FieldChangeRecord(
         String payload,
         String recordCode,
         String recordName,
-        Integer payloadVersion) {
+        Integer payloadVersion,
+        String operationId,
+        String instanceId,
+        String runId) {
     /** Version of the additive array format with typed values, row folding and capture limits. */
     public static final int CURRENT_PAYLOAD_VERSION = 2;
+
+    /** Existing producers have no confirmed operation identity. */
+    public FieldChangeRecord(Instant changedAt,String changeType,String entity,String entityId,
+                             String userId,String traceId,int fieldCount,String payload,
+                             String recordCode,String recordName,Integer payloadVersion) {
+        this(changedAt,changeType,entity,entityId,userId,traceId,fieldCount,payload,recordCode,recordName,payloadVersion,null,null,null);
+    }
 
     /** Unversioned producers retain their original contract; labels do not imply a format version. */
     public FieldChangeRecord(Instant changedAt, String changeType, String entity, String entityId,

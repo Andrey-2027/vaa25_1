@@ -13,7 +13,10 @@ import com.vaadin.flow.spring.annotation.SpringComponent;
 import java.util.List;
 import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.OperationJournal;
-import org.ipro.telemetry.core.FieldAuditQueryService;
+import org.ipro.telemetry.api.FieldHistory;
+import org.ipro.form.link.FormRouteCatalog;
+import org.ipro.form.link.FormRouteOpener;
+import org.ipro.form.spi.WorkspaceGateway;
 import org.ipro.telemetry.core.JournalQueryService;
 import org.ipro.telemetry.core.JournalSearchService;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +38,7 @@ public class DiagnosticsView extends VerticalLayout {
 
     private final JournalQueryService journal;
     private final JournalSearchService search;
-    private final FieldAuditQueryService fieldAudit;
+    private final FieldHistory fieldAudit;
     private final TraceService traceService;
     private final OperationJournal operations;
     private final DiagnosticsState state = new DiagnosticsState();
@@ -51,11 +54,19 @@ public class DiagnosticsView extends VerticalLayout {
 
     private JournalPanel journalPanel;
     private TracePanel tracePanel;
+    private HistoryWorkspace historyPanel;
+    private FormRouteCatalog historyRoutes;
+    private FormRouteOpener historyOpener;
+    private WorkspaceGateway historyWorkspaceGateway;
+    @Autowired void configureHistoryWorkspace(WorkspaceGateway workspace){historyWorkspaceGateway=workspace;}
+    @Autowired void configureHistoryNavigation(FormRouteCatalog routes,FormRouteOpener opener){historyRoutes=routes;historyOpener=opener;}
+    private HistoryLabels historyLabels=new HistoryLabels();
+    @Autowired void configureHistoryLabels(jakarta.persistence.EntityManagerFactory factory){historyLabels=HistoryLabels.from(factory);}
     private final java.util.Map<DiagnosticsState.Tab,Runnable> returnPoints=new java.util.EnumMap<>(DiagnosticsState.Tab.class);
 
     public DiagnosticsView(@Autowired JournalQueryService journal,
                            @Autowired JournalSearchService search,
-                           @Autowired FieldAuditQueryService fieldAudit,
+                           @Autowired FieldHistory fieldAudit,
                            @Autowired java.util.Optional<TraceService> traceServiceOpt,
                            @Autowired OperationJournal operations) {
         this.journal = journal;
@@ -105,13 +116,16 @@ public class DiagnosticsView extends VerticalLayout {
         tracePanel.setN1Threshold(n1Threshold);
         var traceActions=TracePanel.actionsContext(journal,traceService);
         journalPanel.setTraceActions(traceActions);errorsPanel.setTraceActions(traceActions);
+        historyPanel = new HistoryWorkspace(fieldAudit,state,historyLabels,new HistoryNavigation(operations,historyRoutes,historyOpener,n1Threshold,traceActions));
+        if(historyWorkspaceGateway!=null)historyPanel.bindWorkspace(historyWorkspaceGateway);
         var header = new DiagnosticsHeader(state, period -> {
             journalPanel.refresh();
+            historyPanel.refresh();
             tracePanel.setPeriod(period.from(), period.to(), state.exactId());
             errorsPanel.setPeriod(period.from(),period.to());
         });
         header.onSearch(term->{
-            Runnable back=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();default->()->{};};
+            Runnable back=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();case HISTORY->historyPanel.returnPoint();default->()->{};};
             String retention="";
             try{var status=journal.tracePurgeStatus();if(status!=null&&status.retentionHours()>0)
                 retention="Срок хранения TRACE: "+status.retentionHours()+" ч. Удаление конкретной операции по этому коду не подтверждено.";}
@@ -120,11 +134,12 @@ public class DiagnosticsView extends VerticalLayout {
             searchDialog.addOpenedChangeListener(e->{if(!e.isOpened())back.run();});searchDialog.open();
         });
         add(header);
+        historyPanel.onMode(lane->{header.syncPeriod();header.setVisible(!lane);});
         tracePanel.setPeriod(state.period().from(), state.period().to(), state.exactId());
         tracePanel.setState(state);errorsPanel.setState(state);
         errorsPanel.setPeriod(state.period().from(),state.period().to());
         AggregatesPanel aggregatesPanel = new AggregatesPanel(journal);
-        HistoryPanel historyPanel = new HistoryPanel(fieldAudit);
+
 
         journalTab.add(journalPanel);
         errorsTab.add(errorsPanel);
@@ -140,7 +155,7 @@ public class DiagnosticsView extends VerticalLayout {
         show(journalTab);
 
         tabs.addSelectedChangeListener(e -> {
-            Runnable before=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();default->()->{};};
+            Runnable before=switch(state.tab()){case JOURNAL->journalPanel.returnPoint();case TRACE->tracePanel.returnPoint();case ERRORS->errorsPanel.returnPoint();case HISTORY->historyPanel.returnPoint();default->()->{};};
             returnPoints.put(state.tab(),before);
             if (e.getSelectedTab() == errorsItem) {
                 state.tab(DiagnosticsState.Tab.ERRORS);
@@ -161,6 +176,8 @@ public class DiagnosticsView extends VerticalLayout {
             }
             header.setVisible(true);
             var restore=returnPoints.get(state.tab());if(restore!=null)restore.run();
+            if(state.tab()==DiagnosticsState.Tab.HISTORY)historyPanel.onShow();
+            header.syncPeriod();
         });
     }
 

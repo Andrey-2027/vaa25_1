@@ -25,10 +25,9 @@ final class FieldAuditPublisher {
         Batch batch=springBatch();
         if(batch==null && session.isTransactionInProgress())batch=nativeBatch(session.getTransaction());
         if(batch!=null){
-            // traceId can be shared by independent operations in the same request.
-            // Retain the completed operation's identity across commit-time flush.
-            var key=new Key(operation==null?OperationContext.lastCompletedOperationId():operation.getOperationId(),entity,id);
-            var bucket=batch.changes.computeIfAbsent(key,k->new Bucket(new FieldAuditAccumulator(entity,id),TelemetryBridge.getSink()));
+            var correlation=FieldAuditCorrelation.capture(operation);
+            var key=new Key(correlation,entity,id);
+            var bucket=batch.changes.computeIfAbsent(key,k->new Bucket(new FieldAuditAccumulator(entity,id,correlation),TelemetryBridge.getSink()));
             change.accept(bucket.accumulator);
         } else if(operation!=null) {
             change.accept(operation.fieldAudit(entity,id));
@@ -73,7 +72,7 @@ final class FieldAuditPublisher {
                 .warn("field audit publication failed after business completion: {}",failure.toString());}
     }
 
-    private record Key(String operationId,String entity,String id) { }
+    private record Key(FieldAuditCorrelation correlation,String entity,String id) { }
     private record Pending(FieldChangeRecord snapshot,EventSink sink) { }
     private static final class Bucket {
         final FieldAuditAccumulator accumulator;final EventSink sink;

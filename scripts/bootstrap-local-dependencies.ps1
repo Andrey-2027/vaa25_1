@@ -127,11 +127,31 @@ function Resolve-JavaHome {
     throw "JDK $RequiredMajor was not found. Pass its installation directory with -JavaHome."
 }
 
+# Игнорируемые git файлы — локальные артефакты (например, манифесты classpath в
+# src/test/resources), которых на другой машине нет: их включение делало отпечаток
+# невоспроизводимым. Untracked-исходники при этом остаются входом отпечатка.
+# null — git недоступен или каталог не в рабочем дереве: тогда поведение прежнее.
+function Get-IgnoredRelativePaths {
+    param([string]$BasePath)
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { return $null }
+    $inside = & git -C $BasePath rev-parse --is-inside-work-tree 2>$null
+    if ($LASTEXITCODE -ne 0 -or ($inside -join '').Trim() -ne 'true') { return $null }
+    $listed = & git -C $BasePath ls-files --others --ignored --exclude-standard -z -- .
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($entry in ($listed -split "`0")) {
+        if ($entry) { [void]$tracked.Add($entry.Replace('\', '/')) }
+    }
+    return $tracked
+}
+
 function Get-SourceTreeFingerprint {
     param(
         [string]$BasePath,
         [object[]]$Inputs,
-        [string]$AlgorithmName
+        [string]$AlgorithmName,
+        [bool]$ExcludeIgnored = $false
     )
 
     $allFiles = @()
@@ -146,11 +166,18 @@ function Get-SourceTreeFingerprint {
         }
     }
 
+    $ignored = $null
+    if ($AlgorithmName -eq 'gitvaa-source-tree-sha256-v2' -and $ExcludeIgnored) {
+        $ignored = Get-IgnoredRelativePaths -BasePath $BasePath
+    }
+
     $relativePaths = [System.Collections.Generic.List[string]]::new()
     $fullNames = [System.Collections.Generic.List[string]]::new()
     foreach ($file in ($allFiles | Where-Object {
             $_.FullName -notmatch '[\\/](target|node_modules|\.git|\.idea|\.freebuff)[\\/]' })) {
-        $relativePaths.Add((Get-RelativePath $BasePath $file.FullName).Replace('\', '/'))
+        $relativePath = (Get-RelativePath $BasePath $file.FullName).Replace('\', '/')
+        if ($null -ne $ignored -and $ignored.Contains($relativePath)) { continue }
+        $relativePaths.Add($relativePath)
         $fullNames.Add($file.FullName)
     }
 
@@ -546,7 +573,7 @@ foreach ($project in $manifest.projects) {
         throw "Project '$($project.id)' lives in this checkout but its fingerprint uses '$fingerprintAlgorithm': in-repo projects must use the deterministic v2 algorithm."
     }
 
-    $actualFingerprint = Get-SourceTreeFingerprint $basePath $project.fingerprint.inputs $fingerprintAlgorithm
+    $actualFingerprint = Get-SourceTreeFingerprint $basePath $project.fingerprint.inputs $fingerprintAlgorithm ($project.source.kind -eq 'in-repo-project')
     $fingerprintMatches = $actualFingerprint.Sha256 -eq [string]$project.fingerprint.sha256 -and
         $actualFingerprint.FileCount -eq [int]$project.fingerprint.fileCount
     if (-not $fingerprintMatches) {

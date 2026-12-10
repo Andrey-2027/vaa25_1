@@ -2,6 +2,7 @@ package org.ipro.telemetry.core;
 
 import static org.assertj.core.api.Assertions.*;
 import java.time.Instant;
+import java.sql.Connection;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
@@ -11,6 +12,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
 import org.ipro.telemetry.api.FieldHistory;
 import org.ipro.telemetry.api.FieldHistory.Action;
 import org.ipro.telemetry.api.FieldHistory.Filter;
@@ -22,7 +25,9 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -62,6 +67,13 @@ class FieldHistoryPersistenceIT {
             assertThat(all.getTotalElements()).isEqualTo(6);
             assertThat(all.getContent()).extracting(FieldHistory.Row::id).startsWith(end,c,b,a,start);
             var document=filter(null,null,"Document",null,null,Set.of(),null,null,null,null,null,null);
+            var extent=service.range("Document","1").orElseThrow();assertThat(extent.first()).isEqualTo(TIME);assertThat(extent.last()).isEqualTo(TIME);assertThat(extent.total()).isEqualTo(1);
+            assertThat(service.range("Document","absent")).isEmpty();
+            var position=service.locate(document,Sort.unsorted(),b,0).orElseThrow();assertThat(position.index()).isZero();assertThat(position.total()).isEqualTo(2);
+            assertThat(service.locate(document,Sort.unsorted(),b,1).orElseThrow().row().id()).isEqualTo(a);
+            assertThat(service.locate(document,Sort.unsorted(),a,-1).orElseThrow().row().id()).isEqualTo(b);
+            assertThat(service.locate(document,Sort.unsorted(),a,1)).isEmpty();assertThat(service.locate(document,Sort.unsorted(),c,0)).isEmpty();
+            assertThat(service.locate(document,Sort.by(Sort.Direction.ASC,"id"),a,1).orElseThrow().row().id()).isEqualTo(b);
             assertThat(service.search(document,new Offset(1,1,Sort.unsorted())).getContent()).extracting(FieldHistory.Row::id).containsExactly(a);
             assertThat(service.search(document,new Offset(100,20,Sort.unsorted())).getTotalElements()).isEqualTo(2);
             assertThat(service.search(document,new Offset(100,20,Sort.unsorted()))).isEmpty();
@@ -91,6 +103,13 @@ class FieldHistoryPersistenceIT {
 
             var details=service.details(a).orElseThrow();
             assertThat(json.readTree(details.payload())).isEqualTo(json.readTree(rich));
+            jdbc.reset();
+            var parsed=org.ipro.telemetry.api.FieldHistoryDetailsReader.read(details);
+            assertThat(parsed.state()).isEqualTo(FieldHistory.SummaryState.READABLE);
+            assertThat(parsed.fields()).isNotEmpty();assertThat(parsed.sections()).isNotEmpty();
+            assertThat(parsed.toString()).doesNotContain("HIDDEN-OLD","HIDDEN-NEW","HIDDEN-REF","HIDDEN-FUTURE");
+            assertThat(jdbc.counts.get()).isZero();assertThat(jdbc.selects.get()).isZero();
+            assertThat(json.readTree(details.payload())).isEqualTo(json.readTree(rich));
             assertThat(details.row().payloadAvailable()).isTrue();assertThat(details.row().historicalNameAvailable()).isTrue();
             assertThat(service.details(b).orElseThrow().row().historicalNameAvailable()).isFalse();
             assertThat(service.details(Long.MAX_VALUE)).isEmpty();
@@ -103,12 +122,46 @@ class FieldHistoryPersistenceIT {
             assertThat(jdbc.counts.get()).isEqualTo(1);assertThat(jdbc.selects.get()).isEqualTo(1);
             assertThat(jdbc.lastSelect).doesNotContain(", payload FROM");
 
+            jdbc.reset();assertThat(service.fetch(document,PageRequest.of(0,20))).hasSize(2);
+            assertThat(jdbc.counts.get()).isZero();assertThat(jdbc.selects.get()).isEqualTo(1);
+            jdbc.reset();assertThat(service.options(FieldHistory.Option.ENTITY,"label-match",java.util.Set.of("Document"),0,20)).contains("Document");
+            assertThat(jdbc.counts.get()).isZero();assertThat(jdbc.selects.get()).isEqualTo(1);
+            assertThat(service.options(FieldHistory.Option.ENTITY,"no-match",java.util.Set.of(),0,20)).isEmpty();
+
+            metadataConditions(service);
             beyond2000(f,service);
             snapshot(f,jdbc,service);
             malformed(f,service);
+            readPolicyRestoresConnection(f);
+            pooledReadLeavesCleanConnection(f,url,user,password);
             assertThat(f.sink.getState().failedBatches()).isZero();
             System.out.printf("FIELD_HISTORY_SEARCH product=%s bulk=2105 snapshots=verified%n",url.startsWith("jdbc:h2:")?"H2":"PostgreSQL");
         } finally {SecurityContextHolder.setContext(previous);}
+    }
+
+    private void metadataConditions(FieldHistory service){
+        var document=filter(null,null,"Document",null,null,Set.of(),null,null,null,null,null,null);
+        for(var mode:List.of(FieldHistory.Comparison.CONTAINS,FieldHistory.Comparison.EQ,FieldHistory.Comparison.STARTS_WITH,FieldHistory.Comparison.ENDS_WITH)){
+            String value=mode==FieldHistory.Comparison.EQ?"СТАРОЕ ИМЯ":mode==FieldHistory.Comparison.ENDS_WITH?"имя":"старое";
+            var expression=new FieldHistory.Condition(FieldHistory.MetadataField.RECORD,mode,List.of(value));
+            var selected=withExpression(document,expression);
+            assertThat(service.count(selected)).isEqualTo(1);assertThat(service.fetch(selected,PageRequest.of(0,20))).hasSize(1);
+            assertThat(service.search(selected,PageRequest.of(0,20)).getTotalElements()).isEqualTo(1);
+        }
+        for(var mode:List.of(FieldHistory.Comparison.NE,FieldHistory.Comparison.NOT_CONTAINS))
+            assertThat(service.count(withExpression(document,new FieldHistory.Condition(FieldHistory.MetadataField.RECORD,mode,List.of("Старое имя"))))).isZero();
+        assertThat(service.count(withExpression(document,new FieldHistory.Condition(FieldHistory.MetadataField.RECORD,FieldHistory.Comparison.IS_NULL,List.of())))).isEqualTo(1);
+        assertThat(service.count(withExpression(FieldHistory.Filter.all(),new FieldHistory.Condition(FieldHistory.MetadataField.RECORD_CODE,FieldHistory.Comparison.EQ,List.of("ёж-100%_!"))))).isEqualTo(1);
+        assertThat(service.count(withExpression(FieldHistory.Filter.all(),new FieldHistory.Condition(FieldHistory.MetadataField.RECORD,FieldHistory.Comparison.CONTAINS,List.of("%' OR 1=1 --"))))).isZero();
+        var either=new FieldHistory.Group(true,List.of(new FieldHistory.Condition(FieldHistory.MetadataField.RECORD_CODE,FieldHistory.Comparison.EQ,List.of("D1")),
+            new FieldHistory.Condition(FieldHistory.MetadataField.ACTION,FieldHistory.Comparison.IN,List.of("DELETE"))));
+        assertThat(service.count(withExpression(FieldHistory.Filter.all(),either))).isEqualTo(2);
+        var date=new FieldHistory.Group(false,List.of(new FieldHistory.Condition(FieldHistory.MetadataField.CHANGED_AT,FieldHistory.Comparison.GE,List.of(TIME.toString())),
+            new FieldHistory.Condition(FieldHistory.MetadataField.CHANGED_AT,FieldHistory.Comparison.LT,List.of(TIME.plusSeconds(1).toString()))));
+        assertThat(service.count(withExpression(document,date))).isEqualTo(2);
+    }
+    private static FieldHistory.Filter withExpression(FieldHistory.Filter f,FieldHistory.Expression expression){
+        return new FieldHistory.Filter(f.from(),f.to(),f.entity(),f.entityId(),f.userId(),f.actions(),f.recordCode(),f.recordName(),f.fieldPath(),f.valueText(),f.quickText(),f.traceId(),expression);
     }
 
     private void beyond2000(FieldAuditTransactionsIT.Fixture f,FieldHistory service) {
@@ -146,6 +199,55 @@ class FieldHistoryPersistenceIT {
         assertThatThrownBy(()->service.count(filter(null,null,"Malformed",null,null,Set.of(),null,null,null,"missing",null,null)))
                 .isInstanceOf(org.springframework.dao.DataAccessException.class);
         assertThat(service.count(metadata)).isEqualTo(1);
+    }
+
+    private void readPolicyRestoresConnection(FieldAuditTransactionsIT.Fixture f) throws Exception {
+        try(var connection=f.source.getConnection()) {
+            var policy=TelemetrySqlDialect.detect(connection).requireHistoryReadPolicy();
+            int defaultIsolation=connection.getTransactionIsolation();
+            var single=new SingleConnectionDataSource(connection,true);
+            var jdbc=new JdbcTemplate(single);
+            assertThatThrownBy(()->policy.template(single).execute(status->{
+                jdbc.execute((ConnectionCallback<Void>)c->{
+                    assertThat(c.getAutoCommit()).isFalse();
+                    // H2 accepts setReadOnly but its JDBC connection reports false; PostgreSQL enforces it.
+                    if(policy.name().startsWith("PostgreSQL"))assertThat(c.isReadOnly()).isTrue();
+                    assertThat(c.getTransactionIsolation()).isEqualTo(policy.isolationLevel());
+                    return null;
+                });
+                throw new IllegalStateException("expected rollback");
+            })).isInstanceOf(IllegalStateException.class).hasMessage("expected rollback");
+            assertThat(connection.getAutoCommit()).isTrue();
+            assertThat(connection.isReadOnly()).isFalse();
+            assertThat(connection.getTransactionIsolation()).isEqualTo(defaultIsolation);
+            assertThat(jdbc.queryForObject("SELECT 1",Integer.class)).isEqualTo(1);
+        }
+    }
+
+    private void pooledReadLeavesCleanConnection(FieldAuditTransactionsIT.Fixture f,String url,String user,String password) throws Exception {
+        var config=new HikariConfig();
+        config.setJdbcUrl(url);config.setUsername(user);config.setPassword(password);config.setSchema(f.schema);
+        config.setMaximumPoolSize(1);config.setMinimumIdle(0);config.setAutoCommit(true);
+        config.setTransactionIsolation("TRANSACTION_READ_COMMITTED");
+        try(var pool=new HikariDataSource(config)) {
+            var service=new FieldAuditQueryService(new JdbcTemplate(pool));
+            assertThat(service.count(Filter.all())).isPositive();
+            assertClean(pool);
+            var malformed=filter(null,null,"Malformed",null,null,Set.of(),null,null,"missing",null,null,null);
+            assertThatThrownBy(()->service.count(malformed)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            assertClean(pool);
+        }
+    }
+
+    private static void assertClean(HikariDataSource pool) throws Exception {
+        try(var connection=pool.getConnection()) {
+            assertThat(connection.getAutoCommit()).isTrue();
+            assertThat(connection.isReadOnly()).isFalse();
+            assertThat(connection.getTransactionIsolation()).isEqualTo(Connection.TRANSACTION_READ_COMMITTED);
+            try(var statement=connection.createStatement();var result=statement.executeQuery("SELECT 1")) {
+                assertThat(result.next()).isTrue();
+            }
+        }
     }
 
     private static void expect(FieldHistory service,Filter filter,long expected) {

@@ -16,8 +16,6 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.ConnectionCallback;
-import org.springframework.jdbc.support.JdbcTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -35,7 +33,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 public final class FieldAuditQueryService implements FieldHistory {
 
     private static final String CHANGE_COLUMNS =
-            "id, changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, record_code, record_name, payload_version";
+            "id, changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, record_code, record_name, payload_version, operation_id, instance_id, run_id";
 
     private final JdbcTemplate jdbc;
     private volatile ReadAccess readAccess;
@@ -51,6 +49,30 @@ public final class FieldAuditQueryService implements FieldHistory {
         this.jdbc = Objects.requireNonNull(jdbc,"jdbc");
     }
 
+    @Override public Optional<Range> range(String entity,String entityId) {
+        requireAdmin();
+        var filter=new Filter(null,null,entity,entityId,null,java.util.Set.of(),null,null,null,null,null,null);
+        if(filter.entity()==null||filter.entityId()==null)throw new IllegalArgumentException("Supply a record key");
+        var access=access();var where=where(filter,access.sql());
+        return access.snapshot().execute(status->jdbc.query("SELECT MIN(changed_at) first_time,MAX(changed_at) last_time,COUNT(*) history_total FROM entity_change_log l WHERE "+where.sql(),r->{
+            if(!r.next()||r.getLong("history_total")==0)return Optional.<Range>empty();
+            return Optional.of(new Range(r.getTimestamp("first_time").toInstant(),r.getTimestamp("last_time").toInstant(),r.getLong("history_total")));
+        },where.arguments().toArray()));
+    }
+
+    @Override public Optional<Position> locate(Filter filter,Sort sort,long eventId,int step) {
+        requireAdmin();Objects.requireNonNull(filter,"filter");Objects.requireNonNull(sort,"sort");
+        if(eventId<1||step < -1||step>1)throw new IllegalArgumentException("Invalid history position");
+        String ordering=order(sort);var access=access();var where=where(filter,access.sql());
+        return access.snapshot().execute(status->{
+            var args=new ArrayList<>(where.arguments());args.add(eventId);args.add(step);
+            String sql="WITH ranked AS (SELECT "+HISTORY_COLUMNS+",ROW_NUMBER() OVER(ORDER BY "+ordering+")-1 AS history_index,COUNT(*) OVER() AS history_total FROM entity_change_log l WHERE "+where.sql()
+                +") SELECT r.* FROM ranked r WHERE r.history_index=(SELECT a.history_index FROM ranked a WHERE a.id=?)+?";
+            var rows=jdbc.query(sql,(r,i)->new Position(historyRow(r),r.getLong("history_index"),r.getLong("history_total")),args.toArray());
+            return rows.stream().findFirst();
+        });
+    }
+
     @Override public Page<Row> search(Filter filter,Pageable pageable) {
         requireAdmin();Objects.requireNonNull(filter,"filter");validatePage(pageable);
         String ordering=order(pageable.getSort());
@@ -62,6 +84,40 @@ public final class FieldAuditQueryService implements FieldHistory {
                     +" ORDER BY "+ordering+" OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",(r,i)->historyRow(r),args.toArray());
             return new PageImpl<>(rows,pageable,total);
         });
+    }
+
+    @Override public List<Row> fetch(Filter filter,Pageable pageable) {
+        requireAdmin();Objects.requireNonNull(filter,"filter");validatePage(pageable);
+        String ordering=order(pageable.getSort());var access=access();var where=where(filter,access.sql());
+        return access.snapshot().execute(status->{
+            var args=new ArrayList<>(where.arguments());args.add(pageable.getOffset());args.add(pageable.getPageSize());
+            return List.copyOf(jdbc.query("SELECT "+HISTORY_COLUMNS+" FROM entity_change_log l WHERE "+where.sql()
+                +" ORDER BY "+ordering+" OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",(r,i)->historyRow(r),args.toArray()));
+        });
+    }
+
+    @Override public List<String> options(Option option,String text,java.util.Set<String> labelMatches,int offset,int limit) {
+        requireAdmin();Objects.requireNonNull(option,"option");Objects.requireNonNull(labelMatches,"labelMatches");
+        if(offset<0||limit<1||limit>200||labelMatches.size()>1000)throw new IllegalArgumentException("Invalid history options range");
+        if(text!=null&&text.length()>512)throw new IllegalArgumentException("History options text exceeds limit");
+        if(labelMatches.stream().anyMatch(key->key==null||key.length()>200))throw new IllegalArgumentException("Invalid history option key");
+        String column=option==Option.ENTITY?"l.entity":"l.user_id";var adapter=access().sql();
+        var terms=new ArrayList<String>();var args=new ArrayList<Object>();
+        if(text!=null&&!text.isBlank()){
+            var contains=adapter.textContains(column,text.strip());terms.add(contains.sql());args.addAll(contains.arguments());
+        }
+        if(!labelMatches.isEmpty()){
+            var exacts=new ArrayList<String>();
+            for(String key:labelMatches.stream().sorted().toList()){
+                if(key==null||key.length()>200)throw new IllegalArgumentException("Invalid history option key");
+                var exact=adapter.exact(column,key);exacts.add(exact.sql());args.addAll(exact.arguments());
+            }
+            terms.add("("+String.join(" OR ",exacts)+")");
+        }
+        String where=terms.isEmpty()?"": " AND ("+String.join(" OR ",terms)+")";
+        args.add(offset);args.add(limit);
+        return List.copyOf(jdbc.query("SELECT DISTINCT "+column+" AS option_key FROM entity_change_log l WHERE "+column
+            +" IS NOT NULL AND "+column+"<>''"+where+" ORDER BY option_key OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",(r,i)->r.getString(1),args.toArray()));
     }
 
     @Override public long count(Filter filter) {
@@ -106,10 +162,9 @@ public final class FieldAuditQueryService implements FieldHistory {
         var current=readAccess;if(current!=null)return current;
         synchronized(this) {
             current=readAccess;if(current!=null)return current;
-            var adapter=jdbc.execute((ConnectionCallback<FieldAuditSearchSql>)c->TelemetrySqlDialect.detect(c).requireHistorySearch());
-            var snapshot=new TransactionTemplate(new JdbcTransactionManager(Objects.requireNonNull(jdbc.getDataSource(),"dataSource")));
-            snapshot.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-            snapshot.setReadOnly(true);snapshot.setIsolationLevel(adapter.snapshotIsolation());
+            var dialect=jdbc.execute((ConnectionCallback<TelemetrySqlDialect>)c->TelemetrySqlDialect.detect(c));
+            var adapter=dialect.requireHistorySearch();
+            var snapshot=dialect.requireHistoryReadPolicy().template(Objects.requireNonNull(jdbc.getDataSource(),"dataSource"));
             current=new ReadAccess(adapter,snapshot);readAccess=current;return current;
         }
     }
@@ -138,7 +193,46 @@ public final class FieldAuditQueryService implements FieldHistory {
             // Metadata can satisfy quick search without parsing unrelated malformed details.
             terms.add("(CASE WHEN ("+String.join(" OR ",meta)+") THEN 1 WHEN "+payload.sql()+" THEN 1 ELSE 0 END)=1");
         }
+        if(f.expression()!=null)add(terms,args,metadata(f.expression(),sql));
         return new FieldAuditSearchSql.Predicate(String.join(" AND ",terms),args);
+    }
+
+    private static FieldAuditSearchSql.Predicate metadata(FieldHistory.Expression expression,FieldAuditSearchSql sql){
+        if(expression instanceof FieldHistory.Group group){
+            var terms=new ArrayList<String>();var args=new ArrayList<Object>();
+            for(var child:group.children())add(terms,args,metadata(child,sql));
+            return new FieldAuditSearchSql.Predicate("("+String.join(group.any()?" OR ":" AND ",terms)+")",args);
+        }
+        var c=(FieldHistory.Condition)expression;
+        if(c.field()==FieldHistory.MetadataField.RECORD){
+            boolean negative=c.comparison()==FieldHistory.Comparison.NE||c.comparison()==FieldHistory.Comparison.NOT_CONTAINS||c.comparison()==FieldHistory.Comparison.IS_NULL;
+            var terms=new ArrayList<String>();var args=new ArrayList<Object>();
+            for(var field:List.of(FieldHistory.MetadataField.RECORD_CODE,FieldHistory.MetadataField.RECORD_NAME)){
+                var term=metadata(new FieldHistory.Condition(field,c.comparison(),c.values()),sql);
+                terms.add(negative&&c.comparison()!=FieldHistory.Comparison.IS_NULL?"("+(field==FieldHistory.MetadataField.RECORD_CODE?"l.record_code":"l.record_name")+" IS NULL OR "+term.sql()+")":term.sql());args.addAll(term.arguments());
+            }
+            return new FieldAuditSearchSql.Predicate((negative&&c.comparison()!=FieldHistory.Comparison.IS_NULL?"(l.record_code IS NOT NULL OR l.record_name IS NOT NULL) AND ":"")+"("+String.join(negative?" AND ":" OR ",terms)+")",args);
+        }
+        String column="l."+switch(c.field()){
+            case RECORD_CODE->"record_code";case RECORD_NAME->"record_name";case ENTITY_ID->"entity_id";case USER_ID->"user_id";
+            case ENTITY->"entity";case TRACE_ID->"trace_id";case ACTION->"change_type";case CHANGED_AT->"changed_at";default->throw new IllegalArgumentException("Unknown metadata field");};
+        boolean date=c.field()==FieldHistory.MetadataField.CHANGED_AT;
+        String left=date?column:sql.folded(column);
+        var args=new ArrayList<Object>();
+        for(String value:c.values())args.add(date?java.sql.Timestamp.from(Instant.parse(value)):FieldAuditSearchValues.lower(value));
+        String result=switch(c.comparison()){
+            case IS_NULL->column+" IS NULL";case IS_NOT_NULL->column+" IS NOT NULL";
+            case EQ->left+"=?";case NE->left+"<>?";
+            case GT->left+">?";case GE->left+">=?";case LT->left+"<?";case LE->left+"<=?";
+            case BETWEEN->left+" BETWEEN ? AND ?";
+            case IN->left+" IN ("+String.join(",",java.util.Collections.nCopies(args.size(),"?"))+")";
+            case CONTAINS,NOT_CONTAINS,STARTS_WITH,ENDS_WITH->{
+                String escaped=((String)args.getFirst()).replace("!","!!").replace("%","!%").replace("_","!_");
+                args.set(0,(c.comparison()==FieldHistory.Comparison.STARTS_WITH?"":"%")+escaped+(c.comparison()==FieldHistory.Comparison.ENDS_WITH?"":"%"));
+                yield left+(c.comparison()==FieldHistory.Comparison.NOT_CONTAINS?" NOT LIKE ? ESCAPE '!'":" LIKE ? ESCAPE '!'");
+            }
+        };
+        return new FieldAuditSearchSql.Predicate(result,args);
     }
 
     private static void add(List<String> terms,List<Object> args,FieldAuditSearchSql.Predicate predicate) {
@@ -169,7 +263,8 @@ public final class FieldAuditQueryService implements FieldHistory {
     private Row historyRow(ResultSet r) throws SQLException {
         var old=mapRow(r);
         return new Row(old.id(),old.changedAt(),old.changeType(),old.entity(),old.entityId(),old.userId(),old.traceId(),
-                old.fieldCount(),old.recordCode(),old.recordName(),old.payloadVersion(),r.getInt("payload_available")==1);
+                old.fieldCount(),old.recordCode(),old.recordName(),old.payloadVersion(),r.getInt("payload_available")==1,
+                old.operationId(),old.instanceId(),old.runId());
     }
 
     /** Фильтр выборки журнала изменений (все условия необязательны). */
@@ -194,7 +289,11 @@ public final class FieldAuditQueryService implements FieldHistory {
             Integer fieldCount,
             String recordCode,
             String recordName,
-            Integer payloadVersion) {
+            Integer payloadVersion, String operationId, String instanceId, String runId) {
+        public ChangeRow(long id,Instant changedAt,String changeType,String entity,String entityId,
+                         String userId,String traceId,Integer fieldCount,String recordCode,String recordName,Integer payloadVersion) {
+            this(id,changedAt,changeType,entity,entityId,userId,traceId,fieldCount,recordCode,recordName,payloadVersion,null,null,null);
+        }
         /** Existing callers may supply a row with no captured labels/version. */
         public ChangeRow(long id,Instant changedAt,String changeType,String entity,String entityId,
                          String userId,String traceId,Integer fieldCount) {
@@ -263,6 +362,7 @@ public final class FieldAuditQueryService implements FieldHistory {
                 rs.getString("trace_id"),
                 rs.getObject("field_count") == null ? null : rs.getInt("field_count"),
                 rs.getString("record_code"),rs.getString("record_name"),
-                rs.getObject("payload_version") == null ? null : rs.getInt("payload_version"));
+                rs.getObject("payload_version") == null ? null : rs.getInt("payload_version"),
+                rs.getString("operation_id"),rs.getString("instance_id"),rs.getString("run_id"));
     }
 }

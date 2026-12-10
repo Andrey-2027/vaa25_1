@@ -18,6 +18,8 @@ public final class FieldAuditSearchValues {
     public static boolean containsText(String saved,String condition) {
         return contains(saved,lower(clean(condition)));
     }
+    /** H2 metadata comparisons use the same simple Unicode folding as payload search. */
+    public static String lowerText(String value){return lower(value);}
 
     record Fragment(String path, String section, String text) { }
 

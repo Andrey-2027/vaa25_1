@@ -93,6 +93,21 @@ function Get-Digest {
     return [pscustomobject]@{ Sha256 = $digest; FileCount = $fileCount }
 }
 
+function Get-IgnoredRelativePaths {
+    param([string]$BasePath)
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { return $null }
+    $inside = & git -C $BasePath rev-parse --is-inside-work-tree 2>$null
+    if ($LASTEXITCODE -ne 0 -or ($inside -join '').Trim() -ne 'true') { return $null }
+    $listed = & git -C $BasePath ls-files --others --ignored --exclude-standard -z -- .
+    if ($LASTEXITCODE -ne 0) { return $null }
+    $tracked = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
+    foreach ($entry in ($listed -split "`0")) {
+        if ($entry) { [void]$tracked.Add($entry.Replace('\', '/')) }
+    }
+    return $tracked
+}
+
 $allFiles = @()
 foreach ($inputPath in $project.fingerprint.inputs) {
     $resolvedInput = Join-Path $basePath ([string]$inputPath)
@@ -105,11 +120,21 @@ foreach ($inputPath in $project.fingerprint.inputs) {
     }
 }
 
+# In-repo v2 records exclude git-ignored local artifacts; other projects keep the
+# historical unfiltered behaviour.
+$ignored = $null
+if ([string]$project.source.kind -eq 'in-repo-project' -and
+        [string]$project.fingerprint.algorithm -eq 'gitvaa-source-tree-sha256-v2') {
+    $ignored = Get-IgnoredRelativePaths -BasePath $basePath
+}
+
 $relativePaths = [System.Collections.Generic.List[string]]::new()
 $fullNames = [System.Collections.Generic.List[string]]::new()
 foreach ($file in ($allFiles | Where-Object {
             $_.FullName -notmatch '[\\/](target|node_modules|\.git|\.idea|\.freebuff)[\\/]' })) {
-    $relativePaths.Add((Get-RelativePath $basePath $file.FullName).Replace('\', '/'))
+    $relativePath = (Get-RelativePath $basePath $file.FullName).Replace('\', '/')
+    if ($null -ne $ignored -and $ignored.Contains($relativePath)) { continue }
+    $relativePaths.Add($relativePath)
     $fullNames.Add($file.FullName)
 }
 

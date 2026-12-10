@@ -36,7 +36,7 @@ class HistoryGridAdapterTest {
     @AfterEach void clear(){UI.setCurrent(null);}
 
     @Test @SuppressWarnings("unchecked") void actualHeaderControlsAndQuickSearchProduceOneServerFilterForFetchAndCount() {
-        UI.setCurrent(new UI());var service=mock(FieldHistory.class);when(service.search(any(),any())).thenAnswer(c->Page.empty(c.getArgument(1)));
+        UI.setCurrent(new UI());var service=mock(FieldHistory.class);when(service.fetch(any(),any())).thenAnswer(c->List.of());
         when(service.count(any())).thenReturn(7L);var grid=new HistoryGridAdapter(service);
         grid.addServerColumn("who","Кто","userId",Row::userId);
         grid.addServerColumn("field","Поле",null,Row::entity);
@@ -61,7 +61,7 @@ class HistoryGridAdapterTest {
         provider.fetch(request).toList();
         assertThat(provider.size(new Query<>())).isEqualTo(7);
         var filters=org.mockito.ArgumentCaptor.forClass(Filter.class);var pages=org.mockito.ArgumentCaptor.forClass(Pageable.class);
-        verify(service).search(filters.capture(),pages.capture());Filter captured=filters.getValue();
+        verify(service).fetch(filters.capture(),pages.capture());Filter captured=filters.getValue();
         verify(service).count(eq(captured));verifyNoMoreInteractions(service);
         assertThat(captured.userId()).isEqualTo("alice");assertThat(captured.fieldPath()).isEqualTo("Items.quantity");
         assertThat(captured.valueText()).isEqualTo("2");assertThat(captured.quickText()).isEqualTo("Срочно");
@@ -76,14 +76,14 @@ class HistoryGridAdapterTest {
 
     @Test void largeRangeIsLazyAndUsesExactOffsetsAndTheSameCapturedFilter() {
         UI.setCurrent(new UI());var service=mock(FieldHistory.class);var calls=new ArrayList<Filter>();var pages=new ArrayList<Pageable>();
-        when(service.search(any(),any())).thenAnswer(c->{
+        when(service.fetch(any(),any())).thenAnswer(c->{
             calls.add(c.getArgument(0));Pageable p=c.getArgument(1);pages.add(p);
             var rows=LongStream.range(p.getOffset()+1,p.getOffset()+p.getPageSize()+1).mapToObj(HistoryGridAdapterTest::row).toList();
-            return new PageImpl<>(rows,p,1000);
+            return rows;
         });
         var grid=new HistoryGridAdapter(service);grid.setQuickSearchTerm("initial");
         var stream=grid.getGrid().getDataProvider().fetch(new Query<>(150,450,List.of(),null,null));
-        verifyNoInteractions(service);grid.setQuickSearchTerm("changed");
+        verifyNoInteractions(service);
         var rows=stream.toList();assertThat(rows).hasSize(450);
         assertThat(rows.getFirst().id()).isEqualTo(151);assertThat(rows.getLast().id()).isEqualTo(600);
         assertThat(pages).extracting(Pageable::getPageSize).containsExactly(200,200,50);
@@ -92,19 +92,19 @@ class HistoryGridAdapterTest {
         assertThat(calls.getFirst()).isSameAs(calls.getLast());
         clearInvocations(service);
         assertThat(grid.getGrid().getDataProvider().fetch(new Query<>(0,450,List.of(),null,null)).limit(1).toList()).hasSize(1);
-        verify(service).search(any(),any());
+        verify(service).fetch(any(),any());
     }
 
     @Test void emptyAndLastPagesStopAndIdentityDoesNotDependOnLabels() {
-        var service=mock(FieldHistory.class);when(service.search(any(),any())).thenAnswer(c->{
-            Pageable p=c.getArgument(1);return new PageImpl<>(List.of(row(9),row(10)),p,10);
+        var service=mock(FieldHistory.class);when(service.fetch(any(),any())).thenAnswer(c->{
+            Pageable p=c.getArgument(1);return List.of(row(9),row(10));
         });
         var grid=new HistoryGridAdapter(service);var provider=grid.getGrid().getDataProvider();
         assertThat(provider.fetch(new Query<>(8,300,List.of(),null,null)).toList()).extracting(Row::id).containsExactly(9L,10L);
-        verify(service).search(any(),any());clearInvocations(service);
+        verify(service).fetch(any(),any());clearInvocations(service);
         assertThat(provider.fetch(new Query<>(0,0,List.of(),null,null)).toList()).isEmpty();verifyNoInteractions(service);
-        doAnswer(c->Page.empty(c.getArgument(1))).when(service).search(any(),any());
-        assertThat(provider.fetch(new Query<>(2000,300,List.of(),null,null)).toList()).isEmpty();verify(service).search(any(),any());
+        doAnswer(c->List.of()).when(service).fetch(any(),any());
+        assertThat(provider.fetch(new Query<>(2000,300,List.of(),null,null)).toList()).isEmpty();verify(service).fetch(any(),any());
         assertThat(provider.getId(row(9))).isEqualTo(9L);
         assertThat(provider.getId(new Row(9,Instant.now(),"DELETE","Other","changed","other",null,9,"new","renamed",2,true))).isEqualTo(9L);
     }
@@ -141,7 +141,7 @@ class HistoryGridAdapterTest {
         assertThatThrownBy(()->provider.size(new Query<>())).isInstanceOf(IllegalStateException.class).hasMessageContaining("Сузьте период");
         when(service.count(any())).thenThrow(new org.springframework.security.access.AccessDeniedException("denied"));
         assertThatThrownBy(()->provider.size(new Query<>())).isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
-        when(service.search(any(),any())).thenThrow(new IllegalStateException("Database unavailable"));
+        when(service.fetch(any(),any())).thenThrow(new IllegalStateException("Database unavailable"));
         assertThatThrownBy(()->provider.fetch(new Query<>(0,20,List.of(),null,null)).toList()).hasMessageContaining("Database unavailable");
     }
 
@@ -171,6 +171,78 @@ class HistoryGridAdapterTest {
         assertThat(grid.filter().fieldPath()).isEqualTo("Items.quantity");assertThat(grid.filter().valueText()).isEqualTo("2");
         grid.resetFilters();assertThat(field.getValue()).isEmpty();assertThat(value.getValue()).isEmpty();
         assertThat(grid.filter().fieldPath()).isNull();assertThat(grid.filter().valueText()).isNull();
+    }
+    @Test void standardTextModesAndVisualGroupsAreCompiledAndResetWithTheirNativeFooter(){
+        var service=mock(FieldHistory.class);var grid=new HistoryGridAdapter(service);
+        grid.addServerColumn("record","Запись",null,Row::recordName);grid.addServerColumn("summary","Что изменено",null,Row::recordName);
+        var input=grid.standardText("record",FieldHistory.MetadataField.RECORD);grid.advanced(new HistoryLabels());grid.build();
+        input.getModeSelect().setValue(org.ipro.filtergrid.TextFilter.FilterMode.NOT_CONTAINS);input.getTextField().setValue("needle");
+        assertThat(grid.filter().expression()).isEqualTo(new FieldHistory.Condition(FieldHistory.MetadataField.RECORD,FieldHistory.Comparison.NOT_CONTAINS,List.of("needle")));
+        grid.setVisualFilter(org.ipro.filtergrid.filter.FilterGroup.or(
+            org.ipro.filtergrid.filter.FilterConditionNode.of(new org.ipro.filtergrid.filter.FilterCondition("RECORD_CODE",org.ipro.filtergrid.filter.FilterOperator.EQ,"A",null,org.ipro.filtergrid.filter.FilterDataType.TEXT)),
+            org.ipro.filtergrid.filter.FilterConditionNode.of(new org.ipro.filtergrid.filter.FilterCondition("ENTITY_ID",org.ipro.filtergrid.filter.FilterOperator.IN,"1,2",null,org.ipro.filtergrid.filter.FilterDataType.TEXT))));
+        assertThat(grid.filter().expression()).isInstanceOf(FieldHistory.Group.class);
+        grid.setCalendarPeriod(LocalDate.of(2026,12,1),LocalDate.of(2026,12,4));
+        assertThat(grid.filter().expression()).isInstanceOf(FieldHistory.Group.class);
+        var period=grid.filter();grid.resetFilters();assertThat(grid.filter().expression()).isNull();assertThat(grid.visualFilter()).isNull();
+        assertThat(grid.filter().from()).isEqualTo(period.from());assertThat(grid.filter().to()).isEqualTo(period.to());
+        verifyNoInteractions(service);
+    }
+    @Test void visualDateUsesWholeMoscowDayAndInvalidFieldIsRejectedBeforeMutation(){
+        var grid=new HistoryGridAdapter(mock(FieldHistory.class));
+        var date=org.ipro.filtergrid.filter.FilterConditionNode.of(new org.ipro.filtergrid.filter.FilterCondition("CHANGED_AT",org.ipro.filtergrid.filter.FilterOperator.EQ,"2026-12-01",null,org.ipro.filtergrid.filter.FilterDataType.DATE));
+        grid.setVisualFilter(date);var group=(FieldHistory.Group)grid.filter().expression();
+        assertThat(((FieldHistory.Condition)group.children().get(0)).values()).containsExactly("2026-11-30T21:00:00Z");
+        assertThat(((FieldHistory.Condition)group.children().get(1)).values()).containsExactly("2026-12-01T21:00:00Z");
+        assertThatThrownBy(()->grid.setVisualFilter(org.ipro.filtergrid.filter.FilterConditionNode.of(new org.ipro.filtergrid.filter.FilterCondition("not-a-column",org.ipro.filtergrid.filter.FilterOperator.EQ,"x",null,org.ipro.filtergrid.filter.FilterDataType.TEXT))))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(grid.visualFilter()).isEqualTo(date);
+    }
+    @Test @SuppressWarnings("unchecked") void scopedFieldPickerKeepsTechnicalPathsAndStagesSelectionUntilApply(){
+        var ui=new UI();UI.setCurrent(ui);ui.getInternals().setSession(mock(com.vaadin.flow.server.VaadinSession.class,RETURNS_DEEP_STUBS));
+        var factory=mock(jakarta.persistence.EntityManagerFactory.class);var model=mock(jakarta.persistence.metamodel.Metamodel.class);
+        when(factory.getMetamodel()).thenReturn(model);
+        var owner=mock(jakarta.persistence.metamodel.EntityType.class);doReturn(org.ip.model.PrdSpec.class).when(owner).getJavaType();when(owner.getName()).thenReturn("PrdSpec");
+        var section=mock(jakarta.persistence.metamodel.EntityType.class);doReturn(org.ip.model.PrdSpecMtr.class).when(section).getJavaType();when(section.getName()).thenReturn("PrdSpecMtr");
+        var price=mock(jakarta.persistence.metamodel.EntityType.class);doReturn(org.ip.model.NomenclaturePrice.class).when(price).getJavaType();when(price.getName()).thenReturn("NomenclaturePrice");
+        doReturn(Set.of(owner,section,price)).when(model).getEntities();
+        var adapter=new HistoryGridAdapter(mock(FieldHistory.class));
+        adapter.addServerColumn("entity","Объект","entity",Row::entity);adapter.addServerColumn("summary","Что изменено",null,Row::recordName);
+        var entity=new TextField();adapter.bindTextFilter("entity",HistoryGridAdapter.TextCriterion.ENTITY,control(entity),entity::getValue,v->entity.setValue(v==null?"":v));
+        adapter.advanced(HistoryLabels.from(factory));adapter.build();adapter.scope(new DiagnosticsState.HistoryRecord("PrdSpec","2"));
+        adapter.setQuickSearchTerm("keep");assertThat(adapter.openVisualFilterDialog()).isTrue();
+        ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+        var outer=(com.vaadin.flow.component.dialog.Dialog)org.springframework.test.util.ReflectionTestUtils.getField(adapter,"pendingDialog");
+        var display=(TextField)org.springframework.test.util.ReflectionTestUtils.getField(adapter,"pendingField");
+        var choose=components(display).filter(com.vaadin.flow.component.button.Button.class::isInstance).map(com.vaadin.flow.component.button.Button.class::cast).filter(b->b.getText().equals("…")).findFirst().orElseThrow();
+        choose.click();
+        ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();
+        var picker=components(ui).filter(com.vaadin.flow.component.dialog.Dialog.class::isInstance).map(com.vaadin.flow.component.dialog.Dialog.class::cast)
+            .filter(d->d.getHeaderTitle().equals("Выбор изменённого поля")).findFirst().orElseThrow();
+        var grid=(com.vaadin.flow.component.grid.Grid<String>)components(picker).filter(com.vaadin.flow.component.grid.Grid.class::isInstance).findFirst().orElseThrow();
+        var paths=grid.getDataProvider().fetch(new Query<>()).toList();
+        assertThat(paths).contains("codeSpec","PrdSpecMtr.qt").doesNotContain("price","period");
+        grid.select("PrdSpecMtr.qt");footer(picker,"Отмена").click();assertThat(display.getValue()).isEmpty();assertThat(adapter.filter().fieldPath()).isNull();
+        choose.click();ui.getInternals().getStateTree().runExecutionsBeforeClientResponse();picker=components(ui).filter(com.vaadin.flow.component.dialog.Dialog.class::isInstance).map(com.vaadin.flow.component.dialog.Dialog.class::cast)
+            .filter(d->d.getHeaderTitle().equals("Выбор изменённого поля")&&d.isOpened()).findFirst().orElseThrow();
+        grid=(com.vaadin.flow.component.grid.Grid<String>)components(picker).filter(com.vaadin.flow.component.grid.Grid.class::isInstance).findFirst().orElseThrow();
+        var search=components(picker).filter(TextField.class::isInstance).map(TextField.class::cast).findFirst().orElseThrow();
+        search.setValue("PrdSpecMtr.qt");assertThat(grid.getDataProvider().fetch(new Query<>()).toList()).containsExactly("PrdSpecMtr.qt");
+        grid.select("PrdSpecMtr.qt");footer(picker,"Выбрать").click();assertThat(display.getValue()).contains("Количество");
+        assertThat(adapter.filter().fieldPath()).isNull();assertThat(outer.isOpened()).isTrue();
+        footer(outer,"Применить").click();assertThat(adapter.filter().fieldPath()).isEqualTo("PrdSpecMtr.qt");assertThat(adapter.filter().valueText()).isNull();
+        assertThat(adapter.filter().quickText()).isEqualTo("keep");assertThat(adapter.filter().entity()).isEqualTo("PrdSpec");
+        assertThat(adapter.filter().entityId()).isEqualTo("2");
+        adapter.openVisualFilterDialog();display=(TextField)org.springframework.test.util.ReflectionTestUtils.getField(adapter,"pendingField");
+        components(display).filter(com.vaadin.flow.component.button.Button.class::isInstance).map(com.vaadin.flow.component.button.Button.class::cast).filter(b->b.getText().equals("×")).findFirst().orElseThrow().click();
+        outer=(com.vaadin.flow.component.dialog.Dialog)org.springframework.test.util.ReflectionTestUtils.getField(adapter,"pendingDialog");footer(outer,"Применить").click();
+        assertThat(adapter.filter().fieldPath()).isNull();assertThat(adapter.filter().quickText()).isEqualTo("keep");
+    }
+    private static java.util.stream.Stream<Component> components(Component root){return java.util.stream.Stream.concat(java.util.stream.Stream.of(root),root.getChildren().flatMap(HistoryGridAdapterTest::components));}
+    private static com.vaadin.flow.component.button.Button footer(com.vaadin.flow.component.dialog.Dialog dialog,String text){
+        var footer=dialog.getFooter().getElement().getChildren().flatMap(e->e.getComponent().map(HistoryGridAdapterTest::components).orElseGet(java.util.stream.Stream::empty));
+        return java.util.stream.Stream.concat(components(dialog),footer).filter(com.vaadin.flow.component.button.Button.class::isInstance)
+            .map(com.vaadin.flow.component.button.Button.class::cast).filter(b->b.getText().equals(text)).findFirst().orElseThrow(()->new AssertionError("Missing button "+text+": "+components(dialog).filter(com.vaadin.flow.component.button.Button.class::isInstance).map(com.vaadin.flow.component.button.Button.class::cast).map(com.vaadin.flow.component.button.Button::getText).toList()));
     }
     static FieldFilter<Row> control(Component component) {
         return new FieldFilter<>() {

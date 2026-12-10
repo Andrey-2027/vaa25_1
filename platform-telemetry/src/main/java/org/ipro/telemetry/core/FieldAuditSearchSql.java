@@ -26,11 +26,11 @@ abstract class FieldAuditSearchSql {
 
     abstract Predicate textContains(String column,String text);
 
+    /** Case mapping shared with textContains(), including PostgreSQL's explicit Unicode collation. */
+    String folded(String column){column(column);return "LOWER("+column+")";}
+
     // Future adapters with a case-insensitive database collation must override exact().
     Predicate exact(String column,String text){column(column);return new Predicate(column+"=?",List.of(text));}
-
-    // A snapshot policy is part of the database adapter, not an assumption made by the UI/API.
-    int snapshotIsolation(){return org.springframework.transaction.TransactionDefinition.ISOLATION_SERIALIZABLE;}
 
     static void column(String value){
         if(value==null || !value.matches("[A-Za-z][A-Za-z0-9_]*\\.[A-Za-z][A-Za-z0-9_]*"))
@@ -43,7 +43,8 @@ abstract class FieldAuditSearchSql {
 
     private static final class PostgreSql extends FieldAuditSearchSql {
 
-    @Override int snapshotIsolation(){return org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ;}
+    @Override String folded(String column){column(column);return "LOWER("+column+" COLLATE pg_catalog.\"pg_c_utf8\")";}
+
     @Override Predicate textContains(String column,String text) {
         column(column);
         return new Predicate("LOWER("+column+" COLLATE pg_catalog.\"pg_c_utf8\") LIKE ? ESCAPE '!'",List.of(pattern(text)));
@@ -111,6 +112,7 @@ abstract class FieldAuditSearchSql {
     }
 
     private static final class H2 extends FieldAuditSearchSql {
+        @Override String folded(String column){column(column);return "IPRO_HISTORY_LOWER("+column+")";}
         @Override Predicate textContains(String column,String text) {
             column(column);return new Predicate("IPRO_HISTORY_CONTAINS("+column+",?)",List.of(text));
         }
