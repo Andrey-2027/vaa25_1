@@ -2,10 +2,13 @@ package org.ip.views.admin;
 
 import java.time.Clock;
 import java.util.function.Consumer;
+import com.vaadin.flow.component.Component;
 import com.vaadin.flow.component.button.Button;
+import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.combobox.ComboBox;
 import com.vaadin.flow.component.datepicker.DatePicker;
 import com.vaadin.flow.component.html.Span;
+import com.vaadin.flow.component.icon.VaadinIcon;
 import com.vaadin.flow.component.orderedlayout.HorizontalLayout;
 import com.vaadin.flow.component.textfield.TextField;
 import com.vaadin.flow.data.value.ValueChangeMode;
@@ -17,8 +20,9 @@ final class DiagnosticsHeader extends HorizontalLayout {
     private final Span updated=new Span(), error=new Span();
     private Consumer<String> search;
     private final Button find=new Button("Найти операцию");
+    private final Button refresh=new Button("Обновить");
     private final DiagnosticsState state;
-    private boolean restoring;
+    private boolean restoring, sessionCompact;
     DiagnosticsHeader(DiagnosticsState state, Consumer<DiagnosticsState.Period> onRefresh){this(state,onRefresh,Clock.systemUTC());}
     DiagnosticsHeader(DiagnosticsState state,Consumer<DiagnosticsState.Period> onRefresh,Clock clock){
         this.state=state;
@@ -39,7 +43,7 @@ final class DiagnosticsHeader extends HorizontalLayout {
                 period=DiagnosticsState.Period.capture(preset.getValue(),from.getValue(),to.getValue(),clock);
             }catch(IllegalArgumentException invalid){error.setText(invalid.getMessage());return;}
             state.period(period);if(search==null)state.exactId(exact.getValue());error.setText("");
-            updated.setText("Выборка на "+TelemetryUi.formatTime(period.refreshedAt())+" МСК");onRefresh.accept(period);
+            updateSnapshot();onRefresh.accept(period);
         };
         preset.addValueChangeListener(e->{if(e.getValue()==null)return;
             boolean custom=e.getValue()==DiagnosticsState.Preset.CUSTOM;from.setVisible(custom);to.setVisible(custom);apply.run();});
@@ -47,10 +51,32 @@ final class DiagnosticsHeader extends HorizontalLayout {
         exact.addValueChangeListener(e->{if(search==null){state.exactId(e.getValue());onRefresh.accept(state.period());}else state.searchText(e.getValue());});
         find.addClickListener(e->search());exact.addKeyPressListener(com.vaadin.flow.component.Key.ENTER,e->search());find.setVisible(false);
         updated.setText("Выборка на "+TelemetryUi.formatTime(state.period().refreshedAt())+" МСК");
-        add(preset,from,to,new Button("Обновить",e->apply.run()),exact,find,updated,error);
+        refresh.addClickListener(e->apply.run());
+        add(preset,from,to,refresh,exact,find,updated,error);
     }
     void onSearch(Consumer<String> handler){search=handler;find.setVisible(true);exact.setValueChangeMode(ValueChangeMode.EAGER);exact.setValue(state.searchText());
         exact.setTooltipText(null);}
-    void syncPeriod(){restoring=true;try{var p=state.period();preset.setValue(p.preset());from.setValue(p.from().atZone(TelemetryUi.ZONE).toLocalDate());to.setValue((p.preset()==DiagnosticsState.Preset.CUSTOM?p.to().minusNanos(1):p.to()).atZone(TelemetryUi.ZONE).toLocalDate());from.setVisible(p.preset()==DiagnosticsState.Preset.CUSTOM);to.setVisible(from.isVisible());updated.setText("Выборка на "+TelemetryUi.formatTime(p.refreshedAt())+" МСК");}finally{restoring=false;}}
+    void compactPeriodOnly(){
+        addClassName("tl-journal-period");exact.setVisible(false);find.setVisible(false);
+        preset.setLabel(null);preset.setAriaLabel("Период журнала (МСК)");
+        from.setLabel(null);from.setAriaLabel("С (МСК)");from.setPlaceholder("С (МСК)");
+        to.setLabel(null);to.setAriaLabel("По включительно (МСК)");to.setPlaceholder("По (МСК)");
+        updated.setText("Снимок: "+TelemetryUi.formatTime(state.period().refreshedAt())+" МСК");
+    }
+    void compactSessionTraces(Component auto){
+        compactPeriodOnly();sessionCompact=true;addClassName("tl-session-traces-controls");
+        setAlignItems(Alignment.CENTER);preset.setWidth("130px");preset.setAriaLabel("Период трасс сеанса (МСК)");
+        refresh.setText("");refresh.setIcon(VaadinIcon.REFRESH.create());
+        refresh.addThemeVariants(ButtonVariant.LUMO_SMALL,ButtonVariant.LUMO_TERTIARY,ButtonVariant.LUMO_ICON);
+        refresh.setAriaLabel("Обновить трассы");refresh.setTooltipText("Обновить трассы");
+        addComponentAtIndex(indexOf(refresh)+1,auto);updated.addClassName("tl-session-traces-updated");updateSnapshot();
+    }
+    private void updateSnapshot(){
+        var at=state.period().refreshedAt();
+        updated.setText(sessionCompact?"Обновлено: "+java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss").withZone(TelemetryUi.ZONE).format(at)
+                :"Выборка на "+TelemetryUi.formatTime(at)+" МСК");
+        if(sessionCompact)updated.getElement().setAttribute("title","Выборка на "+TelemetryUi.formatTime(at)+" МСК");
+    }
+    void syncPeriod(){restoring=true;try{var p=state.period();preset.setValue(p.preset());from.setValue(p.from().atZone(TelemetryUi.ZONE).toLocalDate());to.setValue((p.preset()==DiagnosticsState.Preset.CUSTOM?p.to().minusNanos(1):p.to()).atZone(TelemetryUi.ZONE).toLocalDate());from.setVisible(p.preset()==DiagnosticsState.Preset.CUSTOM);to.setVisible(from.isVisible());updateSnapshot();}finally{restoring=false;}}
     private void search(){if(search==null)return;state.searchText(exact.getValue());if(state.searchText().isBlank()){error.setText("Введите код случая, operationId или Trace ID.");return;}error.setText("");search.accept(state.searchText());}
 }

@@ -40,7 +40,7 @@ class OperationJournalPersistenceIT {
                   started_at timestamp with time zone,duration_ms double precision,trace_id varchar(64),user_id varchar(64),
                   operation varchar(255),entity varchar(255),entity_id varchar(64),sql_count integer,sql_total_ms double precision,
                   n1 boolean,error_message text,diagnostic_code varchar(36),occurrence_id varchar(64),build varchar(256),
-                  operation_id varchar(64),instance_id varchar(256),run_id varchar(256),payload text)
+                  operation_id varchar(64),instance_id varchar(256),run_id varchar(256),session_id varchar(64),payload text)
                 """);
         service=new OperationJournalService(jdbc);
         var context=SecurityContextHolder.createEmptyContext();context.setAuthentication(
@@ -49,6 +49,25 @@ class OperationJournalPersistenceIT {
     }
     @AfterEach void cleanup(){SecurityContextHolder.clearContext();if(root!=null)root.execute("DROP SCHEMA "+schema+" CASCADE");}
     private Filter all(){return filter(null,null,null,null,null,null,null,false,null);}
+    @Test void exactScopeSeparatesLoginsPrefixesCasesAndOriginsAndSurvivesLegacyConstructor() {
+        insert(1,"one","ACTION","INFO","r","trace"); insert(2,"two","ACTION","INFO","r","trace");
+        insert(3,"three","ACTION","INFO","other","trace"); insert(4,"four","ACTION","INFO","r","trace");
+        insert(5,"five","ACTION","INFO","r","trace");
+        jdbc.update("UPDATE operation_log SET session_id='s-one'");
+        jdbc.update("UPDATE operation_log SET session_id='s-two' WHERE id=2");
+        jdbc.update("UPDATE operation_log SET user_id='alice-extra' WHERE id=4");
+        jdbc.update("UPDATE operation_log SET user_id='ALICE' WHERE id=5");
+        var scope = new OperationJournal.Scope("alice","s-one","instance","r",null);
+        var base=all();
+        var exact=new Filter(null,null,Mode.ALL,null,null,null,null,null,null,null,false,null,null,scope);
+        assertThat(service.search(exact,PageRequest.of(0,50)).getContent()).extracting(OperationJournal.Row::primaryEventId).containsExactly(1L);
+        var user=new Filter(null,null,Mode.ALL,null,null,null,null,null,null,null,false,null,null,new OperationJournal.Scope("alice",null,null,null,null));
+        assertThat(service.search(user,PageRequest.of(0,50)).getTotalElements()).isEqualTo(3);
+        var op=new Filter(null,null,Mode.ALL,null,null,null,null,null,null,null,false,null,null,new OperationJournal.Scope(null,null,"instance","r","two"));
+        assertThat(service.search(op,PageRequest.of(0,50)).getContent()).extracting(OperationJournal.Row::primaryEventId).containsExactly(2L);
+        assertThat(base.scope()).isNull(); assertThat(service.search(base,PageRequest.of(0,50)).getTotalElements()).isEqualTo(5);
+        assertThatThrownBy(() -> new OperationJournal.Scope(null,null,null,null,null)).isInstanceOf(IllegalArgumentException.class);
+    }
     private Filter filter(Instant from,Instant to,String text,String category,String user,Outcome outcome,Long duration,boolean n1,String exact){
         return new Filter(from,to,Mode.ALL,text,category,user,null,null,outcome,duration,n1,exact,null);
     }

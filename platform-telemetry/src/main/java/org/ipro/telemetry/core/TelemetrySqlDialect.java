@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import org.springframework.jdbc.datasource.DataSourceUtils;
 import org.springframework.transaction.TransactionDefinition;
 
 /** The JDBC operations selected for one database product. */
@@ -16,6 +17,18 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
     private static final DiagnosticRegistryJdbc POSTGRESQL_REGISTRY = new DiagnosticRegistryJdbc(
             "ON CONFLICT (run_id) DO NOTHING", "ON CONFLICT (session_key) DO NOTHING", true);
     private static final DiagnosticRegistryJdbc H2_REGISTRY = new DiagnosticRegistryJdbc("", "", false);
+    private static final DiagnosticRegistryJdbc POSTGRESQL_TRACE_REGISTRY = new DiagnosticRegistryJdbc(
+            "ON CONFLICT (run_id) DO NOTHING", "ON CONFLICT (session_key) DO NOTHING", true, true);
+    private static final DiagnosticRegistryJdbc H2_TRACE_REGISTRY = new DiagnosticRegistryJdbc("", "", false, true);
+
+    DiagnosticRegistry requireRegistry(boolean traceApplications) throws SQLException {
+        if (!traceApplications) return requireRegistry();
+        return switch (product) {
+            case "PostgreSQL" -> POSTGRESQL_TRACE_REGISTRY;
+            case "H2" -> H2_TRACE_REGISTRY;
+            case null, default -> throw new SQLException("Unsupported database for TRACE applications: " + product + " " + version, "0A000");
+        };
+    }
 
     static TelemetrySqlDialect detect(Connection connection) throws SQLException {
         var metadata = connection.getMetaData();
@@ -63,6 +76,38 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
         };
     }
 
+    TraceWindowsJdbc requireTraceWindows() {
+        return switch (product) {
+            case "PostgreSQL", "H2" -> new TraceWindowsJdbc();
+            case null, default -> throw new IllegalStateException("Unsupported database for addressed TRACE: " + product + " " + version);
+        };
+    }
+
+    SessionCommandsJdbc requireSessionCommands() {
+        return switch (product) {
+            case "PostgreSQL" -> new SessionCommandsJdbc("SELECT db_time, db_time + (? * INTERVAL '1 second') FROM (SELECT clock_timestamp() AS db_time) command_clock", "s.user_id COLLATE \"C\" = ?");
+            case "H2" -> new SessionCommandsJdbc("SELECT CURRENT_TIMESTAMP(6), DATEADD(SECOND, ?, CURRENT_TIMESTAMP(6))", "s.user_id = ?");
+            case null, default -> throw new IllegalStateException("Unsupported database for session commands: " + product + " " + version);
+        };
+    }
+
+    MaintenancePolicyJdbc requireMaintenancePolicy() {
+        return switch (product) {
+            case "PostgreSQL" -> new MaintenancePolicyJdbc(POSTGRESQL_NOW);
+            case "H2" -> new MaintenancePolicyJdbc(H2_NOW);
+            case null, default -> throw new IllegalStateException(
+                    "Unsupported database for maintenance policy: " + product + " " + version);
+        };
+    }
+
+    String traceEvidenceIdentity() {
+        return switch (product) {
+            case "PostgreSQL" -> "session_id COLLATE \"C\" = ? AND trace_window_id = ? AND event_type = 'TRACE'";
+            case "H2" -> "session_id = ? AND trace_window_id = ? AND event_type = 'TRACE'";
+            case null, default -> throw new IllegalStateException("Unsupported database for TRACE evidence: " + product + " " + version);
+        };
+    }
+
     HistoryReadPolicy requireHistoryReadPolicy() {
         return switch(product) {
             case "PostgreSQL" -> new HistoryReadPolicy.Isolation("PostgreSQL repeatable read",
@@ -72,6 +117,13 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
             case null, default -> throw new IllegalStateException(
                     "Unsupported database for history read: " + product + " " + version);
         };
+    }
+
+    HistoryReadPolicy requireRegistryReadPolicy() {
+        if (registry == null) {
+            throw new IllegalStateException("Unsupported database for registry read: " + product + " " + version);
+        }
+        return requireHistoryReadPolicy();
     }
 
     interface RegistryTimeouts {
@@ -102,9 +154,13 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
 
     private static TimeoutScope configureH2Registry(Connection connection, int querySeconds, int lockMillis,
                                                     int transactionSeconds) throws SQLException {
+        // JdbcTemplate's callback proxy applies the transaction timeout to every newly created statement.
+        // H2 stores query timeout on the connection: capture/restore through the target to avoid saving
+        // that temporary timeout as the original value or reapplying it while restoring LOCK_TIMEOUT.
+        var target = DataSourceUtils.getTargetConnection(connection);
         int previousLock;
         int previousQuery;
-        try (var statement = connection.createStatement()) {
+        try (var statement = target.createStatement()) {
             previousQuery = statement.getQueryTimeout();
             try (var result = statement.executeQuery("SELECT LOCK_TIMEOUT()")) {
                 result.next();
@@ -113,7 +169,7 @@ record TelemetrySqlDialect(String product, String version, ClockSql clock, Diagn
             statement.execute("SET LOCK_TIMEOUT " + lockMillis);
         }
         return () -> {
-            try (var statement = connection.createStatement()) {
+            try (var statement = target.createStatement()) {
                 statement.setQueryTimeout(previousQuery);
                 statement.execute("SET LOCK_TIMEOUT " + previousLock);
             }

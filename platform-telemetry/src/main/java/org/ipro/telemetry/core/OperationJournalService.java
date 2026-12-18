@@ -18,6 +18,9 @@ import org.springframework.transaction.support.TransactionTemplate;
 public final class OperationJournalService implements OperationJournal {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate snapshot;
+    private final JdbcTemplate traceJdbc;
+    private final TransactionTemplate traceSnapshot;
+    private volatile String traceIdentity;
     private static final String GROUP_KEYS = "op_key, instance_key, run_key, legacy_key";
     private static final String RELATED = "(k.op_key=o.op_key OR (k.op_key IS NULL AND o.op_key IS NULL))"
             + " AND (k.instance_key=o.instance_key OR (k.instance_key IS NULL AND o.instance_key IS NULL))"
@@ -76,6 +79,41 @@ public final class OperationJournalService implements OperationJournal {
         snapshot.setReadOnly(true);
         snapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         snapshot.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        traceJdbc = new JdbcTemplate(jdbc.getDataSource()); traceJdbc.setQueryTimeout(2);
+        traceSnapshot = new TransactionTemplate(snapshot.getTransactionManager());
+        traceSnapshot.setReadOnly(true); traceSnapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        traceSnapshot.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW); traceSnapshot.setTimeout(3);
+    }
+
+    private String traceIdentity() {
+        String identity = traceIdentity;
+        if (identity == null) {
+            identity = traceJdbc.execute((org.springframework.jdbc.core.ConnectionCallback<String>) connection ->
+                    TelemetrySqlDialect.detect(connection).traceEvidenceIdentity());
+            traceIdentity = identity;
+        }
+        return identity;
+    }
+    @Override public Optional<SavedTrace> findTrace(UUID sessionKey, UUID windowId) {
+        requireAdmin(); Objects.requireNonNull(sessionKey); Objects.requireNonNull(windowId);
+        return traceSnapshot.execute(status -> traceJdbc.query(
+                traceLookupSql(traceIdentity()),
+                (r,i) -> new SavedTrace(r.getLong("id"), instant(r,"started_at"), r.getString("operation"),
+                        r.getObject("duration_ms",Double.class)), sessionKey.toString(), windowId).stream().findFirst());
+    }
+    static String traceLookupSql(String identity) {
+        return "SELECT id,started_at,operation,duration_ms FROM operation_log WHERE " + identity
+                + " ORDER BY started_at DESC,id DESC FETCH FIRST 1 ROW ONLY";
+    }
+    @Override public Optional<Details> traceDetails(UUID sessionKey, UUID windowId, long eventId, Pageable eventsPage) {
+        requireAdmin(); Objects.requireNonNull(sessionKey); Objects.requireNonNull(windowId); validatePage(eventsPage);
+        if (eventId < 1) throw new IllegalArgumentException("Invalid TRACE event ID");
+        return traceSnapshot.execute(status -> {
+            var keys = traceJdbc.query("SELECT operation_id,instance_id,run_id FROM operation_log WHERE " + traceIdentity() + " AND id=?",
+                    (r,i) -> new Key(r.getString(1),r.getString(2),r.getString(3),
+                            r.getString(1) == null || r.getString(1).isBlank() ? eventId : null), sessionKey.toString(), windowId, eventId);
+            return keys.isEmpty() ? Optional.empty() : loadDetails(keys.getFirst(), eventsPage, eventId, true);
+        });
     }
 
     @Override public Page<Row> search(Filter filter, Pageable pageable) {
@@ -123,6 +161,9 @@ public final class OperationJournalService implements OperationJournal {
     }
 
     private Optional<Details> loadDetails(Key key, Pageable eventsPage, Long preferredEventId) {
+        return loadDetails(key, eventsPage, preferredEventId, false);
+    }
+    private Optional<Details> loadDetails(Key key, Pageable eventsPage, Long preferredEventId, boolean exactPayload) {
             var params = new ArrayList<Object>();
             String predicate = keyPredicate(key, params);
             String cte = template(predicate, "");
@@ -138,12 +179,15 @@ public final class OperationJournalService implements OperationJournal {
             // An explicit event entry preserves its source; otherwise TRACE wins. Never merge payloads.
             var payloadParams = new ArrayList<>(params);
             String preferred = "";
-            if (preferredEventId != null) {
+            String exact = "";
+            if (exactPayload) {
+                exact = " AND l.id=?"; payloadParams.add(preferredEventId);
+            } else if (preferredEventId != null) {
                 preferred = "CASE WHEN l.id=? THEN 0 ELSE 1 END,";
                 payloadParams.add(preferredEventId);
             }
             var payload = jdbc.query(cte + " SELECT l.id,l.payload FROM operation_log l JOIN keyed k ON l.id=k.id"
-                    + " JOIN operations o ON " + RELATED + " WHERE l.payload IS NOT NULL AND TRIM(l.payload)<>''"
+                    + " JOIN operations o ON " + RELATED + " WHERE l.payload IS NOT NULL AND TRIM(l.payload)<>''" + exact
                     + " ORDER BY " + preferred + "CASE WHEN l.event_type='TRACE' THEN 0 ELSE 1 END," + PRIORITY.replace("event_type", "l.event_type") + ",l.id"
                     + " OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY", (r,i)-> new AbstractMap.SimpleImmutableEntry<>(r.getLong(1),r.getString(2)),payloadParams.toArray());
             return Optional.of(new Details(row,payload.isEmpty()?null:payload.getFirst().getKey(),
@@ -166,6 +210,13 @@ public final class OperationJournalService implements OperationJournal {
         if(f.from()!=null){evidence.append(" AND started_at>=?");params.add(Timestamp.from(f.from()));}
         if(f.to()!=null){evidence.append(" AND started_at<?");params.add(Timestamp.from(f.to()));}
         equal(evidence,params,"event_type",f.category());
+        if (f.scope() != null) {
+            equal(evidence,params,"user_id",f.scope().user());
+            equal(evidence,params,"session_id",f.scope().sessionKey());
+            equal(evidence,params,"instance_id",f.scope().instanceId());
+            equal(evidence,params,"run_id",f.scope().runId());
+            equal(evidence,params,"operation_id",f.scope().operationId());
+        }
         contains(evidence,params,"user_id",f.user()); contains(evidence,params,"operation",f.operation());
         contains(evidence,params,"entity",f.entity()); equal(evidence,params,"trace_id",f.traceId());
         if(f.exactId()!=null){evidence.append(" AND (op_key=? OR trace_id=? OR diagnostic_code=? OR occurrence_id=?)");

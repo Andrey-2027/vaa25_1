@@ -391,7 +391,7 @@ class TraceSyncProcessesIT {
                 var clock = new DbClock(source, Duration.ofSeconds(10), Duration.ofSeconds(2), 2);
                 var identity = new TelemetryRunIdentity(name, TelemetryRunIdentity.Kind.DEV, "trace-sync-test");
                 var trace = config.createTraceService(jdbc, sink, clock, "true", true);
-                var presence = config.localPresenceRegistry();
+                var presence = config.localPresenceRegistry(clock);
                 var sessions = new HttpSessionPresenceListener(presence);
                 var operations = new OperationContext(identity, new PerfCounterStore(60), UserContext.defaultInstance(),
                         operation -> { }, 32, TraceLimits.DEFAULT, false, presence);

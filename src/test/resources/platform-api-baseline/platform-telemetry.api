@@ -48,6 +48,8 @@ class public final org.ipro.telemetry.core.AsyncEventSink
   implements java.lang.AutoCloseable
   implements org.ipro.telemetry.api.EventSink
   ctor public(org.springframework.jdbc.core.JdbcTemplate, org.springframework.transaction.PlatformTransactionManager, int)
+  method public boolean acceptDurableConfirmed(org.ipro.telemetry.api.TelemetryEvent)
+  method public boolean acceptSecurityInCurrentTransaction(org.ipro.telemetry.api.TelemetryEvent)
   method public org.ipro.telemetry.core.AsyncEventSink$SinkState getState()
   method public void accept(org.ipro.telemetry.api.TelemetryEvent)
   method public void acceptDurable(org.ipro.telemetry.api.TelemetryEvent)
@@ -135,9 +137,15 @@ class public final org.ipro.telemetry.core.FieldAuditSearchValues
 class public final org.ipro.telemetry.core.HttpSessionPresenceListener
   implements jakarta.servlet.http.HttpSessionAttributeListener
   ctor public(org.ipro.telemetry.core.LocalPresenceRegistry)
+  ctor public(org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.HttpSessionTargets)
   method public void attributeAdded(jakarta.servlet.http.HttpSessionBindingEvent)
   method public void attributeRemoved(jakarta.servlet.http.HttpSessionBindingEvent)
   method public void attributeReplaced(jakarta.servlet.http.HttpSessionBindingEvent)
+
+class public final org.ipro.telemetry.core.HttpSessionTargets
+  ctor public()
+  method public org.ipro.telemetry.core.HttpSessionTargets$Binding find(org.ipro.telemetry.api.SessionTerminationService$Target)
+  method public void completed(org.ipro.telemetry.api.SessionTerminationService$Target, org.ipro.telemetry.core.HttpSessionTargets$Binding)
 
 class public final org.ipro.telemetry.core.JournalQueryService
   ctor public(org.springframework.jdbc.core.JdbcTemplate)
@@ -175,13 +183,23 @@ class public final org.ipro.telemetry.core.JsonLayout
 
 class public final org.ipro.telemetry.core.LocalPresenceRegistry
   ctor public()
+  ctor public(org.ipro.telemetry.core.DbClock)
+  method public boolean isClosing(org.ipro.telemetry.api.SessionTerminationService$Target)
   method public boolean openTab(java.util.UUID, java.util.UUID)
+  method public boolean readyToClose(org.ipro.telemetry.api.SessionTerminationService$Target)
   method public org.ipro.telemetry.core.LocalPresenceRegistry$Snapshot snapshot()
   method public void browserReply(java.util.UUID, java.util.UUID)
   method public void closeTab(java.util.UUID, java.util.UUID)
   method public void formChanged(java.util.UUID, java.util.UUID, java.lang.String)
   method public void observedAction(java.util.UUID, java.util.UUID)
   method public void unexpectedError(java.util.UUID, java.lang.String)
+
+class public final org.ipro.telemetry.core.MaintenancePolicyServiceImpl
+  implements org.ipro.telemetry.api.MaintenancePolicyService
+  ctor public(org.springframework.jdbc.core.JdbcTemplate, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.api.EventSink, boolean, int, int, int)
+  method public boolean enabled()
+  method public org.ipro.telemetry.api.MaintenancePolicy change(long, org.ipro.telemetry.api.MaintenancePolicy$Mode, java.lang.String)
+  method public org.ipro.telemetry.api.MaintenancePolicy read()
 
 class public final org.ipro.telemetry.core.MdcKeys
   field public static final java.lang.String BUILD = build
@@ -227,6 +245,7 @@ class public final org.ipro.telemetry.core.Operation
   method public java.util.Map<java.lang.String, org.ipro.telemetry.core.FieldAuditAccumulator> takeFieldAudit()
   method public org.ipro.telemetry.api.EventType getEventType()
   method public org.ipro.telemetry.api.OperationDetails$Origin getOrigin()
+  method public org.ipro.telemetry.api.TraceService$Window getTraceWindow()
   method public org.ipro.telemetry.core.FieldAuditAccumulator fieldAudit(java.lang.String, java.lang.String)
   method public void addMdcKey(java.lang.String)
   method public void countSql(java.lang.String)
@@ -244,6 +263,7 @@ class public final org.ipro.telemetry.core.OperationContext
   ctor public(org.ipro.telemetry.core.PerfCounterStore, org.ipro.telemetry.api.UserContext, org.ipro.telemetry.core.OperationCompletionHandler, int, org.ipro.telemetry.api.OperationDetails$Origin, org.ipro.telemetry.api.TraceLimits, boolean)
   ctor public(org.ipro.telemetry.core.TelemetryRunIdentity, org.ipro.telemetry.core.PerfCounterStore, org.ipro.telemetry.api.UserContext, org.ipro.telemetry.core.OperationCompletionHandler, int, org.ipro.telemetry.api.TraceLimits, boolean)
   ctor public(org.ipro.telemetry.core.TelemetryRunIdentity, org.ipro.telemetry.core.PerfCounterStore, org.ipro.telemetry.api.UserContext, org.ipro.telemetry.core.OperationCompletionHandler, int, org.ipro.telemetry.api.TraceLimits, boolean, org.ipro.telemetry.core.LocalPresenceRegistry)
+  ctor public(org.ipro.telemetry.core.TelemetryRunIdentity, org.ipro.telemetry.core.PerfCounterStore, org.ipro.telemetry.api.UserContext, org.ipro.telemetry.core.OperationCompletionHandler, int, org.ipro.telemetry.api.TraceLimits, boolean, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.api.TraceService)
   method public org.ipro.telemetry.api.OperationDetails$Origin origin()
   method public org.ipro.telemetry.api.OperationScope beginMeasure(java.lang.String, java.util.Map<java.lang.String, java.lang.String>)
   method public org.ipro.telemetry.api.OperationScope beginOperation(java.lang.String)
@@ -261,7 +281,9 @@ class public final org.ipro.telemetry.core.OperationJournalService
   ctor public(org.springframework.jdbc.core.JdbcTemplate)
   method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> details(org.ipro.telemetry.api.OperationJournal$Key, org.springframework.data.domain.Pageable)
   method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> detailsForEvent(long, org.springframework.data.domain.Pageable)
+  method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> traceDetails(java.util.UUID, java.util.UUID, long, org.springframework.data.domain.Pageable)
   method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Position> locate(org.ipro.telemetry.api.OperationJournal$Filter, org.springframework.data.domain.Sort, org.ipro.telemetry.api.OperationJournal$Key)
+  method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$SavedTrace> findTrace(java.util.UUID, java.util.UUID)
   method public org.springframework.data.domain.Page<org.ipro.telemetry.api.OperationJournal$Row> search(org.ipro.telemetry.api.OperationJournal$Filter, org.springframework.data.domain.Pageable)
 
 class public final org.ipro.telemetry.core.PayloadJson
@@ -287,6 +309,13 @@ class public final org.ipro.telemetry.core.RegistryPublication
   method public synchronized void stop()
   method public void destroy()
   method public void publishOnShutdown()
+  method public void setSessionCommands(org.ipro.telemetry.core.SessionCommandExecutor)
+
+class public final org.ipro.telemetry.core.RegistryReadService
+  implements org.ipro.telemetry.api.RegistryReader
+  ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, boolean, java.time.Duration, int, int, int, int)
+  ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, boolean, java.time.Duration, int, int, int, int, boolean)
+  method public org.ipro.telemetry.api.RegistryReader$Snapshot read(org.ipro.telemetry.api.RegistryReader$Request)
 
 class public final org.ipro.telemetry.core.SecurityEventLogger
   ctor public(org.ipro.telemetry.api.EventSink)
@@ -296,6 +325,40 @@ class public final org.ipro.telemetry.core.SecurityEventLogger
   method public void onAuthenticationSuccess(org.springframework.security.authentication.event.AuthenticationSuccessEvent)
   method public void onLogoutSuccess(org.springframework.security.authentication.event.LogoutSuccessEvent)
   method public void recordDenial(org.ipro.telemetry.api.AccessDenial, org.ipro.telemetry.api.ErrorOccurrences$Reference, java.lang.String, java.lang.String, java.lang.String)
+
+class public final org.ipro.telemetry.core.SessionClosingService
+  implements org.springframework.beans.factory.DisposableBean
+  implements org.springframework.context.SmartLifecycle
+  ctor public(org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.api.SessionTerminator, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, java.time.Duration, int, int)
+  method public boolean isRunning()
+  method public synchronized void start()
+  method public synchronized void stop()
+  method public void destroy()
+
+class public final org.ipro.telemetry.core.SessionCommandExecutor
+  implements org.springframework.beans.factory.DisposableBean
+  implements org.springframework.context.SmartLifecycle
+  ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, int, int, int, int, int)
+  ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, int, int, int, int, int, org.ipro.telemetry.api.EventSink)
+  method public boolean isRunning()
+  method public synchronized void start()
+  method public synchronized void stop()
+  method public void destroy()
+
+class public final org.ipro.telemetry.core.SessionRevocationFilter
+  extends org.springframework.web.filter.OncePerRequestFilter
+  ctor public(org.ipro.telemetry.core.LocalPresenceRegistry)
+  method protected void doFilterInternal(jakarta.servlet.http.HttpServletRequest, jakarta.servlet.http.HttpServletResponse, jakarta.servlet.FilterChain) throws jakarta.servlet.ServletException, java.io.IOException
+  method public static jakarta.servlet.Filter identityCapture()
+
+class public final org.ipro.telemetry.core.SessionTerminationServiceImpl
+  implements org.ipro.telemetry.api.SessionTerminationService
+  ctor public(org.springframework.jdbc.core.JdbcTemplate, org.ipro.telemetry.core.DbClock, boolean, java.time.Duration, java.time.Duration, int, int, int)
+  ctor public(org.springframework.jdbc.core.JdbcTemplate, org.ipro.telemetry.core.DbClock, boolean, java.time.Duration, java.time.Duration, int, int, int, org.ipro.telemetry.api.EventSink)
+  method public boolean enabled()
+  method public java.util.Optional<org.ipro.telemetry.api.SessionTerminationService$Command> find(java.util.UUID)
+  method public java.util.Optional<org.ipro.telemetry.api.SessionTerminationService$Inspection> inspect(java.util.UUID)
+  method public org.ipro.telemetry.api.SessionTerminationService$Command request(java.util.UUID, org.ipro.telemetry.api.SessionTerminationService$Target, java.lang.String)
 
 class public final org.ipro.telemetry.core.SlowOperationHandler
   implements org.ipro.telemetry.core.OperationCompletionHandler
@@ -434,13 +497,22 @@ class public final org.ipro.telemetry.core.TraceServiceImpl
   ctor public(org.springframework.jdbc.core.JdbcTemplate, java.util.function.Supplier<org.ipro.telemetry.api.EventSink>, boolean)
   ctor public(org.springframework.jdbc.core.JdbcTemplate, java.util.function.Supplier<org.ipro.telemetry.api.EventSink>, boolean, org.ipro.telemetry.core.DbClock)
   ctor public(org.springframework.jdbc.core.JdbcTemplate, java.util.function.Supplier<org.ipro.telemetry.api.EventSink>, boolean, org.ipro.telemetry.core.DbClock, boolean)
+  ctor public(org.springframework.jdbc.core.JdbcTemplate, java.util.function.Supplier<org.ipro.telemetry.api.EventSink>, boolean, org.ipro.telemetry.core.DbClock, boolean, boolean, org.ipro.telemetry.core.LocalPresenceRegistry)
+  method public boolean addressedTracingEnabled()
   method public boolean isTraceActive(java.lang.String)
   method public java.util.List<org.ipro.telemetry.api.TraceService$TraceWindow> activeTraces()
+  method public java.util.List<org.ipro.telemetry.api.TraceService$Window> requestedWindows()
   method public org.ipro.telemetry.api.TraceService$StartAvailability startAvailability()
+  method public org.ipro.telemetry.api.TraceService$Window effectiveWindow(java.lang.String, java.util.UUID, java.util.UUID)
+  method public synchronized org.ipro.telemetry.api.TraceService$Window replaceWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID, int)
+  method public synchronized org.ipro.telemetry.api.TraceService$Window startWindow(org.ipro.telemetry.api.TraceService$Scope, int)
+  method public synchronized org.ipro.telemetry.api.TraceService$WindowChange changeWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID, java.lang.Integer, java.lang.String)
   method public synchronized void loadFromDatabase(org.springframework.context.event.ContextRefreshedEvent)
   method public synchronized void startTrace(java.lang.String, int)
   method public synchronized void stopAllTraces()
   method public synchronized void stopTrace(java.lang.String)
+  method public synchronized void stopWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID)
+  method public void setTargetStaleAfter(java.time.Duration)
   method public void startTraceForAll(int)
 
 class public final org.ipro.telemetry.core.TreeJsonRenderer
@@ -712,10 +784,66 @@ class public org.ipro.telemetry.model.TraceSettingsEntity
   method public void setTraceUntil(java.time.Instant)
   method public void setUserId(java.lang.String)
 
+class public static final org.ipro.telemetry.api.MaintenancePolicyService$AuditUnavailableException
+  extends java.lang.RuntimeException
+  ctor public(java.lang.Throwable)
+
+class public static final org.ipro.telemetry.api.MaintenancePolicyService$OutcomeUnknownException
+  extends java.lang.RuntimeException
+  ctor public(java.util.UUID, java.lang.Throwable)
+  method public java.util.UUID requestId()
+
+class public static final org.ipro.telemetry.api.MaintenancePolicyService$VersionConflictException
+  extends java.lang.RuntimeException
+  ctor public(long, long)
+  method public long actualVersion()
+  method public long expectedVersion()
+
+class public static final org.ipro.telemetry.api.RegistryReader$LimitExceededException
+  extends java.lang.RuntimeException
+  ctor public(int)
+  method public int maximumRows()
+
+class public static final org.ipro.telemetry.api.SessionTerminationService$AuditUnavailableException
+  extends java.lang.IllegalStateException
+  ctor public(java.util.UUID)
+  method public java.util.UUID commandId()
+
+class public static final org.ipro.telemetry.api.SessionTerminationService$OutcomeUnknownException
+  extends java.lang.IllegalStateException
+  ctor public(java.util.UUID, java.lang.Throwable)
+  method public java.util.UUID commandId()
+
+class public static final org.ipro.telemetry.api.SessionTerminationService$PendingCommandException
+  extends java.lang.IllegalStateException
+  ctor public(java.util.UUID)
+  method public java.util.UUID commandId()
+
+class public static final org.ipro.telemetry.api.SessionTerminationService$RequestConflictException
+  extends java.lang.IllegalArgumentException
+  ctor public()
+
+class public static final org.ipro.telemetry.api.SessionTerminationService$TargetUnavailableException
+  extends java.lang.IllegalArgumentException
+  ctor public(java.lang.String)
+  method public java.lang.String code()
+
+class public static final org.ipro.telemetry.api.TraceService$AuditUnavailableException
+  extends java.lang.IllegalStateException
+  ctor public()
+
 class public static final org.ipro.telemetry.api.TraceService$StartUnavailableException
   extends java.lang.IllegalStateException
   ctor public(org.ipro.telemetry.api.TraceService$StartAvailability, java.lang.String)
   method public org.ipro.telemetry.api.TraceService$StartAvailability availability()
+
+class public static final org.ipro.telemetry.api.TraceService$WindowConflictException
+  extends java.lang.IllegalStateException
+  ctor public()
+
+class public static final org.ipro.telemetry.core.HttpSessionTargets$Binding
+  method public jakarta.servlet.http.HttpSession session()
+  method public synchronized void beginClosing()
 
 class public static org.ipro.telemetry.config.TelemetryProperties$FieldAudit
   ctor public()
@@ -867,6 +995,14 @@ enum public static final org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice
   method public static org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice valueOf(java.lang.String)
   method public static org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice[] values()
 
+enum public static final org.ipro.telemetry.api.MaintenancePolicy$Mode
+  extends java.lang.Enum<org.ipro.telemetry.api.MaintenancePolicy$Mode>
+  enum-constants [OPEN, LOGIN_BLOCKED]
+  field public static final org.ipro.telemetry.api.MaintenancePolicy$Mode LOGIN_BLOCKED = enum-constant
+  field public static final org.ipro.telemetry.api.MaintenancePolicy$Mode OPEN = enum-constant
+  method public static org.ipro.telemetry.api.MaintenancePolicy$Mode valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.MaintenancePolicy$Mode[] values()
+
 enum public static final org.ipro.telemetry.api.OperationJournal$Mode
   extends java.lang.Enum<org.ipro.telemetry.api.OperationJournal$Mode>
   enum-constants [ACTIONS_AND_PROBLEMS, ALL]
@@ -896,6 +1032,62 @@ enum public static final org.ipro.telemetry.api.RegistryHealth$State
   field public static final org.ipro.telemetry.api.RegistryHealth$State UNAVAILABLE = enum-constant
   method public static org.ipro.telemetry.api.RegistryHealth$State valueOf(java.lang.String)
   method public static org.ipro.telemetry.api.RegistryHealth$State[] values()
+
+enum public static final org.ipro.telemetry.api.RegistryOperations$State
+  extends java.lang.Enum<org.ipro.telemetry.api.RegistryOperations$State>
+  enum-constants [AVAILABLE, MISSING, UNSUPPORTED, INVALID]
+  field public static final org.ipro.telemetry.api.RegistryOperations$State AVAILABLE = enum-constant
+  field public static final org.ipro.telemetry.api.RegistryOperations$State INVALID = enum-constant
+  field public static final org.ipro.telemetry.api.RegistryOperations$State MISSING = enum-constant
+  field public static final org.ipro.telemetry.api.RegistryOperations$State UNSUPPORTED = enum-constant
+  method public static org.ipro.telemetry.api.RegistryOperations$State valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.RegistryOperations$State[] values()
+
+enum public static final org.ipro.telemetry.api.RegistryReader$Availability
+  extends java.lang.Enum<org.ipro.telemetry.api.RegistryReader$Availability>
+  enum-constants [AVAILABLE, DISABLED]
+  field public static final org.ipro.telemetry.api.RegistryReader$Availability AVAILABLE = enum-constant
+  field public static final org.ipro.telemetry.api.RegistryReader$Availability DISABLED = enum-constant
+  method public static org.ipro.telemetry.api.RegistryReader$Availability valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.RegistryReader$Availability[] values()
+
+enum public static final org.ipro.telemetry.api.RegistryReader$Mode
+  extends java.lang.Enum<org.ipro.telemetry.api.RegistryReader$Mode>
+  enum-constants [CURRENT, RETAINED]
+  field public static final org.ipro.telemetry.api.RegistryReader$Mode CURRENT = enum-constant
+  field public static final org.ipro.telemetry.api.RegistryReader$Mode RETAINED = enum-constant
+  method public static org.ipro.telemetry.api.RegistryReader$Mode valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.RegistryReader$Mode[] values()
+
+enum public static final org.ipro.telemetry.api.SessionTerminationService$State
+  extends java.lang.Enum<org.ipro.telemetry.api.SessionTerminationService$State>
+  enum-constants [PENDING, DONE, FAILED, EXPIRED, UNSUPPORTED]
+  field public static final org.ipro.telemetry.api.SessionTerminationService$State DONE = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminationService$State EXPIRED = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminationService$State FAILED = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminationService$State PENDING = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminationService$State UNSUPPORTED = enum-constant
+  method public static org.ipro.telemetry.api.SessionTerminationService$State valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.SessionTerminationService$State[] values()
+
+enum public static final org.ipro.telemetry.api.SessionTerminator$Result
+  extends java.lang.Enum<org.ipro.telemetry.api.SessionTerminator$Result>
+  enum-constants [WAITING_LOCK, WAITING_LIFECYCLE, CLOSED, STALE]
+  field public static final org.ipro.telemetry.api.SessionTerminator$Result CLOSED = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminator$Result STALE = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminator$Result WAITING_LIFECYCLE = enum-constant
+  field public static final org.ipro.telemetry.api.SessionTerminator$Result WAITING_LOCK = enum-constant
+  method public static org.ipro.telemetry.api.SessionTerminator$Result valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.SessionTerminator$Result[] values()
+
+enum public static final org.ipro.telemetry.api.TraceService$ScopeType
+  extends java.lang.Enum<org.ipro.telemetry.api.TraceService$ScopeType>
+  enum-constants [SESSION, USER, ALL]
+  field public static final org.ipro.telemetry.api.TraceService$ScopeType ALL = enum-constant
+  field public static final org.ipro.telemetry.api.TraceService$ScopeType SESSION = enum-constant
+  field public static final org.ipro.telemetry.api.TraceService$ScopeType USER = enum-constant
+  method public static org.ipro.telemetry.api.TraceService$ScopeType valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.TraceService$ScopeType[] values()
 
 enum public static final org.ipro.telemetry.api.TraceService$StartAvailability
   extends java.lang.Enum<org.ipro.telemetry.api.TraceService$StartAvailability>
@@ -934,6 +1126,8 @@ interface public abstract interface org.ipro.telemetry.api.EventSink
   method public abstract void acceptDurable(org.ipro.telemetry.api.TelemetryEvent)
   method public abstract void acceptStats(org.ipro.telemetry.api.AggregateStats)
   method public abstract void flush()
+  method public boolean acceptDurableConfirmed(org.ipro.telemetry.api.TelemetryEvent)
+  method public boolean acceptSecurityInCurrentTransaction(org.ipro.telemetry.api.TelemetryEvent)
   method public boolean isNoop()
   method public void acceptFieldChange(org.ipro.telemetry.api.FieldChangeRecord)
   method public void acceptFieldChangeDurable(org.ipro.telemetry.api.FieldChangeRecord)
@@ -952,11 +1146,18 @@ interface public abstract interface org.ipro.telemetry.api.FieldHistory
   method public java.util.Optional<org.ipro.telemetry.api.FieldHistory$Position> locate(org.ipro.telemetry.api.FieldHistory$Filter, org.springframework.data.domain.Sort, long, int)
   method public java.util.Optional<org.ipro.telemetry.api.FieldHistory$Range> range(java.lang.String, java.lang.String)
 
+interface public abstract interface org.ipro.telemetry.api.MaintenancePolicyService
+  method public abstract boolean enabled()
+  method public abstract org.ipro.telemetry.api.MaintenancePolicy change(long, org.ipro.telemetry.api.MaintenancePolicy$Mode, java.lang.String)
+  method public abstract org.ipro.telemetry.api.MaintenancePolicy read()
+
 interface public abstract interface org.ipro.telemetry.api.OperationJournal
   method public abstract java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> details(org.ipro.telemetry.api.OperationJournal$Key, org.springframework.data.domain.Pageable)
   method public abstract java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> detailsForEvent(long, org.springframework.data.domain.Pageable)
   method public abstract org.springframework.data.domain.Page<org.ipro.telemetry.api.OperationJournal$Row> search(org.ipro.telemetry.api.OperationJournal$Filter, org.springframework.data.domain.Pageable)
+  method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Details> traceDetails(java.util.UUID, java.util.UUID, long, org.springframework.data.domain.Pageable)
   method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$Position> locate(org.ipro.telemetry.api.OperationJournal$Filter, org.springframework.data.domain.Sort, org.ipro.telemetry.api.OperationJournal$Key)
+  method public java.util.Optional<org.ipro.telemetry.api.OperationJournal$SavedTrace> findTrace(java.util.UUID, java.util.UUID)
 
 interface public abstract interface org.ipro.telemetry.api.OperationScope
   implements java.lang.AutoCloseable
@@ -964,6 +1165,19 @@ interface public abstract interface org.ipro.telemetry.api.OperationScope
   method public abstract void close()
   method public abstract void fail(java.lang.Throwable)
   method public static org.ipro.telemetry.api.OperationScope noop()
+
+interface public abstract interface org.ipro.telemetry.api.RegistryReader
+  method public abstract org.ipro.telemetry.api.RegistryReader$Snapshot read(org.ipro.telemetry.api.RegistryReader$Request)
+
+interface public abstract interface org.ipro.telemetry.api.SessionTerminationService
+  field public static final java.lang.String RESULT_AUDIT_UNCONFIRMED = SECURITY_AUDIT_UNCONFIRMED
+  method public abstract boolean enabled()
+  method public abstract java.util.Optional<org.ipro.telemetry.api.SessionTerminationService$Command> find(java.util.UUID)
+  method public abstract java.util.Optional<org.ipro.telemetry.api.SessionTerminationService$Inspection> inspect(java.util.UUID)
+  method public abstract org.ipro.telemetry.api.SessionTerminationService$Command request(java.util.UUID, org.ipro.telemetry.api.SessionTerminationService$Target, java.lang.String)
+
+interface public abstract interface org.ipro.telemetry.api.SessionTerminator
+  method public abstract org.ipro.telemetry.api.SessionTerminator$Attempt begin(org.ipro.telemetry.api.SessionTerminationService$Target)
 
 interface public abstract interface org.ipro.telemetry.api.SqlStatementAudit
   annotation java.lang.FunctionalInterface
@@ -988,7 +1202,14 @@ interface public abstract interface org.ipro.telemetry.api.TraceService
   method public abstract void startTraceForAll(int)
   method public abstract void stopAllTraces()
   method public abstract void stopTrace(java.lang.String)
+  method public boolean addressedTracingEnabled()
+  method public java.util.List<org.ipro.telemetry.api.TraceService$Window> requestedWindows()
   method public org.ipro.telemetry.api.TraceService$StartAvailability startAvailability()
+  method public org.ipro.telemetry.api.TraceService$Window effectiveWindow(java.lang.String, java.util.UUID, java.util.UUID)
+  method public org.ipro.telemetry.api.TraceService$Window replaceWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID, int)
+  method public org.ipro.telemetry.api.TraceService$Window startWindow(org.ipro.telemetry.api.TraceService$Scope, int)
+  method public org.ipro.telemetry.api.TraceService$WindowChange changeWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID, java.lang.Integer, java.lang.String)
+  method public void stopWindow(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID)
 
 interface public abstract interface org.ipro.telemetry.api.UserContext
   method public abstract java.lang.String currentUsername()
@@ -1013,6 +1234,9 @@ interface public abstract static interface org.ipro.telemetry.api.FieldHistory$E
 interface public abstract static interface org.ipro.telemetry.api.SessionKeys$Scope
   implements java.lang.AutoCloseable
   method public abstract void close()
+
+interface public abstract static interface org.ipro.telemetry.api.SessionTerminator$Attempt
+  method public abstract org.ipro.telemetry.api.SessionTerminator$Result advance()
 
 record public final org.ipro.telemetry.api.AccessDenial
   extends java.lang.Record
@@ -1136,6 +1360,18 @@ record public final org.ipro.telemetry.api.FieldHistoryDetails
   method public org.ipro.telemetry.api.FieldHistory$SummaryState state()
   method public org.ipro.telemetry.api.FieldHistoryDetails$Capture capture()
 
+record public final org.ipro.telemetry.api.MaintenancePolicy
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.MaintenancePolicy$Mode, long, java.lang.String, java.time.Instant, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String changedBy()
+  method public java.lang.String reason()
+  method public java.time.Instant changedAt()
+  method public long version()
+  method public org.ipro.telemetry.api.MaintenancePolicy$Mode mode()
+
 record public final org.ipro.telemetry.api.OperationDetails
   extends java.lang.Record
   ctor public(int, java.lang.String, java.lang.String, java.time.Instant, java.lang.String, java.lang.String, java.lang.String, org.ipro.telemetry.api.OperationDetails$Origin, int, boolean, java.util.List<java.lang.String>, org.ipro.telemetry.api.OperationDetails$Node)
@@ -1185,6 +1421,23 @@ record public final org.ipro.telemetry.api.RegistryHealth
   method public java.time.Instant lastPublishedAt()
   method public org.ipro.telemetry.api.RegistryHealth$State state()
 
+record public final org.ipro.telemetry.api.RegistryOperations
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.RegistryOperations$State, java.lang.Integer, java.lang.Boolean, java.lang.Boolean, java.util.List<org.ipro.telemetry.api.RegistryOperations$Operation>, org.ipro.telemetry.api.RegistryOperations$Completed, java.lang.Boolean, boolean)
+  method public boolean limited()
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.Boolean actionObserved()
+  method public java.lang.Boolean browserObserved()
+  method public java.lang.Boolean errorsLimited()
+  method public java.lang.Integer schemaVersion()
+  method public java.util.List<org.ipro.telemetry.api.RegistryOperations$Operation> running()
+  method public org.ipro.telemetry.api.RegistryOperations$Completed lastCompleted()
+  method public org.ipro.telemetry.api.RegistryOperations$State state()
+  method public static org.ipro.telemetry.api.RegistryOperations read(java.lang.String)
+  method public static org.ipro.telemetry.api.RegistryOperations$Closure readClosure(java.lang.String)
+
 record public final org.ipro.telemetry.api.ServiceTimeline
   extends java.lang.Record
   ctor public(java.lang.Double, boolean, boolean, java.util.List<java.lang.String>, org.ipro.telemetry.api.ServiceTimeline$Interval)
@@ -1202,6 +1455,7 @@ record public final org.ipro.telemetry.api.TelemetryEvent
   extends java.lang.Record
   ctor public(org.ipro.telemetry.api.EventType, java.lang.String, java.time.Instant, java.lang.Long, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Long, boolean, java.lang.String, java.lang.String)
   ctor public(org.ipro.telemetry.api.EventType, java.lang.String, java.time.Instant, java.lang.Long, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Long, boolean, java.lang.String, java.lang.String, java.util.UUID)
+  ctor public(org.ipro.telemetry.api.EventType, java.lang.String, java.time.Instant, java.lang.Long, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.Integer, java.lang.Long, boolean, java.lang.String, java.lang.String, java.util.UUID, java.util.UUID, java.time.Instant)
   method public boolean n1()
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
@@ -1219,7 +1473,9 @@ record public final org.ipro.telemetry.api.TelemetryEvent
   method public java.lang.String traceId()
   method public java.lang.String userId()
   method public java.time.Instant startedAt()
+  method public java.time.Instant traceUntil()
   method public java.util.UUID sessionKey()
+  method public java.util.UUID traceWindowId()
   method public org.ipro.telemetry.api.EventType type()
 
 record public final org.ipro.telemetry.api.TraceLimits
@@ -1661,6 +1917,7 @@ record public static final org.ipro.telemetry.api.OperationJournal$Event
 record public static final org.ipro.telemetry.api.OperationJournal$Filter
   extends java.lang.Record
   ctor public(java.time.Instant, java.time.Instant, org.ipro.telemetry.api.OperationJournal$Mode, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, org.ipro.telemetry.api.OperationJournal$Outcome, java.lang.Long, boolean, java.lang.String, java.lang.String)
+  ctor public(java.time.Instant, java.time.Instant, org.ipro.telemetry.api.OperationJournal$Mode, java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String, org.ipro.telemetry.api.OperationJournal$Outcome, java.lang.Long, boolean, java.lang.String, java.lang.String, org.ipro.telemetry.api.OperationJournal$Scope)
   method public boolean n1Only()
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
@@ -1677,6 +1934,7 @@ record public static final org.ipro.telemetry.api.OperationJournal$Filter
   method public java.time.Instant to()
   method public org.ipro.telemetry.api.OperationJournal$Mode mode()
   method public org.ipro.telemetry.api.OperationJournal$Outcome outcome()
+  method public org.ipro.telemetry.api.OperationJournal$Scope scope()
   method public static org.ipro.telemetry.api.OperationJournal$Filter defaults(java.time.Instant, java.time.Instant)
 
 record public static final org.ipro.telemetry.api.OperationJournal$Key
@@ -1725,6 +1983,29 @@ record public static final org.ipro.telemetry.api.OperationJournal$Row
   method public long primaryEventId()
   method public org.ipro.telemetry.api.OperationJournal$Key key()
   method public org.ipro.telemetry.api.OperationJournal$Outcome outcome()
+
+record public static final org.ipro.telemetry.api.OperationJournal$SavedTrace
+  extends java.lang.Record
+  ctor public(long, java.time.Instant, java.lang.String, java.lang.Double)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.Double durationMs()
+  method public java.lang.String operation()
+  method public java.time.Instant startedAt()
+  method public long eventId()
+
+record public static final org.ipro.telemetry.api.OperationJournal$Scope
+  extends java.lang.Record
+  ctor public(java.lang.String, java.lang.String, java.lang.String, java.lang.String, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String instanceId()
+  method public java.lang.String operationId()
+  method public java.lang.String runId()
+  method public java.lang.String sessionKey()
+  method public java.lang.String user()
 
 record public static final org.ipro.telemetry.api.OperationTimeline$Breakdown
   extends java.lang.Record
@@ -1793,6 +2074,115 @@ record public static final org.ipro.telemetry.api.OperationTimeline$SqlGroup
   method public java.util.List<org.ipro.telemetry.api.OperationDetails$Statement> segments()
   method public org.ipro.telemetry.api.OperationTimeline$Range range()
 
+record public static final org.ipro.telemetry.api.RegistryOperations$Closure
+  extends java.lang.Record
+  ctor public(java.lang.String, long, boolean, java.lang.String)
+  method public boolean delayed()
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String error()
+  method public java.lang.String state()
+  method public long waitMillis()
+
+record public static final org.ipro.telemetry.api.RegistryOperations$Completed
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.RegistryOperations$Operation, java.time.Instant)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.time.Instant completedAt()
+  method public org.ipro.telemetry.api.RegistryOperations$Operation operation()
+
+record public static final org.ipro.telemetry.api.RegistryOperations$Operation
+  extends java.lang.Record
+  ctor public(java.lang.String, java.lang.String, java.lang.Long)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.Long durationMs()
+  method public java.lang.String label()
+  method public java.lang.String operationId()
+
+record public static final org.ipro.telemetry.api.RegistryReader$Instance
+  extends java.lang.Record
+  ctor public(java.util.UUID, java.lang.String, java.lang.String, java.lang.String, long, java.lang.Integer, java.lang.String, int, java.util.Set<java.lang.String>, java.time.Instant, java.time.Instant, java.lang.String, java.time.Instant, int, long, long, java.lang.Long, long, java.lang.Integer, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public int protocolVersion()
+  method public int queueDepth()
+  method public java.lang.Integer port()
+  method public java.lang.Integer runningCount()
+  method public java.lang.Long clockAgeMs()
+  method public java.lang.String build()
+  method public java.lang.String computer()
+  method public java.lang.String instanceId()
+  method public java.lang.String kind()
+  method public java.lang.String operationDetails()
+  method public java.lang.String state()
+  method public java.time.Instant endedAt()
+  method public java.time.Instant heartbeatAt()
+  method public java.time.Instant registeredAt()
+  method public java.util.Set<java.lang.String> capabilities()
+  method public java.util.UUID runId()
+  method public long droppedEvents()
+  method public long pid()
+  method public long snapshotVersion()
+  method public long writeErrors()
+
+record public static final org.ipro.telemetry.api.RegistryReader$Request
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.RegistryReader$Mode, java.time.Instant, java.time.Instant)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.time.Instant from()
+  method public java.time.Instant to()
+  method public org.ipro.telemetry.api.RegistryReader$Mode mode()
+  method public static org.ipro.telemetry.api.RegistryReader$Request current()
+  method public static org.ipro.telemetry.api.RegistryReader$Request retained(java.time.Instant, java.time.Instant)
+
+record public static final org.ipro.telemetry.api.RegistryReader$Session
+  extends java.lang.Record
+  ctor public(java.util.UUID, java.util.UUID, java.lang.String, java.time.Instant, java.time.Instant, java.time.Instant, java.lang.String, int, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.time.Instant, java.lang.String, long, java.time.Instant)
+  ctor public(java.util.UUID, java.util.UUID, java.lang.String, java.time.Instant, java.time.Instant, java.time.Instant, java.lang.String, int, java.lang.String, java.lang.Integer, java.lang.Integer, java.lang.String, java.time.Instant, java.lang.String, long, java.time.Instant, java.util.UUID, java.time.Instant, java.time.Instant)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public int runningCount()
+  method public java.lang.Integer errorCount15m()
+  method public java.lang.Integer slowCount15m()
+  method public java.lang.String activeForm()
+  method public java.lang.String endReason()
+  method public java.lang.String operationDetails()
+  method public java.lang.String state()
+  method public java.lang.String userId()
+  method public java.time.Instant appliedTraceUntil()
+  method public java.time.Instant lastActionAt()
+  method public java.time.Instant lastBrowserAt()
+  method public java.time.Instant loginAt()
+  method public java.time.Instant publishedAt()
+  method public java.time.Instant stateChangedAt()
+  method public java.time.Instant traceAppliedAt()
+  method public java.util.UUID appliedTraceWindowId()
+  method public java.util.UUID runId()
+  method public java.util.UUID sessionKey()
+  method public long snapshotVersion()
+
+record public static final org.ipro.telemetry.api.RegistryReader$Snapshot
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.RegistryReader$Availability, java.time.Instant, org.ipro.telemetry.api.RegistryReader$Request, java.util.List<org.ipro.telemetry.api.RegistryReader$Instance>, java.util.List<org.ipro.telemetry.api.RegistryReader$Session>)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.time.Instant readAt()
+  method public java.util.List<org.ipro.telemetry.api.RegistryReader$Instance> instances()
+  method public java.util.List<org.ipro.telemetry.api.RegistryReader$Session> sessions()
+  method public long userCount()
+  method public org.ipro.telemetry.api.RegistryReader$Availability availability()
+  method public org.ipro.telemetry.api.RegistryReader$Request request()
+
 record public static final org.ipro.telemetry.api.ServiceTimeline$Interval
   extends java.lang.Record
   ctor public(java.lang.Double, java.lang.Double, boolean, java.util.List<java.lang.String>, java.util.List<org.ipro.telemetry.api.ServiceTimeline$Interval>)
@@ -1805,6 +2195,73 @@ record public static final org.ipro.telemetry.api.ServiceTimeline$Interval
   method public java.util.List<java.lang.String> limitations()
   method public java.util.List<org.ipro.telemetry.api.ServiceTimeline$Interval> children()
 
+record public static final org.ipro.telemetry.api.SessionTerminationService$Command
+  extends java.lang.Record
+  ctor public(java.util.UUID, int, org.ipro.telemetry.api.SessionTerminationService$Target, java.lang.String, java.util.UUID, java.lang.String, java.time.Instant, java.time.Instant, org.ipro.telemetry.api.SessionTerminationService$State, java.time.Instant, java.time.Instant, java.lang.String, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public int protocolVersion()
+  method public java.lang.String reason()
+  method public java.lang.String requestedBy()
+  method public java.lang.String resultCode()
+  method public java.lang.String resultMessage()
+  method public java.time.Instant appliedAt()
+  method public java.time.Instant completedAt()
+  method public java.time.Instant createdAt()
+  method public java.time.Instant expiresAt()
+  method public java.util.UUID commandId()
+  method public java.util.UUID requestedBySessionKey()
+  method public org.ipro.telemetry.api.SessionTerminationService$State state()
+  method public org.ipro.telemetry.api.SessionTerminationService$Target target()
+
+record public static final org.ipro.telemetry.api.SessionTerminationService$Inspection
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.SessionTerminationService$Command, org.ipro.telemetry.api.SessionTerminationService$SessionStatus, java.time.Instant)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.time.Instant readAt()
+  method public org.ipro.telemetry.api.SessionTerminationService$Command command()
+  method public org.ipro.telemetry.api.SessionTerminationService$SessionStatus session()
+
+record public static final org.ipro.telemetry.api.SessionTerminationService$SessionStatus
+  extends java.lang.Record
+  ctor public(java.lang.String, java.time.Instant, java.time.Instant, java.lang.String, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String endReason()
+  method public java.lang.String operationDetails()
+  method public java.lang.String state()
+  method public java.time.Instant changedAt()
+  method public java.time.Instant publishedAt()
+
+record public static final org.ipro.telemetry.api.SessionTerminationService$Target
+  extends java.lang.Record
+  ctor public(java.util.UUID, java.util.UUID, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String userId()
+  method public java.util.UUID runId()
+  method public java.util.UUID sessionKey()
+
+record public static final org.ipro.telemetry.api.TraceService$Scope
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.TraceService$ScopeType, java.lang.String, java.util.UUID, java.util.UUID)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String key()
+  method public java.lang.String userId()
+  method public java.util.UUID runId()
+  method public java.util.UUID sessionKey()
+  method public org.ipro.telemetry.api.TraceService$ScopeType type()
+  method public static org.ipro.telemetry.api.TraceService$Scope all()
+  method public static org.ipro.telemetry.api.TraceService$Scope session(java.util.UUID, java.util.UUID, java.lang.String)
+  method public static org.ipro.telemetry.api.TraceService$Scope user(java.lang.String)
+
 record public static final org.ipro.telemetry.api.TraceService$TraceWindow
   extends java.lang.Record
   ctor public(java.lang.String, java.time.Instant)
@@ -1813,6 +2270,28 @@ record public static final org.ipro.telemetry.api.TraceService$TraceWindow
   method public final java.lang.String toString()
   method public java.lang.String userId()
   method public java.time.Instant traceUntil()
+
+record public static final org.ipro.telemetry.api.TraceService$Window
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.TraceService$Scope, java.util.UUID, java.time.Instant, java.time.Instant, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String createdBy()
+  method public java.time.Instant createdAt()
+  method public java.time.Instant traceUntil()
+  method public java.util.UUID windowId()
+  method public org.ipro.telemetry.api.TraceService$Scope scope()
+
+record public static final org.ipro.telemetry.api.TraceService$WindowChange
+  extends java.lang.Record
+  ctor public(java.util.UUID, org.ipro.telemetry.api.TraceService$Window, boolean)
+  method public boolean auditConfirmed()
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.util.UUID requestId()
+  method public org.ipro.telemetry.api.TraceService$Window window()
 
 record public static final org.ipro.telemetry.core.AsyncEventSink$SinkState
   extends java.lang.Record

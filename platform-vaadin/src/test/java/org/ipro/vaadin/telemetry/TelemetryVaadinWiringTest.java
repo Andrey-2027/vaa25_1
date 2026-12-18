@@ -5,6 +5,7 @@ import org.ipro.telemetry.api.SessionKeys;
 import org.ipro.telemetry.api.TelemetryEvent;
 import org.ipro.telemetry.config.TelemetryAutoConfiguration;
 import org.ipro.telemetry.core.TelemetryBridge;
+import org.ipro.telemetry.core.LocalPresenceRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
@@ -547,5 +548,15 @@ class TelemetryVaadinWiringTest {
         var request = new org.springframework.mock.web.MockHttpServletRequest();
         request.addHeader("X-Trace-Id", trace);
         return request;
+    }
+
+    @Test void physicalTerminatorIsRegisteredOnlyWhenSessionTerminationIsEnabled() {
+        runner.withUserConfiguration(UserSinkConfiguration.class).run(context -> assertThat(context).doesNotHaveBean(org.ipro.telemetry.api.SessionTerminator.class));
+        runner.withUserConfiguration(UserSinkConfiguration.class)
+            .withPropertyValues("ipro.telemetry.registry.session-termination.enabled=true")
+            .withBean(org.ipro.telemetry.core.HttpSessionTargets.class, org.ipro.telemetry.core.HttpSessionTargets::new)
+            .withBean(LocalPresenceRegistry.class, LocalPresenceRegistry::new)
+            .withBean(org.ipro.telemetry.core.TelemetryRunIdentity.class, () -> new org.ipro.telemetry.core.TelemetryRunIdentity("wiring", org.ipro.telemetry.core.TelemetryRunIdentity.Kind.DEV, "test"))
+            .run(context -> { assertThat(context).hasNotFailed(); assertThat(context).hasSingleBean(org.ipro.telemetry.api.SessionTerminator.class); });
     }
 }

@@ -79,7 +79,10 @@ class RegistryPublicationIT {
                     }
                 };
                 var localTime = new AtomicLong(System.nanoTime() - TimeUnit.SECONDS.toNanos(20));
-                var presence = new LocalPresenceRegistry(localTime::get);
+                Instant wallOrigin = Instant.now();
+                long monotonicOrigin = System.nanoTime();
+                var presence = new LocalPresenceRegistry(localTime::get,
+                        () -> wallOrigin.plusNanos(localTime.get() - monotonicOrigin));
                 var sessions = IntStream.range(0, 70).mapToObj(i -> UUID.randomUUID()).toList();
                 sessions.forEach(key -> presence.login(key, "same-user", () -> true));
                 UUID first = sessions.getFirst();
@@ -122,7 +125,9 @@ class RegistryPublicationIT {
                             .containsEntry("active_form", "OrdersForm").containsEntry("running_count", 7)
                             .containsEntry("slow_count_15m", 1).containsEntry("error_count_15m", 1);
                     var details = new ObjectMapper().readTree((String) row.get("operation_details"));
-                    assertThat(details.path("schemaVersion").asInt()).isEqualTo(1);
+                    assertThat(details.path("schemaVersion").asInt()).isEqualTo(2);
+                    assertThat(details.path("observed").path("action").asBoolean()).isTrue();
+                    assertThat(details.path("observed").path("browser").asBoolean()).isTrue();
                     assertThat(details.path("running").size()).isEqualTo(5);
                     assertThat(details.path("running").get(0).path("label").asText()).isEqualTo("operation");
                     assertThat(details.path("lastCompleted").path("operationId").asText()).isEqualTo(completed);

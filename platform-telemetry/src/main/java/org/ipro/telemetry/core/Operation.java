@@ -44,6 +44,7 @@ public final class Operation extends Frame {
     private final Map<String, String> context = new HashMap<>();
     private EventType eventType = EventType.PERF_METHOD;
     private boolean traceActive;
+    private org.ipro.telemetry.api.TraceService.Window traceWindow;
     private String errorMessage;
     private ErrorDetails errorDetails;
     private FailureKind failureKind = FailureKind.UNEXPECTED;
@@ -217,6 +218,11 @@ public final class Operation extends Frame {
     /** true — операция выполняется в окне L2-трассировки (детальный сбор). */
     public boolean isTraceActive() {
         return traceActive;
+    }
+
+    public org.ipro.telemetry.api.TraceService.Window getTraceWindow() { return traceWindow; }
+    void selectTraceWindow(org.ipro.telemetry.api.TraceService.Window window) {
+        traceWindow = window; traceActive = window != null;
     }
 
     public void setTraceActive(boolean traceActive) {

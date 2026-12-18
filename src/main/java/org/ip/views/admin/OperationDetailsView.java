@@ -65,6 +65,11 @@ final class OperationDetailsView extends DialogForm<Void> {
     static Optional<OperationDetailsView> openEvent(OperationJournal journal, long eventId) {
         return openEvent(journal, eventId, 0);
     }
+    static Optional<OperationDetailsView> openTrace(OperationJournal journal, java.util.UUID session, java.util.UUID window,
+                                                   long eventId, int n1Threshold, TraceActions.Context context) {
+        return show(journal.traceDetails(session, window, eventId, PageRequest.of(0, EVENT_PAGE_SIZE)),
+                journal, eventId, eventId, n1Threshold, context);
+    }
     static Optional<OperationDetailsView> openEvent(OperationJournal journal, long eventId, int n1Threshold) {
         return show(journal.detailsForEvent(eventId, PageRequest.of(0, EVENT_PAGE_SIZE)), journal, eventId, eventId, n1Threshold);
     }

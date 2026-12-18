@@ -26,6 +26,14 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class TraceActionsTest {
+    @Test void addressedProtocolCannotBeControlledThroughUnauditedLegacyButtons() {
+        when(trace.addressedTracingEnabled()).thenReturn(true);
+        var view=new TraceActions(TracePanel.actionsContext(journal,trace),"alice",null,null);
+        assertThat(button(view,"Открыть окно TRACE").isEnabled()).isFalse();
+        button(view,"Открыть окно TRACE").click();
+        verify(trace,never()).startTrace(anyString(),anyInt()); verify(trace,never()).startTraceForAll(anyInt());
+        assertThat(spans(view)).anyMatch(value -> value.contains("Сейчас в системе"));
+    }
     private final TraceService trace=mock(TraceService.class);
     private final JournalQueryService journal=mock(JournalQueryService.class);
     private com.vaadin.flow.component.UI ui;

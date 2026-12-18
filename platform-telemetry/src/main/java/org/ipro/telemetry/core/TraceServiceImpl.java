@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TimeZone;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
@@ -53,9 +54,17 @@ public final class TraceServiceImpl implements TraceService {
     private final boolean databaseJournalEnabled;
     private final DbClock clock;
     private final boolean registrySync;
+    private final AddressedTraceWindows addressed;
     private final AtomicReference<WindowCache> active = new AtomicReference<>(new WindowCache(Map.of(), 0));
     private volatile boolean restorePending;
     private TransactionTemplate transaction;
+    private java.time.Duration targetStaleAfter = java.time.Duration.ofSeconds(60);
+
+    /** Uses the same freshness limit as registry display/publication. */
+    public void setTargetStaleAfter(java.time.Duration value) {
+        if (value == null || value.isNegative() || value.isZero()) throw new IllegalArgumentException("Invalid TRACE target freshness");
+        targetStaleAfter = value;
+    }
 
     @Value("${ipro.telemetry.db-clock.enabled:false}")
     private boolean sampleWithoutWindows;
@@ -75,11 +84,84 @@ public final class TraceServiceImpl implements TraceService {
 
     public TraceServiceImpl(JdbcTemplate jdbc, Supplier<EventSink> eventSink, boolean databaseJournalEnabled,
                             DbClock clock, boolean registrySync) {
+        this(jdbc, eventSink, databaseJournalEnabled, clock, registrySync, false, null);
+    }
+
+    public TraceServiceImpl(JdbcTemplate jdbc, Supplier<EventSink> eventSink, boolean databaseJournalEnabled,
+                            DbClock clock, boolean registrySync, boolean sessionTrace, LocalPresenceRegistry presence) {
         this.jdbc = jdbc;
         this.eventSink = eventSink;
         this.databaseJournalEnabled = databaseJournalEnabled;
         this.clock = clock;
         this.registrySync = registrySync;
+        if (sessionTrace && !registrySync) throw new IllegalArgumentException("SESSION TRACE requires enabled registry/trace-sync");
+        this.addressed = sessionTrace ? new AddressedTraceWindows(jdbc, clock, presence) : null;
+    }
+
+    @Override public boolean addressedTracingEnabled() { return addressed != null; }
+    @Override public List<Window> requestedWindows() {
+        requireAdmin(); return addressed == null ? List.of() : addressed.requestedWindows();
+    }
+    @Override public synchronized Window startWindow(Scope scope, int minutes) {
+        requireAdmin(); requireRecording(); return addressed().start(Objects.requireNonNull(scope), null, minutes);
+    }
+    @Override public synchronized Window replaceWindow(Scope scope, UUID expectedWindowId, int minutes) {
+        requireAdmin(); requireRecording();
+        return addressed().start(Objects.requireNonNull(scope), Objects.requireNonNull(expectedWindowId), minutes);
+    }
+    @Override public synchronized void stopWindow(Scope scope, UUID expectedWindowId) {
+        requireAdmin(); addressed().stop(Objects.requireNonNull(scope), expectedWindowId);
+    }
+    @Override public synchronized WindowChange changeWindow(Scope scope, UUID expected, Integer minutes, String reason) {
+        requireAdmin(); addressed(); Objects.requireNonNull(scope);
+        if (reason == null || reason.isBlank() || reason.length() > 500) throw new IllegalArgumentException("TRACE requires a reason of 1..500 characters");
+        if (minutes == null && expected == null || minutes != null && (minutes < 1 || minutes > 60))
+            throw new IllegalArgumentException("Invalid TRACE command or duration");
+        if (minutes != null) requireRecording();
+        if (!clock.refresh()) throw timeUnavailable();
+        var audit = new TraceControlAudit(UserContext.defaultInstance().currentUsername(),scope,expected,minutes,reason.strip());
+        var sink = eventSink.get();
+        boolean requestConfirmed=audit.write(sink,clock.reading().time(),"REQUESTED",null);
+        if (!requestConfirmed && minutes != null) throw new AuditUnavailableException();
+        Window changed;
+        try {
+            addressed().requireLiveTarget(scope,clock.reading().time(),targetStaleAfter);
+            if (minutes == null) { stopWindow(scope,expected); changed=null; }
+            else { requireRecording(); changed = addressed().start(scope,expected,minutes,audit.windowId()); }
+        } catch (RuntimeException failure) {
+            audit.write(sink,clock.reading().time(),failure instanceof WindowConflictException || failure instanceof IllegalArgumentException
+                    || failure instanceof AccessDeniedException ? "REJECTED" : "UNCONFIRMED",null);
+            throw failure;
+        }
+        boolean resultConfirmed = audit.write(sink,clock.reading().time(),minutes == null ? "STOPPED" : "STARTED",changed);
+        boolean confirmed = requestConfirmed && resultConfirmed;
+        if (!confirmed) log.error("TRACE window changed but command audit is incomplete: requestId={} scope={}",audit.requestId(),scope.key());
+        return new WindowChange(audit.requestId(),changed,confirmed);
+    }
+    @Override public Window effectiveWindow(String userId, UUID runId, UUID sessionKey) {
+        return addressed == null ? null : addressed.effective(userId, runId, sessionKey);
+    }
+    private AddressedTraceWindows addressed() {
+        if (addressed == null) throw new UnsupportedOperationException("Addressed TRACE is disabled");
+        return addressed;
+    }
+    private static void requireAdmin() {
+        requireControl(ALL_USERS);
+    }
+
+    List<Window> readAddressedWindows(java.sql.Connection connection, int timeout, Instant now, UUID run) throws java.sql.SQLException {
+        var sql = clock.dialect(connection).requireTraceWindows();
+        sql.removeEnded(connection, timeout, run);
+        return sql.read(connection, timeout, now);
+    }
+    void applyAddressedWindows(List<Window> windows, DbClock.Anchor anchor, long revision) {
+        addressed().apply(windows, anchor, revision);
+    }
+    Map<UUID, AddressedTraceWindows.AppliedTrace> traceApplications(UUID run) {
+        return addressed().applications(run);
+    }
+    void removeEndedWindows(java.sql.Connection connection, int timeout, UUID run) throws java.sql.SQLException {
+        clock.dialect(connection).requireTraceWindows().removeEnded(connection, timeout, run);
     }
 
     boolean usesRegistrySync() {
@@ -173,6 +255,9 @@ public final class TraceServiceImpl implements TraceService {
             throw new IllegalArgumentException("userId is required");
         }
         requireControl(userId);
+        if (addressed != null) {
+            requireRecording(); addressed.legacyStart(legacyScope(userId), minutes); return;
+        }
         if (minutes < 1 || minutes > 60) throw new IllegalArgumentException("TRACE window must be between 1 and 60 minutes");
         requireRecording();
         DbClock.WindowTime time;
@@ -254,6 +339,7 @@ public final class TraceServiceImpl implements TraceService {
             return;
         }
         requireControl(userId);
+        if (addressed != null) { addressed.legacyStop(legacyScope(userId)); return; }
         jdbc.update(DELETE_SQL, userId);
         changeLocalWindow(userId, null);
         log.info("trace window stopped for '{}'", userId);
@@ -262,6 +348,7 @@ public final class TraceServiceImpl implements TraceService {
     @Override
     public synchronized void stopAllTraces() {
         requireControl(ALL_USERS);
+        if (addressed != null) { addressed.legacyStopAll(); return; }
         jdbc.update("DELETE FROM trace_settings");
         active.updateAndGet(previous -> new WindowCache(Map.of(), previous.localRevision() + 1));
         log.info("all trace windows stopped");
@@ -269,6 +356,7 @@ public final class TraceServiceImpl implements TraceService {
 
     @Override
     public boolean isTraceActive(String userId) {
+        if (addressed != null) return addressed.effective(userId, null, null) != null;
         Map<String, LocalWindow> windows = active.get().windows();
         long now = clock.monotonicNanos();
         LocalWindow personal = userId == null ? null : windows.get(userId);
@@ -298,6 +386,7 @@ public final class TraceServiceImpl implements TraceService {
     }
 
     long localWindowRevision() {
+        if (addressed != null) return addressed.revision();
         return active.get().localRevision();
     }
 
@@ -345,6 +434,7 @@ public final class TraceServiceImpl implements TraceService {
 
     @Override
     public List<TraceWindow> activeTraces() {
+        if (addressed != null) return addressed.legacyActive();
         long now = clock.monotonicNanos();
         List<TraceWindow> result = new ArrayList<>();
         active.get().windows().forEach((user, window) -> {
@@ -356,6 +446,8 @@ public final class TraceServiceImpl implements TraceService {
     }
 
     private record WindowCache(Map<String, LocalWindow> windows, long localRevision) { }
+
+    private static Scope legacyScope(String user) { return ALL_USERS.equals(user) ? Scope.all() : Scope.user(user); }
 
     private record LocalWindow(Instant until, DbClock.Anchor anchor) {
         boolean isActive(long now) {

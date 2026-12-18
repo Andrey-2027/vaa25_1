@@ -8,7 +8,7 @@ import org.ipro.filtergrid.FilterSpecification;
 
 /** View-local state; temporal boundaries are captured once, never during pagination. */
 final class DiagnosticsState {
-    enum Tab { JOURNAL, ERRORS, TRACE, AGGREGATES, HISTORY }
+    enum Tab { JOURNAL, PRESENCE, ERRORS, TRACE, AGGREGATES, HISTORY }
     enum Preset { TODAY, DAYS7, DAYS30, CUSTOM }
     record Period(Preset preset, Instant from, Instant to, Instant refreshedAt) {
         static Period capture(Preset preset, LocalDate fromDate, LocalDate toDate, Clock clock) {

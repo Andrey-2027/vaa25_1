@@ -12,10 +12,12 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 /** Mirrors the canonical interactive-login attribute and its servlet lifecycle. */
 public final class HttpSessionPresenceListener implements HttpSessionAttributeListener {
     private final LocalPresenceRegistry registry;
+    private final HttpSessionTargets targets;
 
     public HttpSessionPresenceListener(LocalPresenceRegistry registry) {
-        this.registry = registry;
+        this(registry, null);
     }
+    public HttpSessionPresenceListener(LocalPresenceRegistry registry, HttpSessionTargets targets) { this.registry = registry; this.targets = targets; }
 
     @Override
     public void attributeAdded(HttpSessionBindingEvent event) {
@@ -29,7 +31,7 @@ public final class HttpSessionPresenceListener implements HttpSessionAttributeLi
         if (previous == null) return;
         UUID current = readKey(event);
         if (!previous.equals(current)) {
-            registry.logout(previous);
+            logout(previous);
             if (current != null) registerLogin(event, current);
         }
     }
@@ -37,14 +39,17 @@ public final class HttpSessionPresenceListener implements HttpSessionAttributeLi
     @Override
     public void attributeRemoved(HttpSessionBindingEvent event) {
         UUID key = eventKey(event);
-        if (key != null) registry.logout(key);
+        if (key != null) logout(key);
     }
+
+    private void logout(UUID key) { if (targets == null || targets.unregister(key)) registry.logout(key); }
 
     private void registerLogin(HttpSessionBindingEvent event, UUID expected) {
         if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes
                 && expected.equals(HttpSessionKeys.authenticatedSessionKey(attributes.getRequest()))) {
             String user = UserContext.defaultInstance().currentUsername();
             registry.login(expected, user, () -> expected.equals(readKey(event)));
+            if (targets != null && registry.hasSession(expected, user)) targets.register(expected, user, event.getSession());
         }
     }
 

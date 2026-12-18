@@ -23,7 +23,7 @@ import jakarta.persistence.Table;
         },
         check = {
             @CheckConstraint(name = "ck_diag_session_state",
-                    constraint = "state IN ('ACTIVE', 'REVOKED', 'CLOSING', 'ENDED')"),
+                    constraint = "state IN ('ACTIVE', 'CLOSING', 'ENDED')"),
             @CheckConstraint(name = "ck_diag_session_version",
                     constraint = "snapshot_version > 0")
         })
@@ -39,7 +39,7 @@ class DiagnosticSessionEntity {
     @Column(name = "user_id", nullable = false, length = 64)
     private String userId;
 
-    @Column(name = "login_at", nullable = false)
+    @Column(name = "login_at")
     private Instant loginAt;
 
     @Column(name = "last_action_at")

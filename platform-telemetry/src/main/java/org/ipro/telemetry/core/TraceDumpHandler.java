@@ -64,7 +64,8 @@ public final class TraceDumpHandler implements OperationCompletionHandler {
                 operation.isN1(n1Threshold),
                 null,
                 json,
-                operation.sessionKey()));
+                operation.sessionKey(), operation.getTraceWindow() == null ? null : operation.getTraceWindow().windowId(),
+                operation.getTraceWindow() == null ? null : operation.getTraceWindow().traceUntil()));
 
     }
 }

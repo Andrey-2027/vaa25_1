@@ -215,7 +215,7 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
       </tbody>
     </table>
     <div class="status">Строк: 2 · карточка цеха, цех = текущий</div>
-    <div class="key"><i class="ti ti-key"></i> Виды: querylist.receiving.receipts.by-workshop</div>
+    <div class="key"><i class="ti ti-key"></i> Виды: querylist.receiving.receipts:by-workshop</div>
   </div>
   <div class="fr emb">
     <div class="tabsrow"><span class="mut">Основное</span><span class="mut">Цены</span><span class="on">Поступление по цехам</span></div>
@@ -232,7 +232,7 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
       </tbody>
     </table>
     <div class="status">Строк: 2 · карточка номенклатуры, номенклатура = текущая</div>
-    <div class="key"><i class="ti ti-key"></i> Виды: querylist.receiving.receipts.by-nomenclature</div>
+    <div class="key"><i class="ti ti-key"></i> Виды: querylist.receiving.receipts:by-nomenclature</div>
   </div>
 </div>
 <div class="fr" style="margin-top:12px">
@@ -253,7 +253,7 @@ l.queryList("receipts", "receiving.receipts")
 </div>
 <ol start="10">
   <li>Встроенный вид — тот же компонент без заголовка и без панели параметров: параметры привязаны к форме (цех или номенклатура = текущий объект). Toolbar сокращён до «Обновить» и «Ещё»; строка состояния, отборы, виды и состояния — те же.</li>
-  <li value="12">Один запрос в двух формах различается <b>вариантом</b>, как у ListForm. Вариант объявляется вместе с запросом и задаёт свой стандартный вид — здесь скрыта колонка, которую задаёт карточка. Ключ видов — <code>querylist.&lt;ключ&gt;.&lt;вариант&gt;</code>, поэтому виды карточки цеха не попадают в карточку номенклатуры. Встраивания с одним вариантом делят виды, без варианта — общие виды ключа списка. Нужен ли вариант, решает разработчик: если колонки или стандартный вид в двух местах разные, вариант нужен. Стартовая проверка ловит необъявленный вариант. API в коде — эскиз, точные имена определит FQ-9.</li>
+  <li value="12">Один запрос в двух формах различается <b>вариантом</b>, как у ListForm. Вариант объявляется вместе с запросом и задаёт свой стандартный вид — здесь скрыта колонка, которую задаёт карточка. Ключ видов — <code>querylist.&lt;ключ&gt;:&lt;вариант&gt;</code>, поэтому виды карточки цеха не попадают в карточку номенклатуры. Встраивания с одним вариантом делят виды, без варианта — общие виды ключа списка. Нужен ли вариант, решает разработчик: если колонки или стандартный вид в двух местах разные, вариант нужен. Стартовая проверка ловит необъявленный вариант. API в коде — эскиз, точные имена определит FQ-9.</li>
 </ol>
 </div>
 </body>

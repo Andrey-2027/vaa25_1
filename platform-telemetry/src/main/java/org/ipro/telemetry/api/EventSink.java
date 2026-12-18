@@ -7,13 +7,23 @@ package org.ipro.telemetry.api;
  * потеря при переполнении очереди допустима и фиксируется счётчиком.
  * <p>
  * {@link #acceptDurable} — надёжный путь для SECURITY-событий:
- * потери недопустимы, запись подтверждается до возврата.
+ * запись выполняется синхронно; исторический void-контракт отражает сбои в health.
+ * Для подтверждения вызывающему использовать {@link #acceptDurableConfirmed}.
  */
 public interface EventSink {
 
     void accept(TelemetryEvent event);
 
     void acceptDurable(TelemetryEvent event);
+
+    /** True only after a committed synchronous write. Unknown/custom sinks fail closed. */
+    default boolean acceptDurableConfirmed(TelemetryEvent event) { return false; }
+
+    /** Stage one SECURITY event in the caller's current writable transaction on the same
+     * datasource. True confirms insertion only; the caller must commit before reporting success.
+     * Never starts/commits a transaction or obtains a second connection. Errors must roll back
+     * the caller's change. Unsupported/custom sinks return false by default. */
+    default boolean acceptSecurityInCurrentTransaction(TelemetryEvent event) { return false; }
 
     /** Персист L0-агрегата окна в perf_stats (некритичный путь, fire-and-forget). */
     void acceptStats(AggregateStats stats);

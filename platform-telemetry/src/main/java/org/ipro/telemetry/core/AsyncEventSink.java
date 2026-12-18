@@ -62,6 +62,15 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
 
+    private static final String WINDOW_EVENT_SQL = """
+            INSERT INTO operation_log
+                (event_type, level, started_at, duration_ms, trace_id, user_id, session_id,
+                 operation, entity, entity_id, sql_count, sql_total_ms, n1, error_message, payload, diagnostic_code,
+                 operation_id, occurrence_id, occurred_at, instance_id, run_id, build,
+                 fingerprint_version, fingerprint, fingerprint_limited, trace_window_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
+
     private static final String POSTGRES_CHANGE_SQL = """
             INSERT INTO entity_change_log
                 (changed_at, change_type, entity, entity_id, user_id, trace_id, field_count, payload, record_code, record_name, payload_version, operation_id, instance_id, run_id)
@@ -132,13 +141,69 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
 
     @Override
     public void acceptDurable(TelemetryEvent event) {
+        acceptDurableConfirmed(event);
+    }
+
+    @Override
+    public boolean acceptDurableConfirmed(TelemetryEvent event) {
         if (event == null) {
-            return;
+            return false;
         }
-        writeDirect(1, () -> {
-            tx.executeWithoutResult(status -> jdbc.update(EVENT_SQL, eventArgs(event)));
+        return writeDirect(1, () -> {
+            tx.executeWithoutResult(status -> {
+                if (jdbc.update(event.traceWindowId() == null ? EVENT_SQL : WINDOW_EVENT_SQL, eventArgs(event)) != 1)
+                    throw new IllegalStateException("Durable telemetry INSERT did not confirm one row");
+            });
             writtenEvents.increment();
         }, "durable telemetry event write", Level.ERROR);
+    }
+
+    @Override
+    public boolean acceptSecurityInCurrentTransaction(TelemetryEvent event) {
+        var source = jdbc.getDataSource();
+        if (event == null || event.type() != EventType.SECURITY || source == null
+                || !org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || !org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isCurrentTransactionReadOnly()
+                || !(org.springframework.transaction.support.TransactionSynchronizationManager.getResource(source)
+                        instanceof org.springframework.jdbc.datasource.ConnectionHolder holder)) return false;
+        try {
+            if (holder.getConnection().getAutoCommit()) return false;
+        } catch (SQLException failure) { throw new IllegalStateException("Cannot verify SECURITY transaction", failure); }
+        synchronized (progress) {
+            if (sealed) { dropped.increment(); return false; }
+            directWrites++;
+        }
+        var inserted = new java.util.concurrent.atomic.AtomicBoolean();
+        boolean registered = false;
+        try {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCompletion(int status) {
+                            try {
+                                if (inserted.get() && status == STATUS_COMMITTED) writtenEvents.increment();
+                                else if (inserted.get() && status == STATUS_UNKNOWN) recordFailure(
+                                        "transactional SECURITY commit is unconfirmed", 1,
+                                        new IllegalStateException("Unknown transaction outcome"), Level.ERROR);
+                            } finally {
+                                synchronized (progress) { directWrites--; progress.notifyAll(); }
+                            }
+                        }
+                    });
+            registered = true;
+            java.util.function.Supplier<Boolean> write = () -> {
+                if (jdbc.update(event.traceWindowId() == null ? EVENT_SQL : WINDOW_EVENT_SQL, eventArgs(event)) != 1)
+                    throw new IllegalStateException("Transactional SECURITY INSERT did not confirm one row");
+                inserted.set(true);
+                return true;
+            };
+            return TelemetryGuard.isInsideLogging() ? write.get() : TelemetryGuard.insideLogging(write);
+        } catch (RuntimeException failure) {
+            recordFailure("transactional SECURITY event write", 1, failure, Level.ERROR);
+            throw failure;
+        } finally {
+            if (!registered) synchronized (progress) { directWrites--; progress.notifyAll(); }
+        }
     }
 
     @Override
@@ -195,22 +260,25 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         warnAboutDrops();
     }
 
-    private void writeDirect(int rows, Runnable write, String description, Level level) {
+    private boolean writeDirect(int rows, Runnable write, String description, Level level) {
         synchronized (progress) {
             if (sealed) {
                 dropped.add(rows);
-                return;
+                return false;
             }
             directWrites++;
         }
+        var confirmed = new java.util.concurrent.atomic.AtomicBoolean();
         try {
             TelemetryGuard.insideLogging(() -> {
                 try {
                     write.run();
+                    confirmed.set(true);
                 } catch (RuntimeException e) {
                     recordFailure(description, rows, e, level);
                 }
             });
+            return confirmed.get();
         } finally {
             synchronized (progress) {
                 directWrites--;
@@ -332,11 +400,12 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         TelemetryGuard.insideLogging(() -> {
             try {
                 List<Object[]> eventRows = new ArrayList<>();
+                List<Object[]> windowEventRows = new ArrayList<>();
                 List<Object[]> statsRows = new ArrayList<>();
                 List<Object[]> changeRows = new ArrayList<>();
                 for (Entry entry : batch) {
                     switch (entry) {
-                        case EventEntry e -> eventRows.add(eventArgs(e.event()));
+                        case EventEntry e -> (e.event().traceWindowId() == null ? eventRows : windowEventRows).add(eventArgs(e.event()));
                         case StatsEntry s -> statsRows.add(statsArgs(s.stats()));
                         case FieldAuditEntry c -> changeRows.add(changeArgs(c.change()));
                     }
@@ -345,6 +414,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                     if (!eventRows.isEmpty()) {
                         jdbc.batchUpdate(EVENT_SQL, eventRows);
                     }
+                    if (!windowEventRows.isEmpty()) jdbc.batchUpdate(WINDOW_EVENT_SQL, windowEventRows);
                     if (!statsRows.isEmpty()) {
                         jdbc.batchUpdate(STATS_SQL, statsRows);
                     }
@@ -352,7 +422,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                         jdbc.batchUpdate(changeSql, changeRows);
                     }
                 });
-                writtenEvents.add(eventRows.size());
+                writtenEvents.add(eventRows.size() + windowEventRows.size());
                 writtenStats.add(statsRows.size());
                 writtenFieldChanges.add(changeRows.size());
             } catch (RuntimeException e) {
@@ -377,7 +447,7 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
         };
         var metadata = OperationLogMetadata.read(event.payload(), technical);
         var fingerprint = metadata.fingerprint();
-        return new Object[]{
+        Object[] args = new Object[]{
                 event.type().name(),
                 event.level(),
                 event.startedAt() == null ? null : Timestamp.from(event.startedAt()),
@@ -404,6 +474,10 @@ public final class AsyncEventSink implements EventSink, AutoCloseable {
                 fingerprint == null ? null : fingerprint.value(),
                 fingerprint == null ? null : fingerprint.limited()
         };
+        if (event.traceWindowId() == null) return args;
+        Object[] withWindow = java.util.Arrays.copyOf(args, args.length + 1);
+        withWindow[args.length] = event.traceWindowId();
+        return withWindow;
     }
 
     /**

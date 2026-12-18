@@ -1,6 +1,7 @@
 package org.ipro.telemetry.config;
 
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.RegistryReader;
 import org.ipro.telemetry.api.Telemetry;
 import org.ipro.telemetry.api.TelemetryShutdownPublisher;
 import org.ipro.telemetry.api.TraceService;
@@ -23,6 +24,7 @@ import org.ipro.telemetry.core.OperationContext;
 import org.ipro.telemetry.core.PerfCounterStore;
 import org.ipro.telemetry.core.RetentionPurgeJob;
 import org.ipro.telemetry.core.RegistryPublication;
+import org.ipro.telemetry.core.RegistryReadService;
 import org.ipro.telemetry.core.SecurityEventLogger;
 import org.ipro.telemetry.core.SlowOperationHandler;
 import org.ipro.telemetry.core.SqlTimingBridge;
@@ -176,35 +178,43 @@ public class TelemetryAutoConfiguration {
     @Bean
     OperationContext operationContext(PerfCounterStore perfCounterStore, UserContext userContext,
                                       OperationCompletionHandler completionHandler, TelemetryRunIdentity identity,
-                                      ObjectProvider<LocalPresenceRegistry> presence) {
+                                      ObjectProvider<LocalPresenceRegistry> presence, TraceService traceService) {
         return createOperationContext(perfCounterStore, userContext, completionHandler, identity,
-                presence.getIfAvailable());
+                presence.getIfAvailable(), traceService);
     }
 
     private OperationContext createOperationContext(PerfCounterStore perfCounterStore, UserContext userContext,
                                                      OperationCompletionHandler completionHandler,
                                                      TelemetryRunIdentity identity, LocalPresenceRegistry presence) {
+        return createOperationContext(perfCounterStore, userContext, completionHandler, identity, presence, null);
+    }
+
+    private OperationContext createOperationContext(PerfCounterStore perfCounterStore, UserContext userContext,
+                                                     OperationCompletionHandler completionHandler,
+                                                     TelemetryRunIdentity identity, LocalPresenceRegistry presence,
+                                                     TraceService traceService) {
         TelemetryGuard.setEnabled(properties.isEnabled());
         FieldAuditBridge.configure(csvSet(properties.getFieldAudit().getEntities()),
                 csvSet(properties.getFieldAudit().getRedactFields()));
         OperationContext operationContext = new OperationContext(identity, perfCounterStore, userContext,
                 completionHandler, properties.getFrameLimit(), new org.ipro.telemetry.api.TraceLimits(
                     properties.getTraceSqlLimit(), properties.getTraceSqlMaxLength(), properties.getTracePayloadMaxBytes()),
-                properties.getSql().isSummaryEnabled(), presence);
+                properties.getSql().isSummaryEnabled(), presence, traceService);
         SqlTimingBridge.setOperationContext(operationContext);
         return operationContext;
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
-    LocalPresenceRegistry localPresenceRegistry() {
-        return new LocalPresenceRegistry();
+    LocalPresenceRegistry localPresenceRegistry(DbClock clock) {
+        return new LocalPresenceRegistry(clock);
     }
 
     @Bean
     @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
-    ServletListenerRegistrationBean<HttpSessionPresenceListener> httpSessionPresenceListener(LocalPresenceRegistry registry) {
-        return new ServletListenerRegistrationBean<>(new HttpSessionPresenceListener(registry));
+    ServletListenerRegistrationBean<HttpSessionPresenceListener> httpSessionPresenceListener(LocalPresenceRegistry registry,
+            ObjectProvider<org.ipro.telemetry.core.HttpSessionTargets> targets) {
+        return new ServletListenerRegistrationBean<>(new HttpSessionPresenceListener(registry, targets.getIfAvailable()));
     }
 
     @Bean
@@ -239,12 +249,101 @@ public class TelemetryAutoConfiguration {
         return registration;
     }
 
-    @Bean("traceService")
     TraceServiceImpl createTraceService(JdbcTemplate jdbcTemplate, EventSink eventSink, DbClock clock,
             @Value("${ipro.telemetry.registry.enabled:false}") String registryEnabled,
             @Value("${ipro.telemetry.registry.trace-sync.enabled:false}") boolean traceSyncEnabled) {
         return new TraceServiceImpl(jdbcTemplate, () -> eventSink, properties.isDbJournal(), clock,
                 "true".equalsIgnoreCase(registryEnabled) && traceSyncEnabled);
+    }
+
+    @Bean("traceService")
+    TraceServiceImpl configuredTraceService(JdbcTemplate jdbcTemplate, EventSink eventSink, DbClock clock,
+            @Value("${ipro.telemetry.registry.enabled:false}") boolean registryEnabled,
+            @Value("${ipro.telemetry.registry.trace-sync.enabled:false}") boolean traceSyncEnabled,
+            @Value("${ipro.telemetry.registry.session-trace.enabled:false}") boolean sessionTraceEnabled,
+            @Value("${ipro.telemetry.registry.stale-after:60s}") String targetStaleAfter,
+            ObjectProvider<LocalPresenceRegistry> presence) {
+        var service = new TraceServiceImpl(jdbcTemplate, () -> eventSink, properties.isDbJournal(), clock,
+                registryEnabled && traceSyncEnabled, sessionTraceEnabled, presence.getIfAvailable());
+        service.setTargetStaleAfter(DurationStyle.detectAndParse(targetStaleAfter));
+        return service;
+    }
+
+    @Bean
+    org.ipro.telemetry.api.SessionTerminationService sessionTerminationService(JdbcTemplate jdbc, DbClock clock, EventSink auditSink,
+            @Value("${ipro.telemetry.registry.enabled:false}") boolean registryEnabled,
+            @Value("${ipro.telemetry.registry.session-termination.enabled:false}") boolean enabled,
+            @Value("${ipro.telemetry.registry.session-termination.request-ttl:3m}") String requestTtl,
+            @Value("${ipro.telemetry.registry.stale-after:60s}") String staleAfter,
+            @Value("${ipro.telemetry.registry.query-timeout-seconds:2}") int querySeconds,
+            @Value("${ipro.telemetry.registry.lock-timeout-millis:500}") int lockMillis,
+            @Value("${ipro.telemetry.registry.transaction-timeout-seconds:5}") int transactionSeconds) {
+        if (enabled && !registryEnabled) throw new IllegalArgumentException("Session termination requires the registry");
+        return new org.ipro.telemetry.core.SessionTerminationServiceImpl(jdbc, clock, enabled,
+                DurationStyle.detectAndParse(requestTtl), DurationStyle.detectAndParse(staleAfter), querySeconds, lockMillis, transactionSeconds, auditSink);
+    }
+
+    @Bean
+    org.ipro.telemetry.api.MaintenancePolicyService maintenancePolicyService(JdbcTemplate jdbc, DbClock clock, EventSink auditSink,
+            @Value("${ipro.telemetry.maintenance.enabled:false}") boolean enabled,
+            @Value("${ipro.telemetry.maintenance.query-timeout-seconds:2}") int querySeconds,
+            @Value("${ipro.telemetry.maintenance.lock-timeout-millis:500}") int lockMillis,
+            @Value("${ipro.telemetry.maintenance.transaction-timeout-seconds:5}") int transactionSeconds) {
+        return new org.ipro.telemetry.core.MaintenancePolicyServiceImpl(jdbc, clock, auditSink, enabled,
+                querySeconds, lockMillis, transactionSeconds);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    org.ipro.telemetry.core.SessionCommandExecutor sessionCommandExecutor(JdbcTemplate jdbc,DbClock clock,
+            LocalPresenceRegistry presence,TelemetryRunIdentity identity, EventSink auditSink,
+            @Value("${server.servlet.session.persistent:false}") boolean persistentSessions,
+            @Value("${ipro.telemetry.registry.poll-interval:15s}") String interval,
+            @Value("${ipro.telemetry.registry.session-termination.batch-size:32}") int batchSize,
+            @Value("${ipro.telemetry.registry.session-termination.max-unconfirmed:256}") int maximumUnconfirmed,
+            @Value("${ipro.telemetry.registry.query-timeout-seconds:2}") int querySeconds,
+            @Value("${ipro.telemetry.registry.lock-timeout-millis:500}") int lockMillis,
+            @Value("${ipro.telemetry.registry.transaction-timeout-seconds:5}") int transactionSeconds) {
+        if (persistentSessions) throw new IllegalArgumentException("Session termination requires disabled HTTP session persistence");
+        return new org.ipro.telemetry.core.SessionCommandExecutor(jdbc.getDataSource(),clock,presence,identity,
+                DurationStyle.detectAndParse(interval),batchSize,maximumUnconfirmed,querySeconds,lockMillis,transactionSeconds,auditSink);
+    }
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    FilterRegistrationBean<org.ipro.telemetry.core.SessionRevocationFilter> sessionRevocationFilter(LocalPresenceRegistry presence) {
+        var registration=new FilterRegistrationBean<>(new org.ipro.telemetry.core.SessionRevocationFilter(presence));
+        registration.setName("telemetrySessionRevocationFilter"); registration.addUrlPatterns("/*"); registration.setOrder(0);
+        return registration;
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    FilterRegistrationBean<jakarta.servlet.Filter> sessionIdentityCaptureFilter() {
+        var registration = new FilterRegistrationBean<>(org.ipro.telemetry.core.SessionRevocationFilter.identityCapture());
+        registration.setName("telemetrySessionIdentityCapture"); registration.addUrlPatterns("/*"); registration.setOrder(-101);
+        return registration;
+    }
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    org.springframework.beans.factory.SmartInitializingSingleton sessionCommandSupport(RegistryPublication publication,
+            org.ipro.telemetry.core.SessionCommandExecutor executor) {
+        return () -> publication.setSessionCommands(executor);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    org.ipro.telemetry.core.HttpSessionTargets httpSessionTargets() { return new org.ipro.telemetry.core.HttpSessionTargets(); }
+
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
+    org.ipro.telemetry.core.SessionClosingService sessionClosingService(LocalPresenceRegistry presence,
+            org.ipro.telemetry.api.SessionTerminator terminator, TelemetryRunIdentity identity,
+            @Value("${ipro.telemetry.registry.session-termination.close-interval:1s}") String interval,
+            @Value("${ipro.telemetry.registry.close-warning:10m}") String warning,
+            @Value("${ipro.telemetry.registry.session-termination.close-batch-size:32}") int batchSize,
+            @Value("${ipro.telemetry.registry.session-termination.max-close-attempts:256}") int maximumAttempts) {
+        return new org.ipro.telemetry.core.SessionClosingService(presence, terminator, identity,
+                DurationStyle.detectAndParse(interval), DurationStyle.detectAndParse(warning), batchSize, maximumAttempts);
     }
 
     public TraceService traceService(JdbcTemplate jdbcTemplate) {
@@ -290,6 +389,19 @@ public class TelemetryAutoConfiguration {
         return new RegistryPublication(jdbc.getDataSource(), clock, identity, sink, DurationStyle.detectAndParse(interval),
                 DurationStyle.detectAndParse(staleAfter), DurationStyle.detectAndParse(maxBackoff),
                 querySeconds, lockMillis, transactionSeconds, trace, DurationStyle.detectAndParse(deleteAfter), presence);
+    }
+
+    @Bean
+    RegistryReader registryReader(JdbcTemplate jdbc, DbClock clock,
+            @Value("${ipro.telemetry.registry.enabled:false}") boolean enabled,
+            @Value("${ipro.telemetry.registry.hide-after:12h}") String hideAfter,
+            @Value("${ipro.telemetry.registry.read-limit:5000}") int readLimit,
+            @Value("${ipro.telemetry.registry.query-timeout-seconds:2}") int querySeconds,
+            @Value("${ipro.telemetry.registry.lock-timeout-millis:500}") int lockMillis,
+            @Value("${ipro.telemetry.registry.transaction-timeout-seconds:5}") int transactionSeconds,
+            @Value("${ipro.telemetry.registry.session-trace.enabled:false}") boolean traceApplications) {
+        return new RegistryReadService(jdbc.getDataSource(), clock, enabled, DurationStyle.detectAndParse(hideAfter),
+                readLimit, querySeconds, lockMillis, transactionSeconds, traceApplications);
     }
 
     @Bean

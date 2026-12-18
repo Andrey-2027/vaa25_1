@@ -76,18 +76,116 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
 .cmp th,.cmp td{white-space:normal;vertical-align:top}
 .cmp th:first-child{width:22%}
 @media (max-width:600px){.tree{width:130px}}
+.run-panel{gap:8px 12px}
+.run-field{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.run-field label{color:var(--text-secondary)}
+.run-field .inp{min-height:24px;font:inherit;color:var(--text-primary);box-sizing:border-box}
+.run-field select{max-width:170px}
+.run-actions{position:relative;z-index:1;margin-left:auto}
+.run-actions summary{cursor:pointer;list-style:none}
+.run-actions summary::-webkit-details-marker{display:none}
+.run-actions>summary{border:.5px solid var(--border-strong);border-radius:var(--radius);padding:3px 10px}
+.run-menu{position:absolute;right:0;top:calc(100% + 5px);width:min(265px,calc(100vw - 48px));box-sizing:border-box;padding:4px;background:var(--surface-2);border:.5px solid var(--border-strong);border-radius:var(--radius);box-shadow:0 6px 18px rgba(0,0,0,.15)}
+.run-menu button,.run-menu summary{display:flex;justify-content:space-between;width:100%;padding:6px 8px;box-sizing:border-box;border:0;text-align:left}
+.run-menu button:hover,.run-menu summary:hover{background:var(--bg-accent)}
+.run-menu .formats{padding-left:12px}
+.run-result{display:flex;min-height:220px}
+.run-result .scroll{flex:1;min-width:0}
+.run-result .tree .r{width:100%;min-height:25px;box-sizing:border-box;border:0;border-radius:0;text-align:left}
+.run-result .tree .r.sel{color:var(--text-accent)}
+.run-result .tree .group-title{padding:4px 8px;font-weight:500}
+.run-dialog{max-width:calc(100vw - 48px);padding:0;color:var(--text-primary)}
+.run-dialog::backdrop{background:rgba(0,0,0,.25)}
+.run-dialog .dh,.run-dialog .df{padding:10px 14px}
+.run-dialog .df{text-align:right}
+@media (max-width:620px){.run-result{flex-direction:column}.run-result .tree{box-sizing:border-box;width:100%;border-right:0;border-bottom:.5px solid var(--border)}}
 </style>
 </head>
 <body>
 <div class="wrap">
 <h1>Табличный отчёт UTR — макет FQ-5</h1>
-<p class="sub">Согласован владельцем 2026-11-14 (редакция 4 плана). UTR — <b>только просмотр</b>. Пользователь собирает отчёт по своему запросу, настраивает сетку (заголовки колонок, группировку, итоги) и сохраняет его. «Видов реестра» и команд над строками нет; по ссылке в ячейке открывается форма объекта. Общее со списком по запросу — ядро просмотра из <a href="fq-3-query-list.html">макета FQ-3</a>. Пример: «Поступление по номенклатуре за месяц».</p>
+<p class="sub">Разделение запуска и редактирования согласовано 2026-11-20. При обычном открытии отчёта все пользователи, включая автора, видят экран запуска. Создание и изменение определения отчёта доступны через редактор по отдельному праву.</p>
+
+<p class="cap" id="run-caption">Запуск отчёта</p>
+<section class="fr" aria-labelledby="run-caption" id="utr-run">
+  <header class="head">
+    <i class="ti ti-table mut" aria-hidden="true"></i>
+    <span class="t">Поступление по номенклатуре за месяц</span>
+  </header>
+  <div class="panel run-panel" role="group" aria-label="Параметры отчёта">
+    <div class="run-field"><label for="run-from">Период с</label><input id="run-from" class="inp" type="date" value="2026-11-01"></div>
+    <div class="run-field"><label for="run-to">по</label><input id="run-to" class="inp" type="date" value="2026-11-30"></div>
+    <div class="run-field">
+      <label for="run-workshop">Цех-получатель</label>
+      <select id="run-workshop" class="inp"><option>Все</option><option>Цех №1 «Заготовка»</option><option>Цех №2 «Механообработка»</option></select>
+    </div>
+    <button type="button" class="acc"><i class="ti ti-player-play" aria-hidden="true"></i> Выполнить</button>
+    <details class="run-actions">
+      <summary>Ещё</summary>
+      <div class="run-menu">
+        <button type="button" id="run-columns-open">Колонки…</button>
+        <details>
+          <summary>Выгрузить в Excel <span aria-hidden="true">›</span></summary>
+          <div class="formats">
+            <button type="button">Текущие данные</button>
+            <button type="button">Все данные (с учётом группировки)</button>
+          </div>
+        </details>
+        <button type="button">Выгрузить в CSV</button>
+      </div>
+    </details>
+  </div>
+  <div class="run-result">
+    <nav class="tree" aria-label="Дерево групп">
+      <div class="group-title">Цех-сдатчик</div>
+      <button class="r" type="button"><span class="t">Все</span><span class="mut">171</span></button>
+      <button class="r sel" type="button" aria-current="true"><span class="t">Цех №1 «Заготовка»</span><span>3</span></button>
+      <div class="agg">Количество: 2 612</div>
+      <button class="r" type="button"><span class="t">Цех №2 «Механообработка»</span><span class="mut">52</span></button>
+      <button class="r" type="button"><span class="t">Не задано</span><span class="mut">116</span></button>
+    </nav>
+    <div class="scroll">
+      <table aria-label="Результат отчёта">
+        <thead>
+          <tr><th>Номенклатура</th><th>Цех-сдатчик</th><th class="num" aria-sort="descending">Количество ↓</th><th class="num">Накладных</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Корпус КП-12</td><td>Цех №1 «Заготовка»</td><td class="num">1 240</td><td class="num">18</td></tr>
+          <tr><td>Вал В-40</td><td>Цех №1 «Заготовка»</td><td class="num">860</td><td class="num">11</td></tr>
+          <tr><td>Втулка ВТ-8</td><td>Цех №1 «Заготовка»</td><td class="num">512</td><td class="num">9</td></tr>
+        </tbody>
+        <tfoot><tr class="f"><td>Итого по отбору</td><td></td><td class="num">2 612</td><td class="num">38</td></tr></tfoot>
+      </table>
+    </div>
+  </div>
+  <div class="status" style="border-top:.5px solid var(--border)">Строк: 3</div>
+  <dialog class="fr run-dialog" id="run-columns" aria-labelledby="run-columns-title">
+    <div class="dh" id="run-columns-title">Колонки текущего просмотра</div>
+    <form method="dialog">
+      <table>
+        <thead><tr><th>Колонка</th><th class="num">Ширина, пикс.</th></tr></thead>
+        <tbody>
+          <tr><td><label><input type="checkbox" checked> Номенклатура</label></td><td class="num">220</td></tr>
+          <tr><td><label><input type="checkbox" checked> Цех-сдатчик</label></td><td class="num">200</td></tr>
+          <tr><td><label><input type="checkbox" checked> Количество</label></td><td class="num">авто</td></tr>
+          <tr><td><label><input type="checkbox" checked> Накладных</label></td><td class="num">авто</td></tr>
+          <tr><td><label><input type="checkbox"> Ед. изм.</label></td><td class="num">авто</td></tr>
+        </tbody>
+      </table>
+      <div class="df"><button class="acc" value="apply">Применить</button> <button value="cancel">Отмена</button></div>
+    </form>
+  </dialog>
+</section>
+<p class="sub" style="margin:8px 0 28px">Колонки меняются на время просмотра. Дерево появляется, если уровни заданы в редакторе: выбор узла отбирает строки. В Excel «Текущие данные» учитывают выбранную группу, «Все данные» включают всю выборку по отбору с деревом групп и настроенными итогами. CSV выгружает эту выборку плоской таблицей.</p>
+
+<p class="cap">Редактор отчётов</p>
+<p class="sub">Вход «Редактировать» находится в каталоге отчётов и доступен по праву редактирования. Здесь используются прежние макеты редактора, настроек группировки и итогов.</p>
 <div class="legend">
   <span class="tag core"><i class="ti ti-box"></i> ядро — как в макете FQ-3</span> параметры, сетка, отборы, группировка, итоги, настройка сетки, строка состояния, состояния данных
   <span class="tag"><i class="ti ti-table"></i> только UTR</span> команды отчёта, вкладка «Запрос», сохранение, видимость
 </div>
 
-<p class="cap">Автор — свой отчёт</p>
+<p class="cap">Редактор — настройка своего отчёта</p>
 <div class="fr">
   <div class="head">
     <i class="ti ti-table mut"></i>
@@ -98,7 +196,6 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
   <div class="tabs"><span class="on">Результат</span><span>Запрос</span><span class="n" style="align-self:center">2</span></div>
   <div class="bar">
     <button><i class="ti ti-device-floppy"></i> Сохранить</button>
-    <button>Сохранить как…</button>
     <span class="sep"></span>
     <button aria-label="Обновить"><i class="ti ti-refresh"></i> Обновить</button>
     <div style="flex:1"></div>
@@ -141,13 +238,13 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
   </div>
 </div>
 <ol>
-  <li>Строка команд — отдельный toolbar под заголовком, как у списка и у ListForm. Команды UTR: «Сохранить», «Сохранить как…», «Обновить», «Ещё». «Видов» и команд над строками нет. В шапке остаются название, видимость («Только я») и признак «Не сохранено» — макет менялся после последнего сохранения.</li>
+  <li>У редактора отдельная строка команд под заголовком: «Сохранить», «Обновить», «Ещё». Шапка показывает название, видимость и несохранённые изменения.</li>
   <li>Две вкладки. «Результат» — ядро просмотра. «Запрос» — существующий редактор и конструктор, как на <code>/queries</code>.</li>
   <li>Панель параметров — ядро (UX-2). Значения по умолчанию берутся из документа. Введённые значения не сохраняются, поэтому период запрашивается при каждом запуске. Когда выполнять, решает правило режима (UX-3).</li>
   <li>Сетка служит редактором макета. Колонки и их заголовки, порядок, ширины, сортировка, отбор, группировка и итоги попадают в документ по «Сохранить» и применяются при открытии. Сохранённый отбор («Количество ≥ 100») зритель может снять. Ограничения данных автор задаёт в запросе и параметрах.</li>
 </ol>
 
-<p class="cap" style="margin-top:28px">«Ещё» и ссылка в ячейке <span class="tag">только UTR</span></p>
+<p class="cap" style="margin-top:28px">Меню и ссылка в ячейке редактора <span class="tag">только UTR</span></p>
 <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:flex-start">
   <div class="drop">
     <div class="h">Сетка — ядро</div>
@@ -159,7 +256,6 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
     <div><i class="ti ti-settings"></i> Свойства… <span class="mut">название, описание, видимость</span></div>
     <div class="h">Передать</div>
     <div><i class="ti ti-link"></i> Скопировать ссылку</div>
-    <div class="dis"><i class="ti ti-file-spreadsheet"></i> Выгрузить в XLSX / CSV <span>FQ-11</span></div>
     <div class="h">Администратору</div>
     <div><i class="ti ti-list-details"></i> Создать список по запросу… <span class="n">6</span></div>
   </div>
@@ -169,7 +265,7 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
   </div>
   <ol start="5" style="flex:1;min-width:240px;margin-top:0">
     <li>Колонка-ссылка: значение подчёркнуто. По щелчку или из контекстного меню ячейки «Открыть &lt;тип&gt;» перечитывает объект с RLS и открывает его форму через E1. Форма работает по своим правам, других команд над строкой в UTR нет. Сортировки по ссылке нет (UX-7).</li>
-    <li>Пункты «Сетка» — ядро, их диалоги ниже. Режим загрузки и свойства меняет только автор. Выгрузка появится в FQ-11. «Создать список по запросу…» видит только администратор: запрос и макет копируются в редактор «Списки по запросу» (FQ-6) без связи с отчётом.</li>
+    <li>Пункты «Сетка» открывают диалоги редактора ниже. Здесь задаются режим загрузки и свойства отчёта. «Создать список по запросу…» — отдельная команда администратора FQ-6.</li>
   </ol>
 </div>
 
@@ -226,32 +322,7 @@ pre{margin:0;padding:10px 12px;font:12px/1.5 ui-monospace,"Cascadia Mono",Consol
 </ol>
 <p class="mut" style="font-size:13px;margin:8px 0 0">Эти же диалоги — у списка по запросу. Администратор задаёт ими стандартный вид в редакторе «Списки по запросу» (FQ-6), сотрудник меняет сетку на время работы и сохраняет как вид.</p>
 
-<p class="cap" style="margin-top:28px">Зритель — общий отчёт другого автора</p>
-<div class="fr">
-  <div class="head">
-    <i class="ti ti-table mut"></i>
-    <span class="t">Остатки по складам на дату</span>
-    <span class="tag"><i class="ti ti-users"></i> Общий · автор Смирнова Е.</span>
-  </div>
-  <div class="tabs"><span class="on">Результат</span><span>Запрос <span class="mut">· только просмотр</span></span></div>
-  <div class="bar">
-    <button>Сохранить как…</button>
-    <span class="sep"></span>
-    <button aria-label="Обновить"><i class="ti ti-refresh"></i> Обновить</button>
-    <div style="flex:1"></div>
-    <button aria-label="Ещё"><i class="ti ti-dots"></i> Ещё</button><span class="n">10</span>
-  </div>
-  <div class="panel">
-    <span class="mut">На дату</span><span class="inp">14.11.2026<i class="ti ti-calendar mut"></i></span>
-    <button class="acc"><i class="ti ti-player-play"></i> Выполнить</button>
-    <span class="mut" style="font-size:11px">сетка, отбор и группировка — из документа автора</span>
-  </div>
-</div>
-<ol start="10">
-  <li>У чужого общего отчёта нет «Сохранить», есть только «Сохранить как…». Копия становится личным отчётом с новым автором. Вкладка «Запрос» открывается только для просмотра. Сетку зритель может менять на время работы, а сохраняет только копией. Данные читаются с правами зрителя: тот же отчёт может показать ему меньше строк, чем автору.</li>
-</ol>
-
-<p class="cap" style="margin-top:28px">Вкладка «Запрос» <span class="tag">только UTR</span></p>
+<p class="cap" style="margin-top:28px">Вкладка «Запрос» в редакторе <span class="tag">только UTR</span></p>
 <div class="fr">
   <div class="bar">
     <span class="tag core">Текст</span><span class="tag">Конструктор</span>
@@ -308,8 +379,8 @@ group by n.id, w.id</pre>
   <div class="fr state">
     <div class="warn"><i class="ti ti-git-merge"></i> Отчёт изменён в другом окне <span class="n">13</span></div>
     <div class="body">
-      <span class="mut">Ваши изменения не потеряны. Сохраните их копией или перечитайте отчёт.</span>
-      <div style="display:flex;gap:6px"><button>Сохранить как…</button><button>Перечитать</button></div>
+      <span class="mut">Ваш черновик остался в редакторе. Перечитайте отчёт, чтобы открыть сохранённую версию.</span>
+      <button>Перечитать</button>
     </div>
   </div>
   <div class="fr state">
@@ -339,16 +410,22 @@ group by n.id, w.id</pre>
     <thead><tr><th></th><th>Табличный отчёт UTR</th><th>Список по запросу</th></tr></thead>
     <tbody>
       <tr><td>Назначение</td><td>просмотр данных</td><td>работа с объектами</td></tr>
-      <tr><td>Кто создаёт</td><td>любой пользователь</td><td>администратор (БД) или разработчик (код)</td></tr>
+      <tr><td>Кто создаёт</td><td>пользователь с правом создания отчётов</td><td>администратор (БД) или разработчик (код)</td></tr>
       <tr><td>Где хранится</td><td>документ UTR, JSON-файл</td><td>определение по ключу</td></tr>
-      <tr><td>Настройки сетки</td><td>макет в документе; «Сохранить» — автору</td><td>стандартный вид + «Виды» пользователей</td></tr>
-      <tr><td>Команды</td><td>«Выполнить»; «Открыть &lt;тип&gt;» по ссылке</td><td>«Создать», «Открыть», «Изменить», «Удалить», «Открыть &lt;тип&gt;»</td></tr>
-      <tr><td>Как открывают</td><td>каталог отчётов, <code>/utr?id=</code>, <code>/queries</code></td><td><code>query-list/&lt;ключ&gt;</code>, меню, вкладка формы</td></tr>
+      <tr><td>Настройки сетки</td><td>макет в документе меняют в редакторе, колонки при запуске меняются на время просмотра</td><td>стандартный вид + «Виды» пользователей</td></tr>
+      <tr><td>Команды запуска</td><td>«Выполнить», «Колонки…», выгрузка</td><td>«Создать», «Открыть», «Изменить», «Удалить», «Открыть &lt;тип&gt;»</td></tr>
+      <tr><td>Как открывают</td><td>запуск из каталога или по ссылке <code>/utr?id=</code>, редактирование отдельной командой по праву</td><td><code>query-list/&lt;ключ&gt;</code>, меню, вкладка формы</td></tr>
       <tr><td>Видимость</td><td>«только я» / «все»</td><td>допуск запроса (Д-Q3)</td></tr>
       <tr><td>Общее</td><td colspan="2">ядро просмотра: параметры, сетка, отборы, группировка, итоги, настройка колонок, режимы загрузки, строка состояния, состояния данных</td></tr>
     </tbody>
   </table>
 </div>
 </div>
+<script>
+document.getElementById('run-columns-open').addEventListener('click', () => {
+  document.querySelector('.run-actions').open = false;
+  document.getElementById('run-columns').showModal();
+});
+</script>
 </body>
 </html>

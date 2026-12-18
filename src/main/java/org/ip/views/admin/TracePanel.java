@@ -76,6 +76,17 @@ final class TracePanel extends VerticalLayout {
     private java.time.Instant periodTo;
     private String exactId;
     private TraceActions administration;
+    private SessionTraceTarget sessionTarget;
+    private VerticalLayout generalControls;
+    private boolean detailsOpen;
+    boolean detailsOpen() { return detailsOpen; }
+    void sessionTarget(SessionTraceTarget target) {
+        sessionTarget=java.util.Objects.requireNonNull(target);
+        generalControls.setVisible(false); master.getGrid().deselectAll(); clearDetail(); master.refreshAll();
+    }
+    void refreshPreservingPosition(java.time.Instant from, java.time.Instant to) {
+        var restore=returnPoint(); setPeriod(from,to,exactId); restore.run();
+    }
 
     TracePanel(JournalQueryService journal, JournalSearchService search, TraceService traceService) {
         this(journal, search, traceService, null);
@@ -96,6 +107,7 @@ final class TracePanel extends VerticalLayout {
         master.setCompact(true);
         configureMaster();
         master.build();
+        master.getGrid().getColumnByKey("traceId").setVisible(false);
         master.getGrid().setSelectionMode(Grid.SelectionMode.SINGLE);
         DiagnosticsViewport.track(master.getGrid(),v->{state.viewport(DiagnosticsState.ListId.TRACE,v);remember();});
         master.getGrid().addSortListener(e->remember());
@@ -112,8 +124,9 @@ final class TracePanel extends VerticalLayout {
         registryHealth.getElement().setAttribute("role", "status");
         registryHealth.getStyle().set("color", "var(--lumo-secondary-text-color)");
         purgeStatus.getElement().setAttribute("role", "status");
-        VerticalLayout masterLayout = new VerticalLayout(buildControls(), windowStatus, startUnavailable,
-                healthOrigin, health, registryHealth, purgeStatus, master);
+        generalControls=new VerticalLayout(buildControls(),windowStatus,startUnavailable,healthOrigin,health,registryHealth,purgeStatus);
+        generalControls.setPadding(false); generalControls.setSpacing(false);
+        VerticalLayout masterLayout = new VerticalLayout(generalControls, master);
         masterLayout.setPadding(false);
         masterLayout.setSpacing(false);
         masterLayout.setSizeFull();
@@ -142,6 +155,7 @@ final class TracePanel extends VerticalLayout {
 
     private Specification<OperationLogEntity> periodSpecification(Specification<OperationLogEntity> spec) {
         var result = spec.and(JournalSearchService.startedAtGte(periodFrom));
+        if (sessionTarget != null) result=result.and((root,q,cb) -> cb.equal(root.get("sessionId"),sessionTarget.sessionKey().toString()));
         if(periodTo!=null)result=result.and((root,q,cb)->cb.lessThan(root.get("startedAt"),periodTo));
         if (exactId != null) {
             result = result.and((root, query, cb) -> cb.or(cb.equal(root.get("operationId"), exactId),
@@ -223,18 +237,20 @@ final class TracePanel extends VerticalLayout {
         trace.setReadOnly(true); trace.setWidthFull(); trace.setValue(TelemetryUi.fullTrace(row.getTraceId()));
         Button copy = new Button("Копировать Trace ID", e -> TelemetryUi.copyText(row.getTraceId()));
         copy.setEnabled(row.getTraceId() != null && !row.getTraceId().isBlank());
-        HorizontalLayout actions = new HorizontalLayout(new Button("Открыть дерево", e -> openTrace(row.getId())), copy);
+        HorizontalLayout actions = new HorizontalLayout(new Button("Открыть дерево", e -> openTrace(row.getId())));
         actions.setWrap(true);
         actions.setAlignItems(FlexComponent.Alignment.CENTER);
         HorizontalLayout downloads = new HorizontalLayout(downloadLink(row.getId(), false), downloadLink(row.getId(), true));
         downloads.setWrap(true);
-        detailContainer.add(trace, actions, downloads);
+        var technical=new com.vaadin.flow.component.details.Details("Технические сведения",trace,copy); technical.setWidthFull();
+        detailContainer.add(actions, downloads,technical);
     }
 
     private void openTrace(long id) {
         if (operations != null) {
             Runnable back=returnPoint();var opened=OperationDetailsView.openEvent(operations, id, n1Threshold, TracePanel.actionsContext(journal,traceService));
-            if(opened.isPresent())opened.get().addOpenedChangeListener(e->{if(!e.isOpened())back.run();});else back.run();
+            if(opened.isPresent()) { detailsOpen=true; opened.get().addOpenedChangeListener(e->{if(!e.isOpened()){detailsOpen=false;back.run();}}); }
+            else back.run();
             return;
         }
         String payload = journal.tracePayloadById(id);
@@ -328,6 +344,9 @@ final class TracePanel extends VerticalLayout {
         if (traceService == null) {
             return;
         }
+        if (traceService.addressedTracingEnabled()) {
+            Notification.show("Управление TRACE доступно в карточке сеанса на вкладке «Сейчас в системе»."); return;
+        }
         String user = UserContext.defaultInstance().currentUsername();
         try {
         if (personalWindowOpen) {
@@ -362,6 +381,11 @@ final class TracePanel extends VerticalLayout {
         startUnavailable.setVisible(!unavailable.isEmpty());
         toggleButton.setEnabled(personalWindowOpen || unavailable.isEmpty());
         minutes.setEnabled(!personalWindowOpen && unavailable.isEmpty());
+        if (traceService != null && traceService.addressedTracingEnabled()) {
+            toggleButton.setEnabled(false); minutes.setEnabled(false);
+            startUnavailable.setText("Управление TRACE — в карточке сеанса на вкладке «Сейчас в системе».");
+            startUnavailable.setVisible(true);
+        }
 
         if (traceService == null) {
             windowStatus.setText("Состояние окна TRACE недоступно.");

@@ -13,6 +13,16 @@ public interface OperationJournal {
     /** Resolve the persisted event's operation/origin; prefer that event's original payload when present. */
     Optional<Details> detailsForEvent(long eventId, Pageable eventsPage);
 
+    /** One latest TRACE header for this exact login/window. Does not read payload or count the journal. */
+    default Optional<SavedTrace> findTrace(java.util.UUID sessionKey, java.util.UUID windowId) {
+        throw new UnsupportedOperationException("Addressed TRACE lookup is unavailable");
+    }
+    /** Recheck event ownership before reading its original payload; never substitute another event's tree. */
+    default Optional<Details> traceDetails(java.util.UUID sessionKey, java.util.UUID windowId, long eventId, Pageable eventsPage) {
+        throw new UnsupportedOperationException("Addressed TRACE details are unavailable");
+    }
+    record SavedTrace(long eventId, Instant startedAt, String operation, Double durationMs) { }
+
     /** Locate a stable operation key in the same filtered, deterministically ordered server result. */
     default Optional<Position> locate(Filter filter, Sort sort, Key key) {
         throw new UnsupportedOperationException("Operation positions are unavailable in this implementation");
@@ -33,11 +43,26 @@ public interface OperationJournal {
     enum Outcome { OK, SLOW, WARNING, ERROR, DENIED }
     enum Mode { ACTIONS_AND_PROBLEMS, ALL }
 
+    /** Exact persisted identity, without case folding, substring matching or trimming. */
+    record Scope(String user, String sessionKey, String instanceId, String runId, String operationId) {
+        public Scope {
+            if (user == null && sessionKey == null && instanceId == null && runId == null && operationId == null)
+                throw new IllegalArgumentException("Empty journal scope");
+            for (String value : new String[]{user, sessionKey, instanceId, runId, operationId})
+                if (value != null && value.isBlank()) throw new IllegalArgumentException("Blank journal identity");
+        }
+    }
+
     /** Text filters match the same evidence row; outcome and duration refer to the whole operation.
      * Period/exact identifiers select matching evidence; the result retains all available related events. */
     record Filter(Instant from, Instant to, Mode mode, String text, String category, String user,
                   String operation, String entity, Outcome outcome, Long minDurationMs,
-                  boolean n1Only, String exactId, String traceId) {
+                  boolean n1Only, String exactId, String traceId, Scope scope) {
+        public Filter(Instant from, Instant to, Mode mode, String text, String category, String user,
+                      String operation, String entity, Outcome outcome, Long minDurationMs,
+                      boolean n1Only, String exactId, String traceId) {
+            this(from, to, mode, text, category, user, operation, entity, outcome, minDurationMs, n1Only, exactId, traceId, null);
+        }
         public Filter {
             if (from != null && to != null && !from.isBefore(to)) throw new IllegalArgumentException("Empty period");
             if (minDurationMs != null && minDurationMs < 0) throw new IllegalArgumentException("Negative duration");

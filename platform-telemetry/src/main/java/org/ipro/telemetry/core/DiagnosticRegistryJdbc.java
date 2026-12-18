@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.ipro.telemetry.api.TraceService.TraceWindow;
+import org.ipro.telemetry.api.RegistryReader;
 
 /**
  * JDBC operations shared by the PostgreSQL and H2 registry adapters.
@@ -48,13 +49,16 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
     private static final String INSTANCE_PAGE = "SELECT " + INSTANCE_COLUMNS + """
             FROM diag_instance ORDER BY run_id OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
             """;
-    private static final String SESSION_PAGE = "SELECT " + SESSION_COLUMNS + """
-            FROM diag_session WHERE run_id = ? ORDER BY session_key OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
-            """;
     private static final String ACTIVE_SESSION_KEYS = """
-            SELECT session_key FROM diag_session WHERE run_id = ? AND state = 'ACTIVE'
+            SELECT session_key FROM diag_session WHERE run_id = ? AND state IN ('ACTIVE','CLOSING')
             """;
     private static final String KEY_PAGE_END = " ORDER BY session_key FETCH FIRST ? ROWS ONLY";
+    private static final String RETAINED_SESSION_TIME = """
+            CASE WHEN s.state = 'ENDED' THEN s.state_changed_at
+                 ELSE COALESCE(s.published_at, s.state_changed_at) END
+            """;
+    private static final String RETAINED_SESSION_FILTER = RETAINED_SESSION_TIME + " >= ? AND "
+            + RETAINED_SESSION_TIME + " < ?";
     private static final String EXPIRED_SESSION = """
             state_changed_at < ? AND (state = 'ENDED' OR EXISTS (
                 SELECT 1 FROM diag_instance i WHERE i.run_id = diag_session.run_id AND i.heartbeat_at < ?))
@@ -70,14 +74,43 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
     private final String instanceInsert;
     private final String sessionInsert;
     private final boolean duplicateKeyAbortsTransaction;
+    private final boolean traceApplications;
+    private final String sessionColumns;
 
     DiagnosticRegistryJdbc(String instanceConflictClause, String sessionConflictClause,
                            boolean duplicateKeyAbortsTransaction) {
+        this(instanceConflictClause, sessionConflictClause, duplicateKeyAbortsTransaction, false);
+    }
+    DiagnosticRegistryJdbc(String instanceConflictClause, String sessionConflictClause,
+                           boolean duplicateKeyAbortsTransaction, boolean traceApplications) {
         instanceInsert = "INSERT INTO diag_instance (" + INSTANCE_COLUMNS + ") "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " + instanceConflictClause;
         sessionInsert = "INSERT INTO diag_session (" + SESSION_COLUMNS + ") "
                 + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " + sessionConflictClause;
         this.duplicateKeyAbortsTransaction = duplicateKeyAbortsTransaction;
+        this.traceApplications = traceApplications;
+        this.sessionColumns = SESSION_COLUMNS + (traceApplications ? ", applied_trace_window_id, applied_trace_until, trace_applied_at" : "");
+    }
+
+    @Override public void publishTraceApplications(Connection connection, int timeout, List<SessionSnapshot> snapshots) throws SQLException {
+        if (!traceApplications) throw new IllegalStateException("TRACE application schema is disabled");
+        if (snapshots.isEmpty()) return;
+        try (var update = connection.prepareStatement("""
+                UPDATE diag_session SET applied_trace_window_id=?,applied_trace_until=?,trace_applied_at=?
+                WHERE session_key=? AND run_id=? AND user_id=? AND snapshot_version=? AND state='ACTIVE'
+                """)) {
+            update.setQueryTimeout(timeout);
+            for (var snapshot : snapshots) {
+                bindValues(update, new Object[]{snapshot.appliedTraceWindowId(), utc(snapshot.appliedTraceUntil()),
+                        utc(snapshot.traceAppliedAt()), snapshot.sessionKey(), snapshot.runId(), snapshot.userId(), snapshot.version()});
+                update.addBatch();
+            }
+            for (int changed : update.executeBatch()) {
+                if (changed < 0 && changed != Statement.SUCCESS_NO_INFO || changed > 1)
+                    throw new SQLException("TRACE application batch failed");
+                // Zero = fenced/ended row; SUCCESS_NO_INFO is safe for this idempotent UPDATE, no INSERT required.
+            }
+        }
     }
 
     @Override
@@ -107,11 +140,7 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
         if (!owner.equals(List.of(InstanceState.UP.name()))) {
             return false;
         }
-        String previousStates = switch (snapshot.state()) {
-            case ACTIVE -> "'ACTIVE'";
-            case REVOKED -> "'ACTIVE', 'REVOKED'";
-            case CLOSING, ENDED -> "'ACTIVE', 'REVOKED', 'CLOSING'";
-        };
+        String previousStates = previousStates(snapshot.state());
         var now = utc(dbTime);
         return publish(connection, timeout, SESSION_UPDATE.formatted(previousStates), sessionUpdate(snapshot, now),
                 sessionInsert, sessionInsert(snapshot, now));
@@ -120,10 +149,21 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
     @Override
     public void publishActiveSessions(Connection connection, int timeout, List<SessionSnapshot> snapshots, Instant dbTime)
             throws SQLException {
+        for (var state : SessionState.values()) {
+            var group = snapshots.stream().filter(snapshot -> snapshot.state() == state).toList();
+            publishSessionGroup(connection, timeout, group, dbTime, previousStates(state));
+        }
+    }
+
+    private static String previousStates(SessionState state) {
+        return state == SessionState.ACTIVE ? "'ACTIVE'" : "'ACTIVE','CLOSING'";
+    }
+    private void publishSessionGroup(Connection connection, int timeout, List<SessionSnapshot> snapshots, Instant dbTime,
+                                     String previousStates) throws SQLException {
         if (snapshots.isEmpty()) return;
         var now = utc(dbTime);
         int[] updated;
-        try (var statement = connection.prepareStatement(SESSION_UPDATE.formatted("'ACTIVE'"))) {
+        try (var statement = connection.prepareStatement(SESSION_UPDATE.formatted(previousStates))) {
             statement.setQueryTimeout(timeout);
             for (SessionSnapshot snapshot : snapshots) {
                 bindValues(statement, sessionUpdate(snapshot, now));
@@ -135,7 +175,8 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
             if (updated[index] == Statement.EXECUTE_FAILED) {
                 throw new SQLException("Registry session batch failed");
             }
-            if (updated[index] <= 0) {
+            if (updated[index] == 0 || updated[index] == Statement.SUCCESS_NO_INFO) {
+                // SUCCESS_NO_INFO may also mean zero affected rows. An idempotent INSERT is still required.
                 // The same owner is already locked. A conflict belongs to an existing fenced row.
                 insertIfAbsent(connection, timeout, sessionInsert, sessionInsert(snapshots.get(index), now));
             }
@@ -161,8 +202,8 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
         parameters.addAll(keys);
         execute(connection, timeout, """
                 UPDATE diag_session SET state = 'ENDED', state_changed_at = ?,
-                    end_reason = 'SESSION_CLOSED', snapshot_version = ?
-                WHERE run_id = ? AND state = 'ACTIVE' AND snapshot_version < ? AND session_key IN (
+                    end_reason = CASE WHEN state='CLOSING' THEN COALESCE(end_reason,'REVOKED') ELSE 'SESSION_CLOSED' END, snapshot_version = ?
+                WHERE run_id = ? AND state IN ('ACTIVE','CLOSING') AND snapshot_version < ? AND session_key IN (
                 """ + placeholders(keys.size()) + ")", parameters.toArray());
     }
 
@@ -216,7 +257,11 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
 
     @Override
     public List<InstanceRow> readInstances(Connection connection, int timeout, int offset, int limit) throws SQLException {
-        return query(connection, timeout, INSTANCE_PAGE, row -> new InstanceRow(
+        return query(connection, timeout, INSTANCE_PAGE, DiagnosticRegistryJdbc::instanceRow, offset, limit);
+    }
+
+    private static InstanceRow instanceRow(ResultSet row) throws SQLException {
+        return new InstanceRow(
                 new InstanceSnapshot(row.getObject("run_id", UUID.class), row.getString("instance_id"),
                         TelemetryRunIdentity.Kind.valueOf(row.getString("kind")), row.getString("computer"),
                         row.getLong("pid"), row.getObject("port", Integer.class), row.getString("build"),
@@ -225,20 +270,61 @@ final class DiagnosticRegistryJdbc implements DiagnosticRegistry {
                         row.getLong("dropped_events"), row.getLong("write_errors"),
                         row.getObject("clock_age_ms", Long.class), row.getLong("snapshot_version"),
                         row.getObject("running_count", Integer.class), row.getString("operation_details")),
-                instant(row, "registered_at"), instant(row, "heartbeat_at"), instant(row, "ended_at")), offset, limit);
+                instant(row, "registered_at"), instant(row, "heartbeat_at"), instant(row, "ended_at"));
     }
 
     @Override
     public List<SessionRow> readSessions(Connection connection, int timeout, UUID runId, int offset, int limit)
             throws SQLException {
-        return query(connection, timeout, SESSION_PAGE, row -> new SessionRow(
+        return query(connection, timeout, "SELECT " + sessionColumns + " FROM diag_session WHERE run_id = ? ORDER BY session_key OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                this::sessionRow, runId, offset, limit);
+    }
+
+    private SessionRow sessionRow(ResultSet row) throws SQLException {
+        return new SessionRow(
                 new SessionSnapshot(row.getObject("session_key", UUID.class), row.getObject("run_id", UUID.class),
                         row.getString("user_id"), instant(row, "login_at"), instant(row, "last_action_at"),
                         instant(row, "last_browser_at"), row.getString("active_form"), row.getInt("running_count"),
                         row.getString("operation_details"), row.getObject("slow_count_15m", Integer.class),
-                        row.getObject("error_count_15m", Integer.class), SessionState.valueOf(row.getString("state")),
-                        row.getString("end_reason"), row.getLong("snapshot_version")),
-                instant(row, "state_changed_at"), instant(row, "published_at")), runId, offset, limit);
+                        row.getObject("error_count_15m", Integer.class),
+                        "REVOKED".equals(row.getString("state")) ? SessionState.CLOSING : SessionState.valueOf(row.getString("state")),
+                        row.getString("end_reason"), row.getLong("snapshot_version"),
+                        traceApplications ? row.getObject("applied_trace_window_id", UUID.class) : null,
+                        traceApplications ? instant(row, "applied_trace_until") : null,
+                        traceApplications ? instant(row, "trace_applied_at") : null),
+                instant(row, "state_changed_at"), instant(row, "published_at"));
+    }
+
+    @Override
+    public List<InstanceRow> readSnapshotInstances(Connection connection, int timeout, RegistryReader.Request request,
+                                                 Instant cutoff, int limit) throws SQLException {
+        String prefix = "SELECT " + INSTANCE_COLUMNS + " FROM diag_instance i WHERE ";
+        String end = " ORDER BY i.run_id FETCH FIRST ? ROWS ONLY";
+        return switch (request.mode()) {
+            case CURRENT -> query(connection, timeout, prefix + "i.state = 'UP' AND i.heartbeat_at >= ?" + end,
+                    DiagnosticRegistryJdbc::instanceRow, utc(cutoff), limit);
+            case RETAINED -> query(connection, timeout, prefix + """
+                    (i.heartbeat_at >= ? AND i.heartbeat_at < ?) OR EXISTS (
+                        SELECT 1 FROM diag_session s WHERE s.run_id = i.run_id AND
+                    """ + RETAINED_SESSION_FILTER + ")" + end, DiagnosticRegistryJdbc::instanceRow,
+                    utc(request.from()), utc(request.to()), utc(request.from()), utc(request.to()), limit);
+        };
+    }
+
+    @Override
+    public List<SessionRow> readSnapshotSessions(Connection connection, int timeout, RegistryReader.Request request,
+                                               Instant cutoff, int limit) throws SQLException {
+        String prefix = "SELECT " + sessionColumns + " FROM diag_session s WHERE ";
+        String end = " ORDER BY s.session_key FETCH FIRST ? ROWS ONLY";
+        return switch (request.mode()) {
+            case CURRENT -> query(connection, timeout, prefix + """
+                    s.state <> 'ENDED' AND COALESCE(s.published_at, s.state_changed_at) >= ?
+                    AND EXISTS (SELECT 1 FROM diag_instance i
+                        WHERE i.run_id = s.run_id AND i.state = 'UP' AND i.heartbeat_at >= ?)
+                    """ + end, this::sessionRow, utc(cutoff), utc(cutoff), limit);
+            case RETAINED -> query(connection, timeout, prefix + RETAINED_SESSION_FILTER + end,
+                    this::sessionRow, utc(request.from()), utc(request.to()), limit);
+        };
     }
 
     @Override

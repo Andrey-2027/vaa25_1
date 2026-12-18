@@ -53,6 +53,11 @@ public final class TreeJsonRenderer {
             map.put("schemaVersion", details.schemaVersion());
             map.put("operationId", details.operationId());
             map.put("traceId", details.traceId());
+            var traceWindow = operation.getTraceWindow();
+            if (traceWindow != null) {
+                map.put("traceWindowId", traceWindow.windowId().toString());
+                map.put("traceUntil", traceWindow.traceUntil().toString());
+            }
             ErrorOccurrences.Reference occurrence = operation.occurrence();
             if (occurrence != null) {
                 map.put("occurrenceId", occurrence.occurrenceId());

@@ -1,21 +1,29 @@
 package org.ipro.telemetry.core;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.ipro.telemetry.core.DiagnosticRegistry.InstanceState.STOPPED;
 import static org.ipro.telemetry.core.DiagnosticRegistry.InstanceState.UP;
 import static org.ipro.telemetry.core.DiagnosticRegistry.SessionState.ACTIVE;
 import static org.ipro.telemetry.core.DiagnosticRegistry.SessionState.ENDED;
-import static org.ipro.telemetry.core.DiagnosticRegistry.SessionState.REVOKED;
+import static org.ipro.telemetry.core.DiagnosticRegistry.SessionState.CLOSING;
 
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.ipro.telemetry.api.TraceService.TraceWindow;
 import org.ipro.telemetry.core.DiagnosticRegistry.InstanceSnapshot;
@@ -64,6 +72,7 @@ class DiagnosticRegistryPersistenceIT {
                 assertThat(now).isBetween(Instant.now().minusSeconds(30), Instant.now().plusSeconds(30));
                 assertThat(registry.publishInstance(connection, TIMEOUT, instance(FIRST_RUN, UP, 1), now)).isTrue();
                 verifyUpgrade(connection, registry, ddl, now);
+                verifyUnknownBatchCounts(connection, registry, now);
                 verifyPublications(connection, registry, now);
                 verifyWindows(connection, registry, now);
                 verifyConcurrentInsert(source, schema, connection, registry, now);
@@ -81,6 +90,7 @@ class DiagnosticRegistryPersistenceIT {
             statement.execute("ALTER TABLE diag_instance DROP COLUMN running_count");
             statement.execute("ALTER TABLE diag_instance DROP COLUMN operation_details");
             statement.execute("ALTER TABLE diag_session DROP COLUMN published_at");
+            statement.execute("ALTER TABLE diag_session ALTER COLUMN login_at SET NOT NULL");
         }
         ScriptUtils.executeSqlScript(connection, ddl);
         ScriptUtils.executeSqlScript(connection, ddl);
@@ -91,13 +101,101 @@ class DiagnosticRegistryPersistenceIT {
         assertThat(session.publishedAt()).isNull();
     }
 
+    private void verifyUnknownBatchCounts(Connection connection, DiagnosticRegistry registry, Instant now) throws Exception {
+        UUID key = new UUID(0, 90);
+        var inserts = new AtomicInteger();
+        Connection unknown = batchCounts(connection, Statement.SUCCESS_NO_INFO, inserts);
+        connection.setAutoCommit(false);
+        try {
+            lockOwner(connection);
+            registry.publishActiveSessions(unknown, TIMEOUT, List.of(batchSession(key, ACTIVE, 1)), now);
+            connection.commit();
+            var inserted = batchRow(connection, registry, key);
+            assertThat(inserted.loginAt()).isNull();
+            assertThat(inserted.operationDetails()).contains("\"action\":true");
+
+            lockOwner(connection);
+            registry.publishActiveSessions(unknown, TIMEOUT, List.of(batchSession(key, ACTIVE, 2)), now.plusSeconds(1));
+            connection.commit();
+            assertThat(batchRow(connection, registry, key).version()).isEqualTo(2);
+
+            lockOwner(connection);
+            Connection failed = batchCounts(connection, Statement.EXECUTE_FAILED, new AtomicInteger());
+            assertThatThrownBy(() -> registry.publishActiveSessions(failed, TIMEOUT,
+                    List.of(batchSession(key, ACTIVE, 3)), now.plusSeconds(2)))
+                    .isInstanceOf(SQLException.class).hasMessageContaining("batch failed");
+            connection.rollback();
+            assertThat(batchRow(connection, registry, key).version()).isEqualTo(2);
+
+            assertThat(registry.publishSession(connection, TIMEOUT, batchSession(key, ENDED, 3), now.plusSeconds(3))).isTrue();
+            connection.commit();
+            lockOwner(connection);
+            registry.publishActiveSessions(unknown, TIMEOUT, List.of(batchSession(key, ACTIVE, 4)), now.plusSeconds(4));
+            connection.commit();
+            assertThat(batchRow(connection, registry, key).state()).isEqualTo(ENDED);
+            assertThat(batchRow(connection, registry, key).version()).isEqualTo(3);
+            assertThat(inserts).hasValue(3);
+        } finally {
+            connection.rollback();
+            connection.setAutoCommit(true);
+            try (var delete = connection.prepareStatement("DELETE FROM diag_session WHERE session_key = ?")) {
+                delete.setObject(1, key);
+                delete.executeUpdate();
+            }
+        }
+    }
+
+    private static SessionSnapshot batchSession(UUID key, SessionState state, long version) {
+        return new SessionSnapshot(key, FIRST_RUN, "alice", null, null, null, null, 0,
+                "{\"schemaVersion\":2,\"observed\":{\"action\":true,\"browser\":false}}",
+                null, null, state, state == ENDED ? "SESSION_CLOSED" : null, version);
+    }
+
+    private static SessionSnapshot batchRow(Connection connection, DiagnosticRegistry registry, UUID key) throws SQLException {
+        return registry.readSessions(connection, TIMEOUT, FIRST_RUN, 0, 100).stream()
+                .map(DiagnosticRegistry.SessionRow::snapshot).filter(row -> row.sessionKey().equals(key))
+                .findFirst().orElseThrow();
+    }
+
+    private static void lockOwner(Connection connection) throws SQLException {
+        try (var lock = connection.prepareStatement("SELECT run_id FROM diag_instance WHERE run_id = ? FOR UPDATE")) {
+            lock.setObject(1, FIRST_RUN);
+            try (var result = lock.executeQuery()) { assertThat(result.next()).isTrue(); }
+        }
+    }
+
+    private static Connection batchCounts(Connection original, int forcedCount, AtomicInteger inserts) {
+        return (Connection) Proxy.newProxyInstance(DiagnosticRegistryPersistenceIT.class.getClassLoader(),
+                new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    Object answer = invoke(method, original, args);
+                    if (method.getName().equals("prepareStatement") && args[0] instanceof String sql) {
+                        if (sql.startsWith("INSERT INTO diag_session")) inserts.incrementAndGet();
+                        if (sql.startsWith("UPDATE diag_session")) {
+                            var statement = (PreparedStatement) answer;
+                            return Proxy.newProxyInstance(DiagnosticRegistryPersistenceIT.class.getClassLoader(),
+                                    new Class<?>[] {PreparedStatement.class}, (ignored, call, values) -> {
+                                        Object value = invoke(call, statement, values);
+                                        if (call.getName().equals("executeBatch")) java.util.Arrays.fill((int[]) value, forcedCount);
+                                        return value;
+                                    });
+                        }
+                    }
+                    return answer;
+                });
+    }
+
+    private static Object invoke(Method method, Object target, Object[] args) throws Throwable {
+        try { return method.invoke(target, args); }
+        catch (InvocationTargetException failure) { throw failure.getCause(); }
+    }
+
     private void verifyPublications(Connection connection, DiagnosticRegistry registry, Instant now)
             throws SQLException {
         var later = now.plusSeconds(2);
         assertThat(registry.publishSession(connection, TIMEOUT, session(SECOND_RUN, ACTIVE, 1, now), now)).isFalse();
-        assertThat(registry.publishSession(connection, TIMEOUT, session(FIRST_RUN, REVOKED, 2, now), later)).isTrue();
+        assertThat(registry.publishSession(connection, TIMEOUT, session(FIRST_RUN, CLOSING, 2, now), later)).isTrue();
         assertThat(registry.publishSession(connection, TIMEOUT, session(FIRST_RUN, ACTIVE, 3, now), later)).isFalse();
-        assertThat(registry.publishSession(connection, TIMEOUT, session(FIRST_RUN, REVOKED, 4, now),
+        assertThat(registry.publishSession(connection, TIMEOUT, session(FIRST_RUN, CLOSING, 4, now),
                 later.plusSeconds(1))).isTrue();
         var revoked = registry.readSessions(connection, TIMEOUT, FIRST_RUN, 0, 1).getFirst();
         assertThat(revoked.stateChangedAt()).isEqualTo(later);

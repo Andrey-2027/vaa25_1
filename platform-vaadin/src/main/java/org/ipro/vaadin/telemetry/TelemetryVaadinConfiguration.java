@@ -67,4 +67,11 @@ public class TelemetryVaadinConfiguration {
     TelemetryVaadinInitListener telemetryVaadinInitListener(ObjectProvider<LocalPresenceRegistry> presence) {
         return new TelemetryVaadinInitListener(presence.getIfAvailable());
     }
+
+    @Bean
+    @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination", name="enabled", havingValue="true")
+    org.ipro.telemetry.api.SessionTerminator sessionTerminator(org.ipro.telemetry.core.HttpSessionTargets targets,
+            LocalPresenceRegistry presence, org.ipro.telemetry.core.TelemetryRunIdentity identity) {
+        return new VaadinSessionTerminator(targets, presence, identity);
+    }
 }

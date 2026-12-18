@@ -40,7 +40,7 @@ final class DiagnosticsNames {
             case "selftest:" -> "Самопроверка";
             default -> null;
         };
-        if (action != null) return action + " «" + entity(name.substring(prefix.length())) + "»";
+        if (action != null && name.startsWith(prefix)) return action + " «" + entity(name.substring(prefix.length())) + "»";
         int dot = name.lastIndexOf('.');
         if (dot > 0 && METHODS.containsKey(name.substring(dot + 1))) {
             String service = name.substring(0, dot);

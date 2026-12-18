@@ -267,11 +267,14 @@ API org.ipro.telemetry.api.ErrorDetails
 API org.ipro.telemetry.api.Measured
 API org.ipro.telemetry.api.OperationDetails
 API org.ipro.telemetry.api.OperationJournal
+API org.ipro.telemetry.api.OperationJournal.SavedTrace
 API org.ipro.telemetry.api.FieldHistory
 API org.ipro.telemetry.api.FieldHistoryDetails
 API org.ipro.telemetry.api.FieldHistoryDetailsReader
 API org.ipro.form.DialogForm
 API org.ipro.telemetry.api.RegistryHealth
+API org.ipro.telemetry.api.RegistryReader
+API org.ipro.telemetry.api.RegistryOperations
 API org.ipro.telemetry.api.SessionKeys
 API org.ipro.telemetry.api.OperationDetailsReader
 API org.ipro.telemetry.api.OperationTimeline
@@ -279,6 +282,12 @@ API org.ipro.telemetry.api.ServiceTimeline
 API org.ipro.telemetry.api.TraceService
 API org.ipro.telemetry.api.TraceService.StartAvailability
 API org.ipro.telemetry.api.TraceService.StartUnavailableException
+API org.ipro.telemetry.api.TraceService.Scope
+API org.ipro.telemetry.api.TraceService.ScopeType
+API org.ipro.telemetry.api.TraceService.Window
+API org.ipro.telemetry.api.TraceService.WindowConflictException
+API org.ipro.telemetry.api.TraceService.WindowChange
+API org.ipro.telemetry.api.TraceService.AuditUnavailableException
 API org.ipro.telemetry.api.UserContext
 # C5.8e: шов владельца свойства, которое generic-запись не переносит. Приложение его реализует
 # (`UserPasswordChangePolicy`), поэтому роль SPI, а не API: платформа определяет форму вопроса,

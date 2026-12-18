@@ -164,6 +164,15 @@ class DbClockTest {
         var lease = new RetentionJobLease(new JdbcTemplate(dataSource), "run", 60, clock);
         assertThatThrownBy(() -> lease.tryAcquire(RetentionPurgeJob.TRACE))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+        var dialect = clock.dialect();
+        assertThatThrownBy(dialect::requireTraceWindows)
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+        assertThatThrownBy(dialect::requireSessionCommands)
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+        assertThatThrownBy(dialect::traceEvidenceIdentity)
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(product);
+        assertThatThrownBy(() -> dialect.requireRegistry(true))
+                .isInstanceOf(SQLException.class).hasMessageContaining(product);
         verify(dataSource).getConnection();
         verify(metadata).getDatabaseProductName();
         verify(statement, never()).executeQuery(anyString());

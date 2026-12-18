@@ -23,7 +23,16 @@ public record TelemetryEvent(
         boolean n1,
         String errorMessage,
         String payload,
-        UUID sessionKey) {
+        UUID sessionKey,
+        UUID traceWindowId,
+        Instant traceUntil) {
+
+    public TelemetryEvent(EventType type, String level, Instant startedAt, Long durationMs, String traceId,
+                          String userId, String sessionId, String operation, String entity, String entityId,
+                          Integer sqlCount, Long sqlTotalMs, boolean n1, String errorMessage, String payload, UUID sessionKey) {
+        this(type, level, startedAt, durationMs, traceId, userId, sessionId, operation, entity, entityId,
+                sqlCount, sqlTotalMs, n1, errorMessage, payload, sessionKey, null, null);
+    }
 
     /** Совместимость с потребителями исторического поля sessionId. */
     public TelemetryEvent(EventType type, String level, Instant startedAt, Long durationMs, String traceId,

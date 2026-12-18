@@ -419,6 +419,7 @@ INTERNAL org.ipro.form.builtin.ListFormJpaFilterGrid
 INTERNAL org.ipro.form.link.ListViewStateToken
 INTERNAL org.ipro.vaadin.telemetry.TelemetryErrorHandler
 INTERNAL org.ipro.vaadin.telemetry.TelemetryVaadinConfiguration
+INTERNAL org.ipro.vaadin.telemetry.VaadinSessionTerminator
 INTERNAL org.ipro.vaadin.telemetry.TelemetryVaadinInitListener
 INTERNAL org.ipro.form.FieldRenderer
 INTERNAL org.ipro.form.FilterGridMoreMenu
@@ -467,7 +468,7 @@ INTERNAL org.ipro.form.registry.SelectionFilter
 INTERNAL org.ipro.vaadin.explorer.config.EntityExplorerAutoConfiguration
 INTERNAL org.ipro.vaadin.search.config.GlobalSearchVaadinAutoConfiguration
 
-# ---- test-usage overlay (27)
+# ---- test-usage overlay (28)
 # AF6 stage 2: test-only card exercises the real nested-list factory and read boundary.
 test-usage org.ipro.form.registry.EmbeddedListFactory org/ip/form/EmbeddedListRuntimeIT.java org/ip/form/ItemFormConstructionTest.java
 # AF5.3: compare the generic renderer with the new remaining-fields node.
@@ -540,6 +541,7 @@ test-usage org.ipro.vaadin.search.GlobalSearchNavigationAdapter org/ip/vaadin/se
 # R1 diagnostics review: real UI error/denial producers through the durable sink and operation journal.
 test-usage org.ipro.vaadin.telemetry.TelemetryErrorHandler org/ipro/PlatformVaadinModuleTest.java org/ipro/telemetry/core/DiagnosticsReviewRegressionIT.java
 test-usage org.ipro.vaadin.telemetry.TelemetryVaadinInitListener org/ipro/PlatformVaadinWiringIT.java
+test-usage org.ipro.vaadin.telemetry.VaadinSessionTerminator org/ipro/telemetry/core/SessionClosingProcessesIT.java org/ipro/telemetry/core/VaadinSessionClosingIT.java
 
 
 # CM5: source-reader integration fixtures exercise the actual collector without copying it.

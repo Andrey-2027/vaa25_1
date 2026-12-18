@@ -50,10 +50,12 @@ final class TraceActions extends VerticalLayout {
         var controls=new HorizontalLayout(user,all,minutes,start);controls.setWrap(true);controls.setAlignItems(Alignment.END);
         var active=new HorizontalLayout(windows,stop,new Button("Обновить состояние TRACE",e->refresh()));
         active.setWidthFull();active.setWrap(true);active.setAlignItems(Alignment.END);active.setFlexGrow(1,windows);
+        controls.setVisible(!addressed()); active.setVisible(!addressed());
         for(var span:List.of(status,health,message)){span.getElement().setAttribute("role","status");span.getStyle().set("white-space","pre-wrap").set("overflow-wrap","anywhere");}
-        add(new Span("Управление через текущий экземпляр приложения. Межэкземплярная доставка и подтверждения в этом окне не отображаются."),
+        add(new Span(addressed() ? "Управление TRACE доступно в карточке сеанса на вкладке «Сейчас в системе»."
+                        : "Управление через текущий экземпляр приложения. Межэкземплярная доставка и подтверждения в этом окне не отображаются."),
                 new Span("Подробный сбор влияет на производительность. Окно ограничено по времени; открытое окно не подтверждает сохранение трассы."),controls);
-        if(operationUser!=null&&!operationUser.isBlank())add(quick);
+        if(operationUser!=null&&!operationUser.isBlank()&&!addressed())add(quick);
         add(active,status,health,message);
         if(sourceId!=null&&context.source()!=null){
             try {
@@ -68,11 +70,13 @@ final class TraceActions extends VerticalLayout {
         refresh();
     }
     private void start(String target,int duration) {
+        if (addressed()) { message.setText("Адресное управление TRACE доступно в карточке сеанса на вкладке «Сейчас в системе»."); return; }
         if(target==null||target.isBlank()){message.setText("Укажите пользователя TRACE.");return;}
         act(()->{if(TraceService.ALL_USERS.equals(target))context.trace().startTraceForAll(duration);else context.trace().startTrace(target,duration);},
                 "Окно TRACE открыто: "+label(target)+" · "+duration+" мин. Это не подтверждает сохранение трассы.");
     }
     private void act(Runnable action,String success) {
+        if (addressed()) { message.setText("Используйте карточку сеанса на вкладке «Сейчас в системе»: там проверяются адрес, окно и аудит."); return; }
         if(context.trace()==null){message.setText("Управление TRACE недоступно: телеметрия выключена.");return;}
         try{action.run();message.setText(success);}
         catch(TraceService.StartUnavailableException failure){message.setText(unavailable(failure.availability()));}
@@ -100,11 +104,13 @@ final class TraceActions extends VerticalLayout {
     private void refreshPermissions() {
         boolean available=false;
         try{available=context.trace()!=null&&context.trace().startAvailability()==TraceService.StartAvailability.AVAILABLE;}catch(RuntimeException ignored){}
-        start.setEnabled(available&&canControl(all.getValue()?TraceService.ALL_USERS:user.getValue()));
-        quick.setEnabled(available&&canControl(operationUser));
+        start.setEnabled(!addressed()&&available&&canControl(all.getValue()?TraceService.ALL_USERS:user.getValue()));
+        quick.setEnabled(!addressed()&&available&&canControl(operationUser));
         all.setEnabled(isAdmin());
-        stop.setEnabled(context.trace()!=null&&windows.getValue()!=null&&canControl(windows.getValue().userId()));
+        stop.setEnabled(!addressed()&&context.trace()!=null&&windows.getValue()!=null&&canControl(windows.getValue().userId()));
+        if (addressed()) message.setText("Адресное управление TRACE — в карточке сеанса на вкладке «Сейчас в системе».");
     }
+    private boolean addressed() { return context.trace()!=null && context.trace().addressedTracingEnabled(); }
     private static boolean isAdmin(){var a=SecurityContextHolder.getContext().getAuthentication();return authenticated()&&a.getAuthorities().stream().anyMatch(g->"ROLE_ADMIN".equals(g.getAuthority()));}
     private static boolean authenticated(){var a=SecurityContextHolder.getContext().getAuthentication();return a!=null&&a.isAuthenticated()&&!(a instanceof AnonymousAuthenticationToken)&&!"anonymousUser".equals(a.getPrincipal());}
     private static boolean canControl(String user){return user!=null&&!user.isBlank()&&authenticated()&&(isAdmin()||!TraceService.ALL_USERS.equals(user)&&user.equals(UserContext.defaultInstance().currentUsername()));}

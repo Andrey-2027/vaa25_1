@@ -35,7 +35,6 @@ import org.springframework.jdbc.datasource.ConnectionHolder;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -58,6 +57,7 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
     private final EventSink eventSink;
     private final TraceServiceImpl traceSync;
     private final LocalPresenceRegistry presence;
+    private volatile SessionCommandExecutor sessionCommands;
     private final RetentionJobLease cleanupLease;
     private final Duration deleteAfter;
     private final AtomicBoolean cleaning = new AtomicBoolean();
@@ -146,6 +146,9 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
         schedule(cycle, ThreadLocalRandom.current().nextLong(intervalNanos), intervalNanos);
     }
 
+    /** Wired only with the enabled request gate and owner executor; no extra SQL on disabled profiles. */
+    public void setSessionCommands(SessionCommandExecutor executor) { sessionCommands = executor; }
+
     @Override
     public synchronized void stop() {
         running = false;
@@ -225,7 +228,8 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
         if (error == null) {
             clock.acceptRegistrySample(published.sample());
             if (traceSync != null) {
-                traceSync.applyRegistryWindows(published.windows(), published.sample().anchor(), published.localRevision());
+                if (traceSync.addressedTracingEnabled()) traceSync.applyAddressedWindows(published.addressedWindows(), published.sample().anchor(), published.localRevision());
+                else traceSync.applyRegistryWindows(published.windows(), published.sample().anchor(), published.localRevision());
             }
             sessionCursors = published.sessionCursors();
             latest = new ExchangeState(published.sample().dbTime(), clock.monotonicNanos(), null);
@@ -251,6 +255,9 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
         var cursors = sessionCursors;
         var sessions = state == InstanceState.UP && presence != null
                 ? presence.snapshotForPublication(cursors.localAfter(), SESSION_BATCH_SIZE) : null;
+        boolean traceApplicationsEnabled = traceSync != null && traceSync.addressedTracingEnabled();
+        var traceApplications = traceApplicationsEnabled && sessions != null ? traceSync.traceApplications(runId)
+                : Map.<UUID, AddressedTraceWindows.AppliedTrace>of();
         var operations = sessions != null && TelemetryGuard.isEnabled() ? sessions.instanceOperations() : null;
         String instanceDetails = operations == null || operations.total() == 0 ? null
                 : PayloadJson.json(Map.of("schemaVersion", 1, "running", runningDetails(operations)));
@@ -275,8 +282,10 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
             }
             var nextCursors = cursors;
             if (sessions != null) {
-                var rows = sessions.sessions().stream().map(session -> sessionRow(session, sample.anchor(), version)).toList();
+                var rows = sessions.sessions().stream().map(session -> sessionRow(session, sample, runId, version,
+                        traceApplications.get(session.session().sessionKey()))).toList();
                 registry.publishActiveSessions(connection, timeout(holder), rows, sample.dbTime());
+                if (traceApplicationsEnabled) registry.publishTraceApplications(connection, timeout(holder), rows);
                 var keys = registry.readActiveSessionKeys(connection, timeout(holder), runId, cursors.databaseAfter(),
                         SESSION_BATCH_SIZE);
                 var closed = keys.stream().filter(key -> !sessions.liveKeys().contains(key)).toList();
@@ -284,29 +293,50 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
                 nextCursors = new SessionCursors(sessions.nextAfter(),
                         keys.size() == SESSION_BATCH_SIZE ? keys.getLast() : null);
             }
-            List<TraceWindow> windows = syncWindows
+            boolean addressed = syncWindows && traceSync.addressedTracingEnabled();
+            if (state == InstanceState.STOPPED && traceSync != null && traceSync.addressedTracingEnabled())
+                traceSync.removeEndedWindows(connection, timeout(holder), runId);
+            List<TraceWindow> windows = syncWindows && !addressed
                     ? registry.readTraceWindows(connection, timeout(holder), sample.dbTime()) : List.of();
-            return new Exchange(sample, windows, revision, nextCursors);
+            var addressedWindows = addressed ? traceSync.readAddressedWindows(connection, timeout(holder), sample.dbTime(), runId) : List.<org.ipro.telemetry.api.TraceService.Window>of();
+            return new Exchange(sample, windows, revision, nextCursors, addressedWindows);
         });
     }
 
-    private SessionSnapshot sessionRow(LocalPresenceRegistry.Session session, DbClock.Anchor anchor, long version) {
+    static SessionSnapshot sessionRow(LocalPresenceRegistry.PublishedSession publication, DbClock.Sample sample,
+                                      UUID runId, long version) {
+        return sessionRow(publication, sample, runId, version, null);
+    }
+    static SessionSnapshot sessionRow(LocalPresenceRegistry.PublishedSession publication, DbClock.Sample sample,
+                                      UUID runId, long version, AddressedTraceWindows.AppliedTrace application) {
+        var session = publication.session();
         var counters = session.counters();
         var details = new HashMap<String, Object>();
-        details.put("schemaVersion", 1);
+        details.put("schemaVersion", 2);
+        details.put("observed", Map.of("action", publication.action() != null, "browser", publication.browser() != null));
         details.put("running", runningDetails(session.running()));
         var completed = session.lastCompleted();
         if (completed != null) {
             var last = new HashMap<>(operationDetails(completed.operationId(), completed.label(), completed.elapsedNanos()));
-            last.put("completedAt", anchor.at(completed.completedNanos()).toString());
+            Instant completedAt = eventTime(publication.completed(), sample);
+            last.put("completedAt", completedAt == null ? null : completedAt.toString());
             details.put("lastCompleted", last);
         }
         details.put("errorsLimited", counters.errorsLimited());
-        return new SessionSnapshot(session.sessionKey(), runId, session.user(), anchor.at(session.loginNanos()),
-                eventTime(anchor, session.lastActionNanos()), eventTime(anchor, session.lastBrowserNanos()),
+        if (publication.closure() != null) {
+            var closure = publication.closure();
+            var fields = new HashMap<String, Object>();
+            fields.put("state", closure.state()); fields.put("waitMillis", closure.waitMillis());
+            fields.put("delayed", closure.delayed()); fields.put("error", closure.error());
+            details.put("closure", fields);
+        }
+        return new SessionSnapshot(session.sessionKey(), runId, session.user(), eventTime(publication.login(), sample),
+                eventTime(publication.action(), sample), eventTime(publication.browser(), sample),
                 session.activeForm(), session.running().total(), PayloadJson.json(details),
                 counterValue(counters.slowCount15m()), counterValue(counters.errorCount15m()),
-                SessionState.ACTIVE, null, version);
+                publication.closing() ? SessionState.CLOSING : SessionState.ACTIVE, publication.closing() ? "REVOKED" : null,
+                version, application == null ? null : application.windowId(),
+                application == null ? null : application.until(), application == null ? null : eventTime(application.at(), sample));
     }
 
     private static List<Map<String, Object>> runningDetails(LocalPresenceRegistry.ActiveOperations running) {
@@ -319,8 +349,8 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
         return Map.of("operationId", operationId, "label", label, "durationMs", TimeUnit.NANOSECONDS.toMillis(elapsedNanos));
     }
 
-    private static Instant eventTime(DbClock.Anchor anchor, Long nanos) {
-        return nanos == null ? null : anchor.at(nanos);
+    private static Instant eventTime(DbClock.EventTime event, DbClock.Sample sample) {
+        return event == null ? null : event.at(sample);
     }
 
     private static Integer counterValue(Long count) {
@@ -390,9 +420,9 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
 
     private <T> T registryTransaction(RegistryWork<T> work) {
         return transaction.execute(status -> jdbc.execute((ConnectionCallback<T>) connection -> {
-            limitNetworkWait(connection);
+            RegistryConnections.limitNetworkWait(connection, transactionSeconds);
             var dialect = clock.dialect(connection);
-            var registry = dialect.requireRegistry();
+            var registry = dialect.requireRegistry(traceSync != null && traceSync.addressedTracingEnabled());
             var holder = (ConnectionHolder) TransactionSynchronizationManager.getResource(source);
             try (var scope = dialect.registryTimeouts().configure(connection, querySeconds, lockMillis, transactionSeconds)) {
                 T result = work.execute(connection, dialect, registry, holder);
@@ -408,29 +438,9 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
 
     private String capabilities(AsyncEventSink.SinkState sink) {
         return "INSTANCE_HEARTBEAT" + (sink == null ? "" : ",WRITER_COUNTERS")
-                + (traceSync == null ? "" : ",TRACE_SYNC")
-                + (presence == null ? "" : ",SESSION_PRESENCE,INSTANCE_OPERATIONS");
-    }
-
-    private void limitNetworkWait(Connection connection) throws SQLException {
-        int previous = connection.getNetworkTimeout();
-        int budget = (int) Math.min(Integer.MAX_VALUE, TimeUnit.SECONDS.toMillis(transactionSeconds));
-        if (previous > 0 && previous <= budget) {
-            return;
-        }
-        connection.setNetworkTimeout(Runnable::run, budget);
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCompletion(int status) {
-                try {
-                    if (!connection.isClosed()) {
-                        connection.setNetworkTimeout(Runnable::run, previous);
-                    }
-                } catch (SQLException failure) {
-                    LOG.warn("Could not restore connection network timeout ({})", failure.getClass().getSimpleName());
-                }
-            }
-        });
+                + (traceSync == null ? "" : ",TRACE_SYNC" + (traceSync.addressedTracingEnabled() ? ",SESSION_TRACE" : ""))
+                + (presence == null ? "" : ",SESSION_PRESENCE,INSTANCE_OPERATIONS")
+                + (sessionCommands != null && sessionCommands.isRunning() ? "," + SessionCommandsJdbc.CAPABILITY : "");
     }
 
     private static String boundedLabel(String label) {
@@ -452,7 +462,7 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
     }
 
     private record Exchange(DbClock.Sample sample, List<TraceWindow> windows, long localRevision,
-                            SessionCursors sessionCursors) { }
+                            SessionCursors sessionCursors, List<org.ipro.telemetry.api.TraceService.Window> addressedWindows) { }
 
     private record SessionCursors(UUID localAfter, UUID databaseAfter) { }
 

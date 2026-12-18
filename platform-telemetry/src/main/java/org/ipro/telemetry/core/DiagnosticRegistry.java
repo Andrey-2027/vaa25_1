@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.ipro.telemetry.api.TraceService.TraceWindow;
+import org.ipro.telemetry.api.RegistryReader;
 
 /** Internal registry contract. The caller owns the connection and transaction. */
 interface DiagnosticRegistry {
@@ -22,6 +23,8 @@ interface DiagnosticRegistry {
     void publishActiveSessions(Connection connection, int timeout, List<SessionSnapshot> snapshots, Instant dbTime)
             throws SQLException;
 
+    void publishTraceApplications(Connection connection, int timeout, List<SessionSnapshot> snapshots) throws SQLException;
+
     List<UUID> readActiveSessionKeys(Connection connection, int timeout, UUID runId, UUID after, int limit)
             throws SQLException;
 
@@ -35,6 +38,12 @@ interface DiagnosticRegistry {
     List<SessionRow> readSessions(Connection connection, int timeout, UUID runId, int offset, int limit)
             throws SQLException;
 
+    List<InstanceRow> readSnapshotInstances(Connection connection, int timeout, RegistryReader.Request request,
+                                          Instant cutoff, int limit) throws SQLException;
+
+    List<SessionRow> readSnapshotSessions(Connection connection, int timeout, RegistryReader.Request request,
+                                        Instant cutoff, int limit) throws SQLException;
+
     List<TraceWindow> readTraceWindows(Connection connection, int timeout, Instant dbTime) throws SQLException;
 
     int deleteExpiredSessions(Connection connection, int timeout, Instant cutoff, int limit) throws SQLException;
@@ -44,7 +53,7 @@ interface DiagnosticRegistry {
 
     enum InstanceState { UP, STOPPED }
 
-    enum SessionState { ACTIVE, REVOKED, CLOSING, ENDED }
+    enum SessionState { ACTIVE, CLOSING, ENDED }
 
     record InstanceSnapshot(UUID runId, String instanceId, TelemetryRunIdentity.Kind kind, String computer, long pid,
                             Integer port, String build, int protocolVersion, String capabilities, InstanceState state,
@@ -54,7 +63,14 @@ interface DiagnosticRegistry {
     record SessionSnapshot(UUID sessionKey, UUID runId, String userId, Instant loginAt, Instant lastActionAt,
                            Instant lastBrowserAt, String activeForm, int runningCount, String operationDetails,
                            Integer slowCount15m, Integer errorCount15m, SessionState state, String endReason,
-                           long version) { }
+                           long version, UUID appliedTraceWindowId, Instant appliedTraceUntil, Instant traceAppliedAt) {
+        SessionSnapshot(UUID sessionKey, UUID runId, String userId, Instant loginAt, Instant lastActionAt,
+                        Instant lastBrowserAt, String activeForm, int runningCount, String operationDetails,
+                        Integer slowCount15m, Integer errorCount15m, SessionState state, String endReason, long version) {
+            this(sessionKey, runId, userId, loginAt, lastActionAt, lastBrowserAt, activeForm, runningCount,
+                    operationDetails, slowCount15m, errorCount15m, state, endReason, version, null, null, null);
+        }
+    }
 
     record InstanceRow(InstanceSnapshot snapshot, Instant registeredAt, Instant heartbeatAt, Instant endedAt) { }
 

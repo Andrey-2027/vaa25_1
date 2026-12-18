@@ -82,6 +82,16 @@ public final class DbClock {
         return nanoTime.getAsLong();
     }
 
+    /** Captures one event using only the cached sample; never performs JDBC. */
+    EventTime eventTime() {
+        Sample sample = state.sample();
+        Instant wall = wallTime.get();
+        long nanos = nanoTime.getAsLong();
+        boolean synced = sample != null && nanos - sample.midpointNanos() < staleAfterNanos
+                && !clocksDiverged(sample.responseWall(), wall, nanos - sample.responseNanos());
+        return new EventTime(nanos, wall, synced ? sample.anchor().at(nanos) : null, synced);
+    }
+
     private Attempt refresh(Integer minutes) {
         if (!sampling.compareAndSet(false, true)) {
             return Attempt.failed("Database time sampling is already in progress");
@@ -228,6 +238,39 @@ public final class DbClock {
     }
 
     record WindowTime(Anchor anchor, Instant until) { }
+
+    /** A bounded event stamp, resolved at most once even when later samples jump. */
+    static final class EventTime {
+        private final long nanos;
+        private final Instant wall;
+        private Instant time;
+        private boolean resolved;
+
+        EventTime(long nanos, Instant wall) {
+            this(nanos, wall, null, false);
+        }
+
+        private EventTime(long nanos, Instant wall, Instant time, boolean resolved) {
+            this.nanos = nanos;
+            this.wall = wall;
+            this.time = time;
+            this.resolved = resolved;
+        }
+
+        long nanos() {
+            return nanos;
+        }
+
+        synchronized Instant at(Sample sample) {
+            long elapsed = sample.responseNanos() - nanos;
+            if (!resolved && elapsed >= 0) {
+                // Wall time detects discontinuity only; it never supplies the stored absolute time.
+                time = clocksDiverged(wall, sample.responseWall(), elapsed) ? null : sample.anchor().at(nanos);
+                resolved = true;
+            }
+            return time;
+        }
+    }
 
     record Sample(Instant dbTime, long midpointNanos, long responseNanos, Instant responseWall,
                           long roundTripNanos, long precisionNanos) {

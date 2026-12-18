@@ -57,6 +57,7 @@ public final class OperationContext {
     private final org.ipro.telemetry.api.TraceLimits traceLimits;
     private final boolean sqlSummaryEnabled;
     private final LocalPresenceRegistry presence;
+    private org.ipro.telemetry.api.TraceService traceService;
 
     public OperationContext(PerfCounterStore counterStore,
                             UserContext userContext,
@@ -98,6 +99,14 @@ public final class OperationContext {
                             LocalPresenceRegistry presence) {
         this(identity::origin, counterStore, userContext, completionHandler, frameLimit, traceLimits,
                 sqlSummaryEnabled, presence);
+    }
+
+    public OperationContext(TelemetryRunIdentity identity, PerfCounterStore counterStore, UserContext userContext,
+                            OperationCompletionHandler completionHandler, int frameLimit,
+                            org.ipro.telemetry.api.TraceLimits traceLimits, boolean sqlSummaryEnabled,
+                            LocalPresenceRegistry presence, org.ipro.telemetry.api.TraceService traceService) {
+        this(identity, counterStore, userContext, completionHandler, frameLimit, traceLimits, sqlSummaryEnabled, presence);
+        this.traceService = traceService;
     }
 
     private OperationContext(Supplier<Origin> origin, PerfCounterStore counterStore, UserContext userContext,
@@ -155,7 +164,10 @@ public final class OperationContext {
         String traceId = incomingTraceId != null ? incomingTraceId : newTraceId();
         Operation operation = new Operation(name, traceId, userContext.currentUsername(),
                 null, origin(), traceLimits, sqlSummaryEnabled, SessionKeys.current());
-        operation.setTraceActive("1".equals(MDC.get(MdcKeys.TRACE)));
+        if (traceService != null && traceService.addressedTracingEnabled()) {
+            operation.selectTraceWindow(traceService.effectiveWindow(operation.getUser(),
+                    UUID.fromString(operation.getOrigin().runId()), operation.sessionKey()));
+        } else operation.setTraceActive("1".equals(MDC.get(MdcKeys.TRACE)));
         Deque<Frame> frames = new ArrayDeque<>();
         frames.push(operation);
         stack.set(frames);

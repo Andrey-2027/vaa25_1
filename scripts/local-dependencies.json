@@ -294,8 +294,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "967dc04166377630f09a0e028ccf11a83db92ea7369b7844a58530c154e60c89",
-        "fileCount": 147,
+            "sha256": "0d1749ec32fb8dfb8ad8899ef7efff33caf6aac474ded1cb2d3abf4211488bd4",
+            "fileCount": 178,
         "inputs": [
           "pom.xml",
           "src"

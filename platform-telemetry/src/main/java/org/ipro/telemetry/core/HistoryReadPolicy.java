@@ -7,7 +7,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- * Database-specific policy for the short read-only transaction behind history count and page.
+ * Database-specific policy for short consistent read-only transactions (history and registry).
  * <p>
  * The contract is deliberately narrower than "a Spring isolation level": a policy owns the
  * transaction template and may later use a vendor-specific snapshot mechanism. The current

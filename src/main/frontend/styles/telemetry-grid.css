@@ -1,5 +1,85 @@
 /* Цветовая разметка журнала диагностики (DiagnosticsView и панели). */
 
+/* Presence uses one bounded snapshot and two independently filtered flat lists. */
+.tl-presence { min-width: 0; min-height: 0; gap: var(--lumo-space-xs); }
+.tl-presence-toolbar { flex-wrap: wrap; flex-shrink: 0; gap: var(--lumo-space-s); }
+.tl-presence-toolbar > span, .tl-presence-count { font-size: var(--lumo-font-size-s); }
+.tl-presence-toolbar > span:last-child { color: var(--lumo-secondary-text-color); }
+.tl-presence-notice { color: var(--lumo-warning-text-color); font-size: var(--lumo-font-size-s); }
+.tl-presence-notice:empty { display: none; }
+.tl-presence > vaadin-vertical-layout { min-width: 0; min-height: 0; }
+.tl-presence-split, .tl-presence-split > vaadin-vertical-layout { min-width: 0; min-height: 0; }
+.tl-presence-inspector { overflow: auto; gap: var(--lumo-space-s); }
+.tl-presence-inspector > span { overflow-wrap: anywhere; }
+.tl-presence-inspector > span:first-child { font-weight: 600; }
+.tl-presence-inspector > vaadin-horizontal-layout { flex-wrap: wrap; flex-shrink: 0; }
+.tl-presence-fact { display: grid; grid-template-columns: minmax(100px, 38%) minmax(0, 1fr); gap: 12px; width: 100%; box-sizing: border-box; padding: 4px 8px; border-bottom: 1px solid var(--lumo-contrast-5pct); font-size: var(--lumo-font-size-s); line-height: 1.35; }
+.tl-presence-label { color: var(--lumo-secondary-text-color); overflow-wrap: break-word; }
+.tl-presence-value { min-width: 0; overflow-wrap: anywhere; user-select: text; }
+.tl-presence-details { gap: 0; flex-shrink: 0; }
+.tl-presence-section > vaadin-details-summary { box-sizing: border-box; background: var(--lumo-contrast-5pct); padding: 4px 8px; min-height: 28px; font-size: var(--lumo-font-size-s); font-weight: 600; }
+.tl-presence-section::part(content) { padding: 0; }
+.tl-presence-controls { gap: var(--lumo-space-s); }
+.tl-presence-controls vaadin-combo-box, .tl-presence-controls vaadin-date-picker {
+  --lumo-text-field-size: var(--lumo-size-s); --vaadin-input-field-height: var(--lumo-size-s);
+  margin: 0; padding-top: 0; font-size: var(--lumo-font-size-s);
+}
+.tl-presence-controls vaadin-button { margin: 0; }
+.tl-presence-controls vaadin-tabs { min-height: 32px; flex-shrink: 0; margin-right: auto; }
+.tl-presence-controls vaadin-tab { padding: var(--lumo-space-xs) var(--lumo-space-s); font-size: var(--lumo-font-size-s); }
+.tl-presence-inspector { padding: var(--lumo-space-s); }
+.tl-presence-grid vaadin-text-field { min-width: 0; --lumo-text-field-size: 26px; --vaadin-input-field-height: 26px; font-size: var(--lumo-font-size-xs); }
+.tl-presence-grid vaadin-grid::part(header-cell) { padding: 0 6px; }
+.tl-presence-toolbar { column-gap: 12px; row-gap: 2px; }
+.tl-presence-toolbar > span { font-size: var(--lumo-font-size-xs); }
+.tl-presence-toolbar > span:last-child { margin-left: auto; }
+.tl-presence-inspector { padding: 0; gap: 4px; }
+.tl-presence-inspector > span, .tl-presence-inspector > vaadin-horizontal-layout { margin: 0 8px; }
+.tl-presence-inspector > span:nth-child(2) { font-family: var(--lumo-font-family-monospace); font-size: var(--lumo-font-size-xs); color: var(--lumo-secondary-text-color); }
+.tl-presence-details vaadin-button { margin: 0 8px; }
+.tl-presence-actions { gap: 2px; padding: 2px 6px; }
+.tl-presence-actions vaadin-button { margin: 0; font-size: var(--lumo-font-size-xs); }
+.tl-presence-hint { padding: 2px 8px; font-size: var(--lumo-font-size-xs); color: var(--lumo-secondary-text-color); }
+.tl-presence-details vaadin-details { font-size: var(--lumo-font-size-s); margin: 0; }
+.tl-diagnostics-presence { padding-top: 4px; gap: 4px; }
+.tl-diagnostics-presence > h3 { display: none; }
+.tl-diagnostics-presence > vaadin-tabs { flex-shrink: 0; min-height: 36px; }
+.tl-diagnostics-presence > vaadin-tabs vaadin-tab { padding-top: 4px; padding-bottom: 4px; }
+.tl-journal { gap: 4px; min-height: 0; min-width: 0; }
+.tl-journal-toolbar, .tl-scoped-journal-toolbar { gap: 6px; flex-shrink: 0; margin: 0; }
+.tl-journal-toolbar > span { font-size: var(--lumo-font-size-xs); }
+.tl-journal-toolbar > span:empty { display: none; }
+.tl-journal-toolbar vaadin-checkbox { font-size: var(--lumo-font-size-s); }
+.tl-journal vaadin-text-field, .tl-journal vaadin-integer-field, .tl-journal vaadin-combo-box,
+.tl-journal-period vaadin-combo-box, .tl-journal-period vaadin-date-picker {
+  min-width: 0; margin: 0; padding-top: 0; --lumo-size-m: 28px;
+  --lumo-text-field-size: 28px; --vaadin-input-field-height: 28px; font-size: var(--lumo-font-size-s);
+}
+.tl-journal vaadin-grid::part(header-cell) { padding: 0 6px; }
+.tl-journal-toolbar vaadin-button, .tl-journal-period vaadin-button {
+  --lumo-button-size: 28px; margin: 0; min-height: 0; font-size: var(--lumo-font-size-s);
+}
+.tl-journal-period { gap: 6px; width: auto !important; min-width: 0; }
+.tl-journal-period > span { font-size: var(--lumo-font-size-xs); color: var(--lumo-secondary-text-color); }
+.tl-journal-period > span:empty { display: none; }
+.tl-journal-address { font-size: var(--lumo-font-size-s); font-weight: 600; overflow-wrap: anywhere; }
+.tl-scoped-journal-toolbar { flex-wrap: wrap; }
+.tl-scoped-journal-toolbar > .tl-journal-period { margin-left: auto; flex-grow: 0 !important; }
+.tl-scoped-journal-dialog::part(content) { padding: 8px; }
+
+/* Scoped TRACE: two compact rows, navigation always moves as a single group. */
+.tl-session-traces { min-width: 0; min-height: 0; gap: 2px; }
+.tl-session-traces-heading { flex-shrink: 0; gap: 2px 12px; min-width: 0; }
+.tl-session-traces-title { flex: 1 1 260px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--lumo-font-size-s); font-weight: 500; }
+.tl-session-traces-navigation { flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; }
+.tl-session-traces-navigation vaadin-button { margin: 0; font-size: var(--lumo-font-size-s); }
+.tl-session-traces-controls { align-self: stretch; flex-shrink: 0; column-gap: 8px; row-gap: 2px; }
+.tl-session-traces-controls > * { flex-shrink: 0; }
+.tl-session-traces-controls vaadin-checkbox { margin: 0; font-size: var(--lumo-font-size-s); }
+.tl-session-traces-controls > .tl-session-traces-updated { margin-left: auto; white-space: nowrap; }
+.tl-session-traces-status { flex-shrink: 0; font-size: var(--lumo-font-size-s); color: var(--lumo-error-text-color); }
+.tl-session-traces-status:empty { display: none; }
+
 /* Уровень журнала */
 .tl-level-error {
   color: var(--lumo-error-text-color);
