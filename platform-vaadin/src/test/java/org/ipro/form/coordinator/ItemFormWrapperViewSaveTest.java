@@ -57,6 +57,19 @@ class ItemFormWrapperViewSaveTest {
         assertThat(callback.get()).isNull();
     }
 
+    @Test void committedUiFailureKeepsWorkspaceOpenAndBlocksFurtherSaves() {
+        var saved = new Document(); saved.setId(42L);
+        var callback = new AtomicReference<Document>();
+        var closes = new java.util.concurrent.atomic.AtomicInteger();
+        var result = new FormSaveResult.CommittedUiFailure<>(saved, FormSaveResult.Phase.APPLY,
+            new IllegalStateException("apply failed"));
+        var wrapper = wrapper(result, callback, closes::incrementAndGet);
+        assertThat(wrapper.doSave()).isFalse(); assertThat(wrapper.isRecoveryRequired()).isTrue();
+        assertThat(wrapper.isDirty()).isTrue(); assertThat(wrapper.doSave()).isFalse();
+        assertThat(callback.get()).isNull(); assertThat(closes).hasValue(0);
+        assertThat(wrapper.getCloseConfirmMessage()).contains("уже записаны");
+    }
+
     @Test
     void writeNotifiesTitleAndSavedCallbackWithoutClosingTheTab() {
         Document saved = new Document();

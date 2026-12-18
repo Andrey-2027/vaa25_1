@@ -6,6 +6,7 @@ import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.Span;
 import com.vaadin.flow.component.radiobutton.RadioButtonGroup;
 import org.ipro.vaadin.explorer.EntitySummary;
+import org.ipro.form.builtin.ItemForm;
 
 /** W9 owns fresh components and values; it never changes the Explorer selection or URL. */
 final class ExplorerFormPreviewDialog extends Dialog {
@@ -29,16 +30,22 @@ final class ExplorerFormPreviewDialog extends Dialog {
         add(controls, content);
         getFooter().add(new Span("Режим просмотра · сохранение и прикладные команды недоступны"),
             new Button("Закрыть", e -> close()));
-        addOpenedChangeListener(e -> { if (!e.isOpened()) content.removeAll(); });
+        addOpenedChangeListener(e -> { if (!e.isOpened()) clearPreview(); });
         show(entity, registration, false);
     }
 
     private void show(Class<?> entity, EntitySummary.FormRow registration, boolean example) {
-        content.removeAll();
+        clearPreview();
         var form = ExplorerFormPreview.build(entity, registration, example);
         form.setHeight(null);
         form.addClassName("explorer-preview-form");
         content.add(form);
         getElement().setAttribute("data-preview-mode", example ? "example" : "empty");
+    }
+
+    private void clearPreview() {
+        content.getChildren().filter(ItemForm.class::isInstance)
+            .map(ItemForm.class::cast).forEach(ItemForm::disposeOpening);
+        content.removeAll();
     }
 }

@@ -225,7 +225,11 @@ INTERNAL org.ipro.form.CatalogOwnerForms
 
 # DF-7: ReadOnlyReason повышен до APP_API. Прикладные карточки переопределяют публичный
 # setReadOnly(ReadOnlyReason), чтобы дополнительные команды следовали режиму хозяина.
-# ---- APP_API (86)
+# EF1-02: typed external descriptions and lifecycle; runtime coordinator stays INTERNAL.
+# ---- APP_API (91)
+APP_API org.ipro.form.builder.External
+APP_API org.ipro.form.builder.ValueType
+APP_API org.ipro.form.builder.FormLifecycle
 APP_API org.ipro.vaadin.telemetry.VaadinPresence
 APP_API org.ipro.form.builder.layout.ListDetailLayout
 # FQ-9: data-only description used by the application query bridge.
@@ -289,6 +293,8 @@ APP_API org.ipro.form.builtin.ItemTable
 APP_API org.ipro.form.builtin.ListForm
 APP_API org.ipro.form.action.CopyLinkButton
 APP_API org.ipro.form.coordinator.FormNavigator
+APP_API org.ipro.form.coordinator.EmbeddedItemHost
+APP_API org.ipro.form.coordinator.MasterDetailForm
 APP_API org.ipro.form.coordinator.FormOpenEvent
 APP_API org.ipro.form.host.FormRouteUrlBridge
 APP_API org.ipro.form.host.RouteStatePage
@@ -347,7 +353,8 @@ APP_SPI org.ipro.form.registry.FormFactory
 APP_SPI org.ipro.form.registry.EmbeddedQueryListFactory
 APP_SPI org.ipro.form.registry.EmbeddedListContent
 
-# ---- MODULE_API (29)
+# ---- MODULE_API (30)
+MODULE_API org.ipro.form.builder.layout.ExternalNode
 # AF6 stage 1: data-only embedded-list node and typed creation port; no application reach-through.
 MODULE_API org.ipro.form.builder.layout.EmbeddedListNode
 MODULE_API org.ipro.form.registry.EmbeddedListFactory
@@ -383,7 +390,8 @@ MODULE_API org.ipro.form.config.FormColumnDeclarationsCollector
 MODULE_API org.ipro.form.registry.FormResolver
 MODULE_API org.ipro.vaadin.search.GlobalSearchNavigationAdapter
 
-# ---- INTERNAL (72)
+# ---- INTERNAL (75)
+INTERNAL org.ipro.form.builder.ExternalFormSupport
 INTERNAL org.ipro.form.builtin.ListDetailPanel
 INTERNAL org.ipro.vaadin.explorer.ui.ExplorerCardAnchor
 INTERNAL org.ipro.vaadin.explorer.ui.ExplorerCardSection
@@ -449,6 +457,7 @@ INTERNAL org.ipro.form.coordinator.ItemFormLinkAffordance
 INTERNAL org.ipro.form.coordinator.FormOpenMode
 INTERNAL org.ipro.form.coordinator.ItemFormAccessBinder
 INTERNAL org.ipro.form.coordinator.ItemFormWrapperView
+INTERNAL org.ipro.form.coordinator.ItemFormController
 INTERNAL org.ipro.form.coordinator.ListFormWrapper
 INTERNAL org.ipro.form.link.ApplicationBasePath
 INTERNAL org.ipro.form.registry.FormKey

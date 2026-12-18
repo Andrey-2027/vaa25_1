@@ -56,6 +56,8 @@ class DialogWorkspaceResolutionIT {
     @Autowired
     private ObjectProvider<ItemFormWrapperView> viewProvider;
 
+    @Autowired private org.ipro.rls.AccessGrantRepository grants;
+
     private String registeredVariant;
     private UI previousUi;
     // CurrentInstance keeps only a weak reference; retain the test UI through the whole test.
@@ -79,6 +81,8 @@ class DialogWorkspaceResolutionIT {
         ui.getInternals().setSession(session);
         VaadinSession.setCurrent(session);
         UI.setCurrent(ui);
+        // Both hosts now enforce the same create preflight, including direct wrapper init.
+        org.ipro.rls.RlsTestFixture.authenticateAsSuperuser(grants);
     }
 
     @AfterEach
@@ -90,6 +94,7 @@ class DialogWorkspaceResolutionIT {
             }
         } finally {
             UI.setCurrent(previousUi);
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
             boundUi = null;
             VaadinSession.setCurrent(previousSession);
         }

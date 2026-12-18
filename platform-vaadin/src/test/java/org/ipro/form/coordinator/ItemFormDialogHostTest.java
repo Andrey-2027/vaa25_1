@@ -196,6 +196,24 @@ class ItemFormDialogHostTest {
         assertThat(dialog.isOpened()).isTrue();
     }
 
+    @Test @SuppressWarnings({"rawtypes", "unchecked"})
+    void committedUiFailureCannotCloseAnOtherwiseCleanDialogOrRepeatWrite() {
+        var dialog = openNewCard();
+        var persisted = new Entity(); persisted.setId(42L);
+        var failure = new FormSaveResult.CommittedUiFailure<>(persisted, FormSaveResult.Phase.STATE_CALLBACK,
+            new IllegalStateException("saved state callback failed"));
+        when(((FormSaveHandler) saves).save(any())).thenReturn(failure);
+        ItemForm<?> form = descendants(dialog).filter(ItemForm.class::isInstance).map(ItemForm.class::cast).findFirst().orElseThrow();
+        assertThat(form.doSave()).isFalse(); assertThat(form.isRecoveryRequired()).isTrue();
+        assertThat(form.doSave()).isFalse(); assertThat(dialog.isOpened()).isTrue(); assertThat(saved).isEmpty();
+        org.mockito.Mockito.verify((FormSaveHandler) saves, org.mockito.Mockito.times(1)).save(any());
+        dialog.cancel(); assertThat(dialog.isOpened()).isTrue();
+        var question = openedQuestion().orElseThrow();
+        assertThat(question.getElement().getProperty("header")).isEqualTo("Данные уже записаны");
+        ComponentUtil.fireEvent(question, new ConfirmDialog.RejectEvent(question, true));
+        assertThat(dialog.isOpened()).isFalse();
+    }
+
     // 4 ------------------------------------------------------------------------------------
 
     @Test

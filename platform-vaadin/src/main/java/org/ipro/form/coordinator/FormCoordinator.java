@@ -9,9 +9,7 @@ import com.vaadin.flow.component.notification.Notification;
 import com.vaadin.flow.component.notification.NotificationVariant;
 import org.ipro.form.FieldFactory;
 import org.ipro.form.FormSaveHandler;
-import org.ipro.form.FormSaveResult;
 import org.ipro.form.DialogForm;
-import org.ipro.form.UnsavedChangesGuard;
 import org.ipro.form.builtin.ItemForm;
 import org.ipro.form.builtin.ListForm;
 import org.ipro.form.SelectionForm;
@@ -22,7 +20,6 @@ import org.ipro.form.action.ActionRegistry;
 import org.ipro.form.action.ActionResolver;
 import org.ipro.form.action.ActionResolvers;
 import org.ipro.form.action.CrudAction;
-import org.ipro.form.action.ReadOnlyReason;
 import org.ipro.form.link.FormLinkService;
 import org.ipro.form.link.FormRoute;
 import org.ipro.form.link.FormRouteKind;
@@ -96,6 +93,20 @@ import java.util.stream.Collectors;
  * наследуется, поэтому скоуп объявлять здесь было бы недостаточно (D3.5.5).
  */
 public class FormCoordinator implements FormNavigator {
+    @Override public <T extends IdentifiableEntity<Long>> MasterDetailForm<T> createMasterDetail(
+            Class<T> type, String variant, Map<String, Object> parameters) {
+        ListForm<T, Long> list = createListForm(type, variant, parameters);
+        var owner = new java.util.concurrent.atomic.AtomicReference<MasterDetailForm<T>>();
+        var editor = createEmbeddedItemHost(type, variant, saved -> owner.get().saved(saved));
+        var master = new MasterDetailForm<>(list, editor, id -> copyParameters(type, id)); owner.set(master);
+        return master;
+    }
+
+    @Override public <T extends IdentifiableEntity<Long>> EmbeddedItemHost<T> createEmbeddedItemHost(
+            Class<T> entityClass, String variant, Consumer<T> onSaved) {
+        return new EmbeddedItemHost<>(entityClass, variant, onSaved, applicationContext, formResolver,
+            serviceLocator, itemFormAccessBinder, actionResolvers, formLinkService, structureNavigation);
+    }
 
     private static final Logger log = LoggerFactory.getLogger(FormCoordinator.class);
 
@@ -734,108 +745,53 @@ public class FormCoordinator implements FormNavigator {
             Class<T> entityClass, String variant, ID id, Consumer<T> onSaved, EntityMetadataInfo meta,
             Map<String, Object> parameters) {
 
-        BaseService<T, ID> service = findService(entityClass);
-        ItemForm<T> form = formResolver.resolveItemForm(entityClass, variant, id, parameters);
-        form.setSaveHandler((FormSaveHandler) applicationContext.getBean(FormSaveHandler.class));
-
-        // Создание без права — форму не открываем вовсе (Фаза 4; с E1.5 это решение по
-        // crud.create, а не только RLS-проверка класса).
         if (id == null) {
-            String reason = itemFormAccessBinder.blockReasonIfCannotCreate(
-                listActionResolver(entityClass, variant));
-            if (reason != null) {
-                showError(reason);
-                return;
-            }
+            String reason = itemFormAccessBinder.blockReasonIfCannotCreate(listActionResolver(entityClass, variant));
+            if (reason != null) { showError(reason); return; }
         }
-
-        if (id != null) {
-            Optional<T> existing = form.getReadPaths().isEmpty() ? service.findById(id)
-                : service.findById(id, form.getReadPaths());
-            if (existing.isPresent()) {
-                form.setEntity(existing.get());
-                itemFormAccessBinder.applyReadOnlyIfCannotSave(form,
-                    itemActionResolver(entityClass, variant));
-            } else {
-                showError("Запись не найдена: " + id);
-                return;
-            }
-        } else {
-            Object preset = parameters == null ? null : parameters.get("presetEntity");
-            if (preset != null) {
-                T presetEntity = entityClass.cast(preset);
-                form.setEntityFactory(() -> presetEntity);
-            }
-            form.initializeNewEntity(initialValuesOf(parameters));
-            seedCopiedRows(form, parameters);
+        ItemForm<T> form;
+        try {
+            form = ItemFormController.open(applicationContext, formResolver, serviceLocator,
+                itemFormAccessBinder, listActionResolver(entityClass, variant), itemActionResolver(entityClass, variant),
+                entityClass, variant, id, null, parameters);
+        } catch (ItemFormWrapperView.RecordUnavailableException missing) {
+            showError(missing.getMessage());
+            return;
         }
+        boolean opened = false;
+        try {
+            DialogForm<T> dialog = new DialogForm<T>(
+                ItemFormWrapperView.titleFor(applicationContext, form, variant)).withoutFooter();
+            dialog.setWidth("800px");
+            dialog.setHeight(form.isDescriptionForm() ? null : "600px");
+            // Поля формы отделены от рамки окна отступом самого окна, а не второго слоя padding.
+            form.setPadding(false);
+            dialog.add(form);
+            // Закрытие (✕, Esc, «Отмена») идёт только через вопрос о несохранённых изменениях;
+            // щелчок мимо окна не закрывает вовсе — правки не теряются молча.
+            Runnable refreshLink = ItemFormLinkAffordance.attach(form, formLinkService,
+                itemActionResolver(entityClass, variant), entityClass, variant);
+            var controller = new ItemFormController<>(form, applicationContext, serviceLocator, onSaved, refreshLink, () -> {
+                dialog.setHeaderTitle(ItemFormWrapperView.titleFor(applicationContext, form, variant));
+            });
+            dialog.closeGuard(controller::beforeClose);
+            dialog.addOpenedChangeListener(event -> {
+                if (!event.isOpened()) controller.dispose();
+            });
+            form.setOnCancel(dialog::cancel);
+            form.withCloseCommand();
+            form.setOnSave(() -> controller.save(() -> dialog.closeWith(null)));
+            form.setOnWrite(controller::save);
+            form.withDefaultCommands();
 
-        if (isReadOnlyRequested(parameters)) {
-            // Явный просмотр: права не отказывают — режим запрошен решением списка (E1.3),
-            // поэтому карточка открывается без правки и без сообщения о правах.
-            form.setReadOnly(ReadOnlyReason.requested());
-        }
+            FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, true);
 
-        DialogForm<T> dialog = new DialogForm<T>(
-            ItemFormWrapperView.titleFor(applicationContext, form, variant)).withoutFooter();
-        dialog.setWidth("800px");
-        dialog.setHeight(form.isDescriptionForm() ? null : "600px");
-        // Поля формы отделены от рамки окна отступом самого окна, а не второго слоя padding.
-        form.setPadding(false);
-        dialog.add(form);
-        // Закрытие (✕, Esc, «Отмена») идёт только через вопрос о несохранённых изменениях;
-        // щелчок мимо окна не закрывает вовсе — правки не теряются молча.
-        dialog.closeGuard(UnsavedChangesGuard.forForm(form));
-        form.setOnCancel(dialog::cancel);
-        form.withCloseCommand();
-        dialog.onResult(saved -> {
-            if (onSaved != null) {
-                onSaved.accept(saved);
+            dialog.open();
+            opened = true;
+            if (id != null) {
+                notifyOpened(FormOpenEvent.Kind.ITEM, entityClass, variant, id, parameters);
             }
-            showSuccess("Сохранено");
-        });
-
-        Runnable refreshLink = ItemFormLinkAffordance.attach(form, formLinkService,
-            itemActionResolver(entityClass, variant), entityClass, variant);
-        Consumer<Boolean> save = close -> {
-            FormSaveResult<T> result = form.save();
-            if (result.success()) {
-                T saved = ((FormSaveResult.Success<T>) result).saved();
-                if (close) {
-                    // Окно закрывается до onSaved/«Сохранено» (контракт DialogForm.closeWith).
-                    dialog.closeWith(saved);
-                } else {
-                    refreshLink.run();
-                    dialog.setHeaderTitle(ItemFormWrapperView.titleFor(applicationContext, form, variant));
-                    if (onSaved != null) onSaved.accept(saved);
-                    showSuccess("Сохранено");
-                }
-            } else if (result instanceof FormSaveResult.Conflict<T> conflict) {
-                // Конфликт @Version: диалог остается открыт, изменения не потеряны —
-                // пользователь перечитывает данные и повторяет сохранение.
-                showError(String.join("\n", conflict.messages()));
-            } else if (result instanceof FormSaveResult.Failure<T> failure) {
-                if (AccessDenialPresentation.find(failure.cause()) != null) {
-                    AccessDenialPresentation.show(AccessDenialPresentation.describe(failure.cause(),
-                        "Не удалось сохранить форму «" + meta.getItemFormTitle() + "»", metadataResolver));
-                } else {
-                    showError(String.join("\n", failure.messages()));
-                }
-                // форма остаётся открыта; in-memory rows сохраняются
-            }
-        };
-        form.setOnSave(() -> save.accept(true));
-        form.setOnWrite(() -> save.accept(false));
-
-
-        form.withDefaultCommands();
-
-        FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, true);
-
-        dialog.open();
-        if (id != null) {
-            notifyOpened(FormOpenEvent.Kind.ITEM, entityClass, variant, id, parameters);
-        }
+        } finally { if (!opened) form.disposeOpening(); }
     }
 
     /**
@@ -862,9 +818,7 @@ public class FormCoordinator implements FormNavigator {
             // это выяснялось уже внутри wrapper'а, который всё равно добавлял форму, а
             // ItemForm.getEntity() умел лениво создать новый объект — то есть отказ в чтении мог
             // превратиться в создание записи.
-            BaseService<T, ID> service = findService(entityClass);
-            var paths = formResolver.itemReadPaths(entityClass, variant, parameters);
-            existing = (paths.isEmpty() ? service.findById(id) : service.findById(id, paths)).orElse(null);
+            existing = ItemFormController.readExisting(serviceLocator, formResolver, entityClass, variant, id, parameters);
             if (existing == null) {
                 showError("Запись не найдена: " + id);
                 return;
@@ -1029,9 +983,8 @@ public class FormCoordinator implements FormNavigator {
      */
     @SuppressWarnings({"unchecked", "rawtypes"})
     private <T extends IdentifiableEntity<Long>, ID> T readExisting(Class<?> entityClass, ID id, String variant) {
-        BaseService<T, ID> service = findService((Class) entityClass);
-        var paths = formResolver.itemReadPaths(entityClass, variant, Map.of());
-        return (paths.isEmpty() ? service.findById(id) : service.findById(id, paths)).orElse(null);
+        return ItemFormController.readExisting(serviceLocator, formResolver, (Class<T>) entityClass,
+            variant, id, Map.of());
     }
 
     /**
@@ -1154,12 +1107,20 @@ public class FormCoordinator implements FormNavigator {
     @SuppressWarnings({"unchecked", "rawtypes"})
     public <T extends IdentifiableEntity<Long>, ID> void openCopyForm(Class<T> entityClass, ID sourceId,
                                                                 Consumer<T> onSaved) {
+        try {
+            Map<String, Object> parameters = copyParameters(entityClass, sourceId);
+            openItemForm(entityClass, null, null, onSaved, parameters);
+        } catch (ItemFormWrapperView.RecordUnavailableException unavailable) {
+            showError("Запись для копирования недоступна.");
+        }
+    }
+
+    private <T extends IdentifiableEntity<Long>, ID> Map<String, Object> copyParameters(Class<T> entityClass, ID sourceId) {
         BaseService<T, ID> service = findService(entityClass);
         var paths = formResolver.itemReadPaths(entityClass, null, Map.of());
         Optional<T> source = paths.isEmpty() ? service.findById(sourceId) : service.findById(sourceId, paths);
         if (source.isEmpty()) {
-            showError("Запись не найдена: " + sourceId);
-            return;
+            throw new ItemFormWrapperView.RecordUnavailableException(entityClass, sourceId);
         }
         T headerCopy = entityCopyService.copyEntity(source.get());
         Map<Class<?>, List<?>> rowsCopy = tableSectionFactory.copyRowsFor(
@@ -1169,7 +1130,7 @@ public class FormCoordinator implements FormNavigator {
         if (!rowsCopy.isEmpty()) {
             parameters.put("presetRows", rowsCopy);
         }
-        openItemForm(entityClass, null, null, onSaved, parameters);
+        return parameters;
     }
 
     /**

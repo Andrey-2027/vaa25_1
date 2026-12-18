@@ -1,9 +1,6 @@
 package org.ipro.form.coordinator;
 
-import com.vaadin.flow.component.notification.Notification;
-import org.ipro.form.FormSaveHandler;
 import org.ipro.form.FormSaveResult;
-import com.vaadin.flow.component.notification.NotificationVariant;
 import com.vaadin.flow.component.orderedlayout.VerticalLayout;
 import org.ipro.form.action.ActionContextProvider;
 import org.ipro.form.action.ActionHandlerRegistry;
@@ -12,10 +9,8 @@ import org.ipro.form.link.EntityStructureNavigation;
 import org.ipro.form.action.ActionRegistry;
 import org.ipro.form.action.ActionResolver;
 import org.ipro.form.action.ActionSurface;
-import org.ipro.form.action.ReadOnlyReason;
 import org.ipro.form.builtin.ItemForm;
 import org.ipro.form.registry.FormResolver;
-import org.ipro.crud.BaseService;
 import org.ipro.crud.ServiceLocator;
 import org.ipro.form.Dirtyable;
 import org.ipro.form.Savable;
@@ -49,7 +44,7 @@ import java.util.function.Consumer;
  * методе: аннотация класса при {@code @Bean}-регистрации не наследуется, а общий инстанс
  * представления означал бы, что вторая открытая форма получает состояние первой (D3.5.5).
  */
-public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Savable {
+public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Savable, org.ipro.form.spi.WorkspaceGateway.EntryLifecycle {
 
     private final ApplicationContext applicationContext;
     private final FormResolver formResolver;
@@ -67,7 +62,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
     }
 
     private ItemForm<?> itemForm;
-    private Consumer<IdentifiableEntity<Long>> savedCallback;
+    private ItemFormController<?> controller;
 
     /** Обновление команды «Скопировать ссылку» открытой карточки; вызывается после сохранения. */
     private Runnable copyLinkRefresh;
@@ -162,82 +157,55 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
             Runnable closeCallback,
             Map<String, Object> parameters) {
 
+        if (controller != null) controller.dispose();
         removeAll();
         this.variant = variant;
+        ItemForm<T> form = ItemFormController.open(applicationContext, formResolver, serviceLocator,
+            itemFormAccessBinder, new ActionResolver(actionRegistry, actionContextProvider, actionHandlerRegistry,
+                ActionSurface.LIST_TOOLBAR, entityClass, variant), itemActionResolver(entityClass, variant),
+            entityClass, variant, id, loadedEntity, parameters);
+        boolean installed = false;
+        try {
+            this.itemForm = form;
+            this.controller = new ItemFormController<>(form, applicationContext, serviceLocator, onSaved, () -> {
+                if (copyLinkRefresh != null) copyLinkRefresh.run();
+            }, () -> {
+                if (titleUpdater != null) titleUpdater.accept(formTitle());
+            });
+            form.setOnCancel(closeCallback);
+            form.withCloseCommand();
+            // Сохранение: исход решает host. Команда «Записать и закрыть» закрывает вкладку при успехе;
+            // ветка Workspace «Сохранить и закрыть» (doSave) закрытие не дублирует —
+            // её закрывает сам Workspace по возвращённому результату.
+            form.setOnSave(() -> {
+                if (saveNow(form).success() && closeCallback != null) {
+                    closeCallback.run();
+                }
+            });
+            form.setOnWrite(() -> saveNow(form));
 
-        // Fail-closed до сборки формы: недоступная или исчезнувшая запись прекращает открытие,
-        // а не открывает пустую карточку, из которой можно сохранить новый объект.
-        T existing = null;
-        if (id != null) {
-            existing = loadedEntity != null ? loadedEntity : loadExisting(entityClass, id, variant, parameters);
-            if (existing == null) {
-                throw new RecordUnavailableException(entityClass, id);
+            form.withDefaultCommands();
+            // Ссылка на запись (E2.1): тот же код, что у диалога, — адрес не должен зависеть от
+            // того, каким путём открыли карточку. Команда скрыта, пока решения нет.
+            this.copyLinkRefresh = ItemFormLinkAffordance.attach(form, formLinkService,
+                itemActionResolver(entityClass, variant), entityClass, variant);
+            FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, false);
+            add(form);
+            setFlexGrow(1, form);
+            this.itemForm = form;
+            installed = true;
+        } finally {
+            if (!installed) {
+                if (controller != null) controller.dispose(); else form.disposeOpening();
+                removeAll(); this.itemForm = null;
             }
         }
-
-        ItemForm<T> form = formResolver.resolveItemForm(entityClass, variant, id, parameters);
-        form.setSaveHandler((FormSaveHandler) applicationContext.getBean(FormSaveHandler.class));
-        this.savedCallback = onSaved == null ? null : saved -> onSaved.accept(entityClass.cast(saved));
-
-        // Загружаем существующую запись или инициализируем несохранённую для новой
-        if (existing != null) {
-            form.setEntity(existing);
-            // Запись нельзя сохранить — форма в режиме просмотра с названной причиной (E1.5).
-            // Тем же путём, что и диалог: один binder, одно решение.
-            itemFormAccessBinder.applyReadOnlyIfCannotSave(form,
-                itemActionResolver(entityClass, variant));
-        } else {
-            Object preset = parameters == null ? null : parameters.get("presetEntity");
-            if (preset != null) {
-                T presetEntity = entityClass.cast(preset);
-                form.setEntityFactory(() -> presetEntity);
-            }
-            form.initializeNewEntity(FormCoordinator.initialValuesOf(parameters));
-            FormCoordinator.seedCopiedRows(form, parameters);
-        }
-
-        if (id != null && FormCoordinator.isReadOnlyRequested(parameters)) {
-            // Явный просмотр (E1.3): решение списка не допускает изменения — карточка открывается
-            // без правки. Это не отказ в правах, поэтому бейдж о правах здесь не показывается.
-            form.setReadOnly(ReadOnlyReason.requested());
-        }
-
-
-        form.setOnCancel(closeCallback);
-        form.withCloseCommand();
-        // Сохранение: исход решает host. Команда «Записать и закрыть» закрывает вкладку при успехе;
-        // ветка Workspace «Сохранить и закрыть» (doSave) закрытие не дублирует —
-        // её закрывает сам Workspace по возвращённому результату.
-        form.setOnSave(() -> {
-            if (saveNow(form).success() && closeCallback != null) {
-                closeCallback.run();
-            }
-        });
-        form.setOnWrite(() -> saveNow(form));
-
-        form.withDefaultCommands();
-        // Ссылка на запись (E2.1): тот же код, что у диалога, — адрес не должен зависеть от
-        // того, каким путём открыли карточку. Команда скрыта, пока решения нет.
-        this.copyLinkRefresh = ItemFormLinkAffordance.attach(form, formLinkService,
-            itemActionResolver(entityClass, variant), entityClass, variant);
-        FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, false);
-        add(form);
-        setFlexGrow(1, form);
-        this.itemForm = form;
     }
 
     /** Решатель действий карточки: по нему решается, правится открытая запись или нет (E1.5). */
     private ActionResolver itemActionResolver(Class<?> entityClass, String variant) {
         return new ActionResolver(actionRegistry, actionContextProvider, actionHandlerRegistry,
             ActionSurface.ITEM_FOOTER, entityClass, variant);
-    }
-
-    /** Canonical чтение записи для открытия вкладки — тот же путь, что у диалога. */
-    private <T extends IdentifiableEntity<Long>, ID> T loadExisting(Class<T> entityClass, ID id,
-            String variant, Map<String, Object> parameters) {
-        BaseService<T, ID> service = serviceLocator.findService(entityClass);
-        var paths = formResolver.itemReadPaths(entityClass, variant, parameters);
-        return (paths.isEmpty() ? service.findById(id) : service.findById(id, paths)).orElse(null);
     }
 
     /**
@@ -277,6 +245,10 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
         return itemForm != null && itemForm.isDirty();
     }
 
+    @Override public boolean isRecoveryRequired() {
+        return itemForm != null && itemForm.isRecoveryRequired();
+    }
+
     /**
      * Режим просмотра карточки (E1.5): Workspace по нему решает, предлагать ли закрытие с
      * сохранением. Без открытой формы режим просмотра не заявлен — нечего сохранять.
@@ -312,38 +284,16 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
      * Закрытие — только у вызывающего host-кода.
      */
     private FormSaveResult<?> saveNow(ItemForm<?> form) {
-        FormSaveResult<?> result = form.save();
-        if (result instanceof FormSaveResult.Success<?> success) {
-            // У только что сохранённой записи появился id: ссылка стала построимой, и кнопка
-            // обязана это увидеть, не дожидаясь переоткрытия вкладки (E2.1).
-            if (copyLinkRefresh != null) {
-                copyLinkRefresh.run();
-            }
-            if (titleUpdater != null) titleUpdater.accept(formTitle());
-            if (savedCallback != null) {
-                savedCallback.accept(success.saved());
-            }
-            Notification.show("Сохранено", 2000, Notification.Position.BOTTOM_START)
-                .addThemeVariants(NotificationVariant.LUMO_SUCCESS);
-        } else if (result instanceof FormSaveResult.Conflict<?> conflict) {
-            // Конфликт @Version: форма остается открытой, изменения не потеряны —
-            // пользователь перечитывает данные (открывает запись заново) и повторяет.
-            Notification.show(String.join("\n", conflict.messages()), 5000, Notification.Position.MIDDLE)
-                .addThemeVariants(NotificationVariant.LUMO_CONTRAST);
-        } else if (result instanceof FormSaveResult.Failure<?> failure) {
-            if (AccessDenialPresentation.find(failure.cause()) != null) {
-                String title = form.getMetadata() == null ? "карточка" : form.getMetadata().getItemFormTitle();
-                AccessDenialPresentation.show(AccessDenialPresentation.describe(failure.cause(),
-                    "Не удалось сохранить форму «" + title + "»",
-                    applicationContext.getBean(org.ipro.metadata.MetadataResolver.class)));
-            } else {
-                Notification.show(String.join("\n", failure.messages()), 5000, Notification.Position.MIDDLE)
-                    .addThemeVariants(NotificationVariant.LUMO_ERROR);
-            }
-        }
-        return result;
+        return controller.save();
     }
 
+    @Override public void beforeClose(Runnable proceed) {
+        if (controller == null) proceed.run(); else controller.beforeClose(proceed);
+    }
+
+    @Override public void dispose() {
+        if (controller != null) controller.dispose();
+    }
     public ItemForm<?> getItemForm() {
         return itemForm;
     }

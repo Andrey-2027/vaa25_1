@@ -32,6 +32,42 @@ class WorkspaceDirtyGuardTest {
 
     private final RecordingWorkspace workspace = new RecordingWorkspace();
 
+    @Test void pendingRecoveryStopsSaveAllBeforeAnotherTabCanWrite() {
+        var first = new SaveableTab(); first.dirty = true;
+        var recovery = new SaveableTab() { @Override public boolean isRecoveryRequired() { return true; } };
+        recovery.dirty = true;
+        workspace.openComponent(first, "first", "First"); workspace.openComponent(recovery, "recovery", "Recovery");
+        assertThat(workspace.canSaveUnsavedChanges()).isFalse(); assertThat(workspace.saveUnsavedChanges()).isFalse();
+        assertThat(first.saved).isFalse(); assertThat(recovery.saved).isFalse();
+    }
+
+    @Test void openingOwnsAsyncCloseAndOnlyFinalRemovalDisposesIt() {
+        var opening = new LifecycleTab();
+        workspace.openComponent(opening, "card", "Card");
+        workspace.updateTitle("card", "Updated card");
+        assertThat(opening.proceed).isNull(); assertThat(opening.disposed).isZero();
+        workspace.openComponent(new PlainTab(false), "other", "Other");
+        workspace.activate("card"); assertThat(opening.disposed).isZero();
+        workspace.close("card"); assertThat(opening.disposed).isZero();
+        assertThat(workspace.activeEntryId()).isEqualTo("card");
+        opening.proceed.run(); assertThat(opening.disposed).isEqualTo(1);
+        workspace.close("card"); assertThat(opening.disposed).isEqualTo(1);
+    }
+
+    @Test void leavingHostDisposesAllOpeningsOnce() {
+        var first = new LifecycleTab(); var second = new LifecycleTab();
+        workspace.openComponent(first, "first", "First"); workspace.openComponent(second, "second", "Second");
+        workspace.closeAll(); workspace.closeAll();
+        assertThat(first.disposed).isEqualTo(1); assertThat(second.disposed).isEqualTo(1);
+    }
+
+    private static class LifecycleTab extends Div implements org.ipro.form.spi.WorkspaceGateway.EntryLifecycle {
+        Runnable proceed;
+        int disposed;
+        @Override public void beforeClose(Runnable proceed) { this.proceed = proceed; }
+        @Override public void dispose() { disposed++; }
+    }
+
     @Test
     void cleanTabsHaveNothingToLose() {
         workspace.openComponent(new PlainTab(false), "clean", "Чистая");

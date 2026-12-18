@@ -52,6 +52,11 @@ public interface ItemFormSaveHandler<T extends IdentifiableEntity<Long>> {
      * Сохранить форму. Контракт тот же, что у {@link FormSaveHandler#save}:
      * исключения не подавляются (их оборачивает {@code ItemForm.save()}),
      * форму/диалог обработчик не закрывает.
+     * UI handler is not transactional: reject ambient transactions before harvesting,
+     * invoke the transaction-owning service through its proxy, then use
+     * {@link ItemForm#completeCommittedSave} to apply the confirmed result. A plain
+     * Success means commit AND the whole UI application completed. Never wrap a
+     * post-commit UI exception as Failure or retry persistence to repair the UI.
      */
     FormSaveResult<T> save(ItemForm<T> form);
 }

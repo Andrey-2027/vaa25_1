@@ -279,7 +279,8 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
     /** Есть ли у вкладки чем сохранять: в режиме просмотра (E1.5) сохранять нечего. */
     private boolean canSave(String entryId) {
         Entry entry = entries.get(entryId);
-        return entry != null && entry.getView() instanceof Savable savable && !savable.isReadOnly();
+        return entry != null && entry.getView() instanceof Savable savable
+            && !savable.isReadOnly() && !savable.isRecoveryRequired();
     }
 
     private static boolean isDirty(Component view) {
@@ -342,6 +343,11 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         Entry entry = entries.get(entryId);
         if (entry == null) return;
 
+        if (entry.getView() instanceof WorkspaceGateway.EntryLifecycle opening) {
+            opening.beforeClose(() -> doClose(entryId));
+            return;
+        }
+
         if (entry.getView() instanceof Dirtyable dirty && dirty.isDirty()) {
             ConfirmDialog dialog = new ConfirmDialog();
             dialog.setHeader("Несохранённые изменения");
@@ -351,8 +357,8 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
                 dialog.setConfirmButton("Сохранить и закрыть", e -> {
                     if (savable.doSave()) doClose(entryId);
                 });
-                dialog.setCancelButton("Закрыть", e -> doClose(entryId));
-                dialog.setRejectButton("Отмена", e -> {});
+                dialog.setRejectButton("Закрыть", e -> doClose(entryId));
+                dialog.setCancelButton("Отмена", e -> {});
             } else {
                 // Режим просмотра (E1.5) сохранения не предлагает: сохранять нечего, а
                 // «Сохранить и закрыть» привело бы к записи, которую сервер отклонит.
@@ -368,6 +374,7 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
     private void doClose(String entryId) {
         Entry entry = entries.remove(entryId);
         if (entry == null) return;
+        if (entry.getView() instanceof WorkspaceGateway.EntryLifecycle opening) opening.dispose();
         // Закрытие сообщается <b>до</b> удаления вкладки, а не после: удаление выбранной вкладки
         // само переключает активную (Tabs выбирает соседнюю) и успевает разослать смену
         // активности, так что «кто был активным до» по этому событию уже не восстановить.
@@ -492,6 +499,7 @@ public class Workspace extends VerticalLayout implements WorkspaceGateway {
         var closed = List.copyOf(entries.values());
         entries.clear();
         for (Entry entry : closed) {
+            if (entry.getView() instanceof WorkspaceGateway.EntryLifecycle opening) opening.dispose();
             manager.remove(entry.getId());
             tabs.remove(entry.getTab());
             content.remove(entry.getView());

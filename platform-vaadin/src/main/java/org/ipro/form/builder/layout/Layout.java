@@ -21,6 +21,11 @@ public final class Layout {
     public Layout(EntityMetadataInfo metadata) { this(metadata, metadata.getEntityClass().getName()); }
     public Layout(EntityMetadataInfo metadata, String source) { this.metadata = Objects.requireNonNull(metadata); this.source = source; }
     public Element field(String name) { return new Element(Kind.FIELD, name); }
+    public Element external(org.ipro.form.builder.External<?, ?, ?> field) {
+        var element = new Element(Kind.EXTERNAL, Objects.requireNonNull(field).key());
+        element.external = field;
+        return element;
+    }
     public SelectionValue value(String path) { return new SelectionValue.FieldValue(path); }
     public SelectionValue self() { return new SelectionValue.Self(); }
     public Element display(String path) { return new Element(Kind.DISPLAY, path); }
@@ -114,6 +119,13 @@ public final class Layout {
                         || !metadata.getFieldByName(element.id).hasLookup()))
                     throw new IllegalArgumentException("Selection variant requires a reference field: " + element.id);
             }
+            if (element.kind == Kind.EXTERNAL) {
+                if (metadata.getFieldByName(element.id) != null)
+                    throw new IllegalArgumentException("External key conflicts with metadata: " + element.id);
+                FormReadDependencies.fetchPaths(metadata.getEntityClass(), element.external.readPaths());
+                if (element.selectionVariant != null)
+                    throw new IllegalArgumentException("External editor owns its selection variant: " + element.id);
+            }
             if (element.kind == Kind.DISPLAY && element.formatter == null) requirePath(element.id);
             FormReadDependencies.fetchPaths(metadata.getEntityClass(), element.readPaths);
             if (!element.lookupPaths.isEmpty()) {
@@ -126,7 +138,7 @@ public final class Layout {
                 throw new IllegalArgumentException("Tab must belong to tabs: " + element.id);
             if (element.kind == Kind.TABS && element.children.stream().anyMatch(child -> child.kind != Kind.TAB))
                 throw new IllegalArgumentException("tabs accepts only tab elements: " + element.id);
-            if (element.kind != Kind.FIELD && element.kind != Kind.LIST && element.kind != Kind.QUERY_LIST && (element.readOnly || element.selectionVariant != null))
+            if (element.kind != Kind.FIELD && element.kind != Kind.EXTERNAL && element.kind != Kind.LIST && element.kind != Kind.QUERY_LIST && (element.readOnly || element.selectionVariant != null))
                 throw new IllegalArgumentException("readOnly/selectionVariant apply to fields: " + element.id);
             if (element.kind == Kind.LIST) {
                 if (element.selectionVariant != null)
@@ -240,13 +252,14 @@ public final class Layout {
     private LayoutNode node(Element element) {
         LayoutNode content = switch (element.kind) {
             case FIELD -> new FieldNode(element.id, element.label);
+            case EXTERNAL -> new ExternalNode(element.external, element.label);
             case DISPLAY -> {
                 var path = element.formatter == null ? ColumnPath.resolve(metadata.getEntityClass(), element.id) : null;
                 yield new DisplayNode(element.id, element.label != null ? element.label : path == null ? element.id : path.getLabel(),
                     element.formatter != null ? element.formatter : value ->
                         org.ipro.form.FieldRenderer.forType(path.getResolvedType()).apply(path.getValue(value)));
             }
-            case CUSTOM -> new CustomNode(element.factory);
+            case CUSTOM -> element.previewSafe ? CustomNode.forPreview(element.factory) : new CustomNode(element.factory);
             case PANEL -> new PanelNode(null, element.title, nodes(element.children));
             case SECTION -> new SectionNode(element.rowClass);
             case LIST -> embeddedList(element);
@@ -291,7 +304,7 @@ public final class Layout {
         return result.getFirst();
     }
 
-    private enum Kind { FIELD, DISPLAY, CUSTOM, PANEL, TABS, TAB, SECTION, REMAINING, LIST, QUERY_LIST }
+    private enum Kind { FIELD, EXTERNAL, DISPLAY, CUSTOM, PANEL, TABS, TAB, SECTION, REMAINING, LIST, QUERY_LIST }
 
     public final class Element {
         private final Kind kind;
@@ -303,10 +316,11 @@ public final class Layout {
         private final Map<String, SelectionValue> selectionFilters = new LinkedHashMap<>();
         private boolean clearInvalidSelection = true, fillOnlyIfEmpty, allowEmptySelectionSource = true;
         private String fillFrom;
-        private boolean visible = true, readOnly;
+        private boolean visible = true, readOnly, previewSafe;
         private Supplier<? extends Component> factory;
         private Supplier<? extends Component> editorFactory;
         private Function<Object, String> formatter;
+        private org.ipro.form.builder.External<?, ?, ?> external;
         private Class<? extends IdentifiableEntity<Long>> rowClass;
         private Class<? extends IdentifiableEntity<Long>> listEntity;
         private String listVariant;
@@ -327,6 +341,11 @@ public final class Layout {
         public Element setLabel(String value) { label = value; return this; }
         public Element setTitle(String value) { title = value; return this; }
         public Element setVisible(boolean value) { visible = value; return this; }
+        /** Opt in only for a custom factory that uses local, side-effect-free preview data. */
+        public Element setPreviewSafe(boolean value) {
+            if (kind != Kind.CUSTOM) throw new IllegalArgumentException("Preview safety applies to custom blocks: " + id);
+            previewSafe = value; return this;
+        }
         public Element setReadOnly(boolean value) { readOnly = value; return this; }
         public Element setWidth(String value) { width = value; return this; }
         public Element setSelectionVariant(String value) { selectionVariant = value; return this; }

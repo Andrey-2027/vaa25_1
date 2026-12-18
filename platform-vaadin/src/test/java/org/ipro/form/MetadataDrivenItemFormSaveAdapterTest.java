@@ -100,8 +100,8 @@ class MetadataDrivenItemFormSaveAdapterTest {
         assertThat(form.isDirty()).isFalse();
         assertThat(form.save().success()).isTrue();
         assertThat(form.peekEntity().getId()).isEqualTo(42L);
-        assertThat(form.peekEntity().getVersion()).isEqualTo(1L);
-        assertThat(versions).hasValue(2);
+        assertThat(form.peekEntity().getVersion()).isEqualTo(0L);
+        assertThat(versions).hasValue(1); // No new edit: a second click cannot repeat persistence.
     }
 
     private static ItemForm<Document> form() {

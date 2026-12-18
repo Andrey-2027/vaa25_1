@@ -196,12 +196,12 @@ class ItemFormSaveFlowTest {
     }
 
     @Test
-    void doSaveFallsBackToLegacyOnSaveForRowDialogs() {
+    void legacyCallbackWithoutSaveOutcomeDoesNotAuthorizeAutomaticClose() {
         ItemForm<TestDocument> form = formWithMetadata();
         AtomicBoolean ran = new AtomicBoolean();
         form.setOnSave(() -> ran.set(true));
 
-        assertThat(form.doSave()).isTrue();
+        assertThat(form.doSave()).isFalse();
         assertThat(ran).isTrue();
     }
 

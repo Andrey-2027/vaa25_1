@@ -4,6 +4,7 @@ import org.ip.application.register.AccountingObjectSaveService;
 import org.ip.model.*;
 import org.ipro.events.EventSource;
 import org.ipro.form.FormSaveResult;
+import org.ipro.form.FormSaveHandler;
 import org.ipro.form.ItemFormSaveHandler;
 import org.ipro.form.MetadataDrivenItemFormSaveAdapter;
 import org.ipro.form.builtin.ItemForm;
@@ -26,9 +27,10 @@ public class AccountingObjectSaveHandlers {
     private record Handler<D extends AccountingObjectDocument>(Class<D> supportedEntityClass,
             AccountingObjectSaveService commands, MetadataDrivenItemFormSaveAdapter adapter) implements ItemFormSaveHandler<D> {
         @Override public FormSaveResult<D> save(ItemForm<D> form) {
+            if (form.isRecoveryRequired()) return form.save();
+            FormSaveHandler.requireCommitBoundary();
             var result = commands.save(form.getEntity(), adapter.harvest(form), EventSource.UI);
-            adapter.apply(form, result);
-            return new FormSaveResult.Success<>(result.aggregate());
+            return form.completeCommittedSave(result.aggregate(), () -> adapter.apply(form, result));
         }
     }
 }

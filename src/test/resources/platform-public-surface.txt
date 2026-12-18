@@ -146,6 +146,9 @@ API org.ipro.form.action.ReadOnlyReason
 API org.ipro.form.action.NavigationCommandAvailability
 API org.ipro.form.action.CrudAction
 API org.ipro.form.builder.FormBehavior
+API org.ipro.form.builder.External
+API org.ipro.form.builder.ValueType
+API org.ipro.form.builder.FormLifecycle
 API org.ipro.form.builder.FormFor
 API org.ipro.form.builder.FormParameter
 API org.ipro.form.builder.FormParameters
@@ -575,3 +578,6 @@ API org.ipro.utr.ui.UtrEditorPanel
 # DG2-14.3: card adapter consumes the history SPI and readonly capture policy.
 SPI org.ipro.form.spi.RecordHistoryOpener
 API org.ipro.telemetry.api.FieldAuditPolicy
+
+# EF1-07: Nomenclature master-detail pilot uses the public composition.
+API org.ipro.form.coordinator.MasterDetailForm

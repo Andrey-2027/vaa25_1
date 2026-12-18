@@ -73,11 +73,12 @@ class ItemFormSaveDispatcherTest {
     void retainsHeaderOnlyFallbackForHandBuiltCallersWithoutPlatformAdapter() {
         ItemFormSaveDispatcher legacyDispatcher = new ItemFormSaveDispatcher(
             ItemFormSaveHandlerRegistry.empty(), null, serviceLocator);
-        ItemForm<Workshop> form = mock(ItemForm.class);
+        ItemForm<Workshop> form = org.mockito.Mockito.spy(new ItemForm<>(Workshop.class, List.of(), mock(org.ipro.form.FieldFactory.class)));
         doReturn(Workshop.class).when(form).getEntityClass();
         doReturn(Set.of()).when(form).attachedSectionClasses();
         Workshop entity = mock(Workshop.class);
         Workshop saved = mock(Workshop.class);
+        when(saved.getId()).thenReturn(42L);
         when(form.getEntity()).thenReturn(entity);
         BaseService service = mock(BaseService.class);
         when(serviceLocator.findService(Workshop.class)).thenReturn(service);
@@ -112,6 +113,11 @@ class ItemFormSaveDispatcherTest {
     void fallbackConsecutiveWritesUpdateTheSameRecordWithLatestVersion() {
         var fallback = new ItemFormSaveDispatcher(ItemFormSaveHandlerRegistry.empty(), null, serviceLocator);
         var form = new ItemForm<>(Workshop.class, List.of(), mock(org.ipro.form.FieldFactory.class));
+        var editor = new com.vaadin.flow.component.textfield.TextField();
+        form.bindExternal(new org.ipro.form.BindingDescriptor("name", "Name", false), editor,
+            Workshop::getName, Workshop::setName,
+            editor::getValue, value -> editor.setValue(value == null ? "" : (String) value),
+            value -> value == null || value.toString().isBlank(), editor::setReadOnly);
         form.initializeNewEntity(java.util.Map.of());
         var service = mock(BaseService.class);
         when(serviceLocator.findService(Workshop.class)).thenReturn(service);
@@ -127,12 +133,14 @@ class ItemFormSaveDispatcherTest {
             var saved = new Workshop();
             saved.setId(91L);
             saved.setVersion(version);
+            saved.setName(input.getName());
             return saved;
         });
         form.setSaveHandler((org.ipro.form.FormSaveHandler) fallback);
 
         assertThat(form.save().success()).isTrue();
         assertThat(form.isDirty()).isFalse();
+        editor.setValue("Second explicit edit");
         assertThat(form.save().success()).isTrue();
         assertThat(form.peekEntity().getId()).isEqualTo(91L);
         assertThat(form.peekEntity().getVersion()).isEqualTo(1L);

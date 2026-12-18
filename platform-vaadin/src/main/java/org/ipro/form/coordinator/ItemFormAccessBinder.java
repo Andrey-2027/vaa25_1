@@ -74,7 +74,7 @@ public class ItemFormAccessBinder {
      * @return применённая причина либо {@code null}, если форма осталась редактируемой
      */
     public ReadOnlyReason applyReadOnlyIfCannotSave(ItemForm<?> form, ActionResolver itemResolver) {
-        ReadOnlyReason reason = readOnlyReason(itemResolver, form.getEntity());
+        ReadOnlyReason reason = readOnlyReason(itemResolver, form.peekEntity());
         if (reason != null) {
             form.setReadOnly(reason);
         }

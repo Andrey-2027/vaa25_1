@@ -378,7 +378,7 @@ class ItemFormWorkspaceOpenGuardTest {
         f.workspace.activate("source");
         try (var dialogs = mockConstruction(ConfirmDialog.class)) {
             f.workspace.close("source");
-            fire(dialogs.constructed().get(0), "setRejectButton", ConfirmDialog.RejectEvent.class);
+            fire(dialogs.constructed().get(0), "setCancelButton", ConfirmDialog.CancelEvent.class);
             assertThat(f.workspace.activeEntryId()).isEqualTo("source");
             assertThat(f.wrapper.isDirty()).isTrue();
             verifyNoInteractions(f.saveHandler);

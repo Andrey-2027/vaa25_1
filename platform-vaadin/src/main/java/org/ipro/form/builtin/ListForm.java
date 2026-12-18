@@ -79,6 +79,123 @@ import java.util.function.Function;
  * Универсальная форма списка. Генерируется из EntityMetadataInfo и использует FilterGrid.
  */
 public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLayout {
+    public enum InteractionKind { SELECT, OPEN, EDIT, CREATE, COPY, REFRESH, FILTER, SORT, DELETE }
+    /** Optional editor owner: invoke the continuation only after consent. */
+    public interface Interaction<E> {
+        void request(InteractionKind kind, E target, Runnable approved);
+        /** Confirmed delete receipt; the owner refreshes/reconciles its UI exactly once. */
+        default void deleted(E entity) { }
+    }
+    interface GuardedGrid<E> {
+        void guard(Consumer<Runnable> filter, Consumer<Runnable> refresh);
+        org.ipro.filtergrid.FilterSpecification<E> effective();
+        FilterNode filterTree();
+    }
+    private Interaction<T> interaction;
+    private T approvedSelection;
+    private int approvedDepth;
+    private boolean syncingSelection, syncingSort;
+    private List<com.vaadin.flow.component.grid.GridSortOrder<T>> approvedSort = List.of();
+    private FilterNode approvedFilterTree;
+    private BaseService<T, ID> dataService;
+    private Integer restoredPosition;
+
+    public void setInteraction(Interaction<T> owner) {
+        if (interaction != null) throw new IllegalStateException("List interaction owner already installed");
+        if (!(filterGrid instanceof GuardedGrid<?>)) throw new IllegalStateException("Editing requires the platform JPA grid adapter");
+        approvedSelection = getSelectedItem(); approvedSort = List.copyOf(getGrid().getSortOrder());
+        approvedFilterTree = currentFilterTree(); interaction = Objects.requireNonNull(owner);
+        @SuppressWarnings("unchecked") GuardedGrid<T> guarded = (GuardedGrid<T>) filterGrid;
+        guarded.guard(action -> interact(InteractionKind.FILTER, null, action), action -> interact(InteractionKind.REFRESH, null, action));
+        // Lazy providers support PRESERVE_ALL; membership is checked explicitly by the composition.
+        getGrid().setSelectionPreservationMode(com.vaadin.flow.component.shared.SelectionPreservationMode.PRESERVE_ALL);
+        if (getGrid().getSelectionModel() instanceof com.vaadin.flow.component.grid.GridSingleSelectionModel<?> single)
+            single.setDeselectAllowed(false);
+        // Editable master uses flat rows; read-only FQ-10 and ordinary grouping remain unchanged.
+        if (groupingCommand != null) groupingCommand.setVisible(false);
+        if (filterGrid instanceof GroupableJpaFilterGrid<?> grouped) grouped.setGroupingButtonVisible(false);
+    }
+    private void interact(InteractionKind kind, T target, Runnable action) {
+        if (interaction == null || approvedDepth > 0) { action.run(); return; }
+        interaction.request(kind, target, () -> {
+            approvedDepth++;
+            try { action.run(); }
+            finally { approvedFilterTree = currentFilterTreeRaw(); approvedDepth--; }
+        });
+    }
+    public void requestSelection(T entity) { interact(InteractionKind.SELECT, entity, () -> commitSelection(entity)); }
+    private void commitSelection(T entity) {
+        if (entity != null && Objects.equals(approvedSelection, entity) && Objects.equals(getGrid().asSingleSelect().getValue(), entity)) return;
+        approvedSelection = entity; boolean previous = syncingSelection; syncingSelection = true;
+        try { getGrid().asSingleSelect().setValue(entity); }
+        finally { syncingSelection = previous; }
+        updateActionStates(); if (detailPanel != null) detailPanel.select(entity);
+    }
+    /** List-only refresh after a saved snapshot, without reloading the editor. */
+    public void refreshSavedItem(T saved) {
+        approvedDepth++; boolean previous = syncingSelection; syncingSelection = true;
+        try {
+            if (saved != null) approvedSelection = findVisible(saved.getId());
+            filterGrid.refreshAll(); getGrid().asSingleSelect().setValue(approvedSelection); updateActionStates();
+            restoreSelectedPosition();
+        } finally { syncingSelection = previous; approvedDepth--; }
+    }
+    /** Bounded canonical LIST query with effective filters, not a second DETAIL read. */
+    public T findVisible(Long id) {
+        if (id == null || dataService == null) return null;
+        Specification<T> byId = (root, query, cb) -> cb.equal(root.get("id"), id);
+        if (filterGrid instanceof GuardedGrid<?> raw) {
+            @SuppressWarnings("unchecked") GuardedGrid<T> grid = (GuardedGrid<T>) raw;
+            var spec = grid.effective(); byId = Specification.where(byId).and(spec::toPredicate);
+        }
+        return readPage(dataService, byId, org.springframework.data.domain.PageRequest.of(0, 1)).stream().findFirst().orElse(null);
+    }
+    /** Last server position requested by the composition (null when no row remains). */
+    public Integer restoredPosition() { return restoredPosition; }
+
+    /** Restore by identity using a bounded page plus COUNT, never by scanning the list. */
+    public void restoreSelectedPosition() {
+        restoredPosition = null;
+        if (approvedSelection == null || dataService == null) return;
+        var orders = effectiveSort();
+        Specification<T> before = (root, query, cb) -> cb.disjunction();
+        Specification<T> equal = (root, query, cb) -> cb.conjunction();
+        for (var order : orders) {
+            String property = order.getProperty();
+            Object value = ColumnPath.resolve(metadata.getEntityClass(), property).getValue(approvedSelection);
+            // Detect the database's native NULL placement with a single bounded page.
+            boolean nullFirst = !property.equals("id") && readPage(dataService, effectiveSpecification(),
+                org.springframework.data.domain.PageRequest.of(0, 1, org.springframework.data.domain.Sort.by(order)))
+                .stream().findFirst().map(item -> ColumnPath.resolve(metadata.getEntityClass(), property).getValue(item) == null).orElse(false);
+            Specification<T> less = (root, query, cb) -> preceding(cb, JpaPathUtil.resolve(root, property), value, order.isAscending(), nullFirst);
+            before = Specification.where(before).or(Specification.where(equal).and(less));
+            equal = Specification.where(equal).and((root, query, cb) -> value == null
+                ? cb.isNull(JpaPathUtil.resolve(root, property)) : cb.equal(JpaPathUtil.resolve(root, property), value));
+        }
+        long count = readPage(dataService, Specification.where(effectiveSpecification()).and(before),
+            org.springframework.data.domain.PageRequest.of(0, 1)).getTotalElements();
+        restoredPosition = Math.toIntExact(count); getGrid().scrollToIndex(restoredPosition);
+    }
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static jakarta.persistence.criteria.Predicate preceding(jakarta.persistence.criteria.CriteriaBuilder cb,
+            jakarta.persistence.criteria.Expression path, Object value, boolean ascending, boolean nullFirst) {
+        if (value == null) return nullFirst ? cb.disjunction() : cb.isNotNull(path);
+        var comparison = ascending ? cb.lessThan(path, (Comparable) value) : cb.greaterThan(path, (Comparable) value);
+        return nullFirst ? cb.or(cb.isNull(path), comparison) : comparison;
+    }
+    private Specification<T> effectiveSpecification() {
+        @SuppressWarnings("unchecked") var grid = (GuardedGrid<T>) filterGrid;
+        return grid.effective()::toPredicate;
+    }
+    private org.springframework.data.domain.Sort effectiveSort() {
+        var orders = approvedSort.stream().flatMap(order -> order.getSorted().getSortOrder(order.getDirection()))
+            .map(order -> new org.springframework.data.domain.Sort.Order(
+                order.getDirection() == com.vaadin.flow.data.provider.SortDirection.ASCENDING
+                    ? org.springframework.data.domain.Sort.Direction.ASC : org.springframework.data.domain.Sort.Direction.DESC,
+                order.getSorted())).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        if (orders.stream().noneMatch(order -> order.getProperty().equals("id"))) orders.add(org.springframework.data.domain.Sort.Order.asc("id"));
+        return org.springframework.data.domain.Sort.by(orders);
+    }
     private ListPageReader<T> pageReader;
     private java.util.function.Supplier<Map<String, String>> viewOptions = Map::of;
     private Consumer<Map<String, String>> restoreViewOptions = options -> { };
@@ -151,7 +268,10 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     private org.ipro.filtergrid.filter.FilterNode currentFilterTree() {
-        var gridTree = filterGrid instanceof ListFormJpaFilterGrid<T> grid ? grid.filterTree() : null;
+        return interaction != null && approvedDepth == 0 ? approvedFilterTree : currentFilterTreeRaw();
+    }
+    private FilterNode currentFilterTreeRaw() {
+        var gridTree = filterGrid instanceof GuardedGrid<?> grid ? grid.filterTree() : null;
         List<FilterNode> nativeFilters = new ArrayList<>();
         activeFilters.forEach((path, filter) -> {
             if (!filter.hasActiveValue() || filter instanceof org.ipro.filtergrid.FilterNodeProducer<?>) return;
@@ -205,13 +325,15 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     public void applyViewState(GridViewState state) {
-        restoreViewOptions.accept(state.options());
-        List<ColumnPath> restored = toColumnPaths(state);
-        if (!restored.isEmpty()) applyColumns(restored);
-        clearVisualFilter();
-        setFixedFilter(state.fixedFilter());
-        setUserFilter(state.userFilterOrLegacy());
-        refresh();
+        interact(InteractionKind.FILTER, null, () -> {
+            restoreViewOptions.accept(state.options());
+            List<ColumnPath> restored = toColumnPaths(state);
+            if (!restored.isEmpty()) applyColumns(restored);
+            clearVisualFilter();
+            setFixedFilter(state.fixedFilter());
+            setUserFilter(state.userFilterOrLegacy());
+            refresh();
+        });
     }
 
     public void applyOpeningViewState() {
@@ -356,7 +478,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         addComponentAtIndex(index, detailSplit); setFlexGrow(1, detailSplit);
         detailPanel.select(getSelectedItem());
         filterGrid.getGrid().getDataProvider().addDataProviderListener(event -> {
-            if (getSelectedItem() != null) filterGrid.getGrid().deselectAll();
+            if (interaction == null && getSelectedItem() != null) filterGrid.getGrid().deselectAll();
         });
     }
 
@@ -382,14 +504,20 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
             EntityMetadataInfo metadata, BaseService<T, ID> service,
             org.ipro.filtergrid.grouping.GroupValuesService<T> groupValuesService) {
         if (groupValuesService != null) {
-            return new GroupableJpaFilterGrid<>(
+            return new ListFormJpaFilterGrid.Grouped<>(
                 (Class<T>) metadata.getEntityClass(),
-                (spec, pageable) -> readPage(service, spec, pageable),
+                (spec, pageable) -> readGridPage(service, spec, pageable),
                 groupValuesService);
         }
         return new ListFormJpaFilterGrid<>(
             (Class<T>) metadata.getEntityClass(),
-            (spec, pageable) -> readPage(service, spec, pageable));
+            (spec, pageable) -> readGridPage(service, spec, pageable));
+    }
+
+    private Page<T> readGridPage(BaseService<T, ID> service, Specification<T> spec, Pageable pageable) {
+        if (interaction != null) pageable = org.springframework.data.domain.PageRequest.of(
+            pageable.getPageNumber(), pageable.getPageSize(), effectiveSort());
+        return readPage(service, spec, pageable);
     }
 
     private Page<T> readPage(BaseService<T, ID> service, Specification<T> spec, Pageable pageable) {
@@ -453,12 +581,16 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      * см. {@link ListFormVisualFilterAdapter#pruneEmptyGroups}.
      */
     public void setContextVisualFilter(org.ipro.filtergrid.filter.FilterNode filter) {
-        visualFilterAdapter.setContext(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        interact(InteractionKind.FILTER, null, () -> {
+            visualFilterAdapter.setContext(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        });
     }
 
     /** Устанавливает фиксированный фильтр вида; он всегда входит в итог через AND. */
     public void setFixedFilter(org.ipro.filtergrid.filter.FilterNode filter) {
-        visualFilterAdapter.setFixed(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        interact(InteractionKind.FILTER, null, () -> {
+            visualFilterAdapter.setFixed(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        });
     }
 
     /**
@@ -468,12 +600,16 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      * виды, и дерево из редактора вида, где пустая группа — штатный артефакт удаления условий.
      */
     public void setUserFilter(org.ipro.filtergrid.filter.FilterNode filter) {
-        visualFilterAdapter.setUser(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        interact(InteractionKind.FILTER, null, () -> {
+            visualFilterAdapter.setUser(ListFormVisualFilterAdapter.pruneEmptyGroups(filter));
+        });
     }
 
     public void clearVisualFilter() {
-        visualFilterAdapter.clearAll();
-        syncGroupingBaseSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            visualFilterAdapter.clearAll();
+            syncGroupingBaseSpecification();
+        });
     }
 
     /** Прокидывает визуальный фильтр (+ контекст-фильтр) в дерево группировки (только для
@@ -490,8 +626,10 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     public void setContextFilter(Specification<T> contextFilter) {
-        this.explicitContextFilter = contextFilter;
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            this.explicitContextFilter = contextFilter;
+            rebuildContextSpecification();
+        });
     }
 
     /**
@@ -514,15 +652,17 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      * В отличие от значения панели оно не снимается очисткой пользовательского фильтра.
      */
     public void setOpeningContextFilter(String path, Object value) {
-        if (path == null || path.isBlank()) {
-            return;
-        }
-        if (value == null) {
-            openingContextFilterValues.remove(path);
-        } else {
-            openingContextFilterValues.put(path, value);
-        }
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            if (path == null || path.isBlank()) {
+                return;
+            }
+            if (value == null) {
+                openingContextFilterValues.remove(path);
+            } else {
+                openingContextFilterValues.put(path, value);
+            }
+            rebuildContextSpecification();
+        });
     }
     public void setOpeningFilter(org.ipro.form.registry.Filter<?> filter) {
         var values = org.ipro.form.registry.Filter.values(metadata.getEntityClass(), filter);
@@ -532,15 +672,17 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
 
     /** Установить несколько фиксированных ограничений связи одним обновлением. */
     public void setOpeningContextFilters(Map<String, Object> filters) {
-        openingContextFilterValues.clear();
-        if (filters != null) {
-            filters.forEach((path, value) -> {
-                if (path != null && !path.isBlank() && value != null) {
-                    openingContextFilterValues.put(path, value);
-                }
-            });
-        }
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            openingContextFilterValues.clear();
+            if (filters != null) {
+                filters.forEach((path, value) -> {
+                    if (path != null && !path.isBlank() && value != null) {
+                        openingContextFilterValues.put(path, value);
+                    }
+                });
+            }
+            rebuildContextSpecification();
+        });
     }
 
     public Map<String, Object> getOpeningContextFilters() {
@@ -953,18 +1095,20 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      * удобно для тип-ограничений («не Материал» = список разрешённых типов).
      */
     public void setContextFilter(String path, Object value) {
-        if (path == null || path.isBlank()) {
-            return;
-        }
-        if (ContextFilterConditions.empty(value)) {
-            contextFilterValues.remove(path);
-        } else {
-            contextFilterValues.put(path, value);
-        }
-        // Строковый API означает именованный пользовательский контекст; произвольная
-        // Specification, установленная старым API, больше не должна дублироваться.
-        explicitContextFilter = null;
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            if (path == null || path.isBlank()) {
+                return;
+            }
+            if (ContextFilterConditions.empty(value)) {
+                contextFilterValues.remove(path);
+            } else {
+                contextFilterValues.put(path, value);
+            }
+            // Строковый API означает именованный пользовательский контекст; произвольная
+            // Specification, установленная старым API, больше не должна дублироваться.
+            explicitContextFilter = null;
+            rebuildContextSpecification();
+        });
     }
 
     private static <T> Specification<T> combine(Specification<T> a, Specification<T> b) {
@@ -975,19 +1119,23 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
 
     /** Снять пользовательские контекстные фильтры, сохранив ограничения открытия. */
     public void clearContextFilter() {
-        contextFilterValues.clear();
-        explicitContextFilter = null;
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            contextFilterValues.clear();
+            explicitContextFilter = null;
+            rebuildContextSpecification();
+        });
     }
 
     /** Снять только одно значение интерактивной контекстной панели. */
     public void clearContextFilter(String path) {
-        if (path == null) {
-            return;
-        }
-        contextFilterValues.remove(path);
-        explicitContextFilter = null;
-        rebuildContextSpecification();
+        interact(InteractionKind.FILTER, null, () -> {
+            if (path == null) {
+                return;
+            }
+            contextFilterValues.remove(path);
+            explicitContextFilter = null;
+            rebuildContextSpecification();
+        });
     }
 
     // === Панель контекст-фильтров ===
@@ -1047,13 +1195,16 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
 
     /** Положить значение панели (null — убрать) и пересобрать фильтр. */
     private void putContextValue(String path, Object value) {
-        if (openingContextFilterValues.containsKey(path)) return;
-        if (ContextFilterConditions.empty(value)) {
-            contextFilterValues.remove(path);
-        } else {
-            contextFilterValues.put(path, value);
-        }
-        rebuildContextFilter();
+        if (interaction != null) syncContextPanel();
+        interact(InteractionKind.FILTER, null, () -> {
+            if (openingContextFilterValues.containsKey(path)) return;
+            if (ContextFilterConditions.empty(value)) {
+                contextFilterValues.remove(path);
+            } else {
+                contextFilterValues.put(path, value);
+            }
+            rebuildContextFilter();
+        });
     }
 
     /** Пересобрать единый Specification контекст-фильтра из выбранных значений (AND). */
@@ -1151,6 +1302,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
                      org.ipro.filtergrid.grouping.GroupValuesService<T> groupValuesService,
                      List<ColumnPath> columns) {
         this.metadata = metadata;
+        this.dataService = service;
         com.vaadin.flow.component.ComponentUtil.setData(this, CommandBar.class, commandBar);
         addAttachListener(event -> scheduleCommandValidation());
         this.defaultColumns = List.copyOf(columns);
@@ -1334,7 +1486,8 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
                     notifyBlocked(decision);
                     return;
                 }
-                if (onAdd != null) onAdd.accept(null);
+                if (interaction != null) interact(InteractionKind.CREATE, null, () -> commitSelection(null));
+                else if (onAdd != null) onAdd.accept(null);
             });
         addButton = addCommand.button();
 
@@ -1347,7 +1500,8 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
                     return;
                 }
                 if (selected != null && selected.getId() != null && onCopy != null) {
-                    onCopy.accept(selected);
+                    if (interaction != null) interact(InteractionKind.COPY, selected, () -> commitSelection(null));
+                    else onCopy.accept(selected);
                 }
             });
         copyButton = copyCommand.button();
@@ -1495,7 +1649,9 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
             return;
         }
         if (onEdit != null) {
-            onEdit.accept(selected);
+            if (interaction != null) interact(action == CrudAction.OPEN ? InteractionKind.OPEN : InteractionKind.EDIT,
+                selected, () -> commitSelection(selected));
+            else onEdit.accept(selected);
         }
     }
 
@@ -1517,12 +1673,29 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         Grid<T> grid = filterGrid.getGrid();
         grid.setSelectionMode(Grid.SelectionMode.SINGLE);
         grid.asSingleSelect().addValueChangeListener(e -> {
+            if (syncingSelection) return;
+            if (interaction != null) {
+                T proposed = e.getValue(); syncingSelection = true;
+                try { grid.asSingleSelect().setValue(approvedSelection); }
+                finally { syncingSelection = false; }
+                requestSelection(proposed); return;
+            }
             updateActionStates();
             if (detailPanel != null) detailPanel.select(e.getValue());
         });
         grid.addItemDoubleClickListener(e -> {
             if (e.isFromClient()) org.ipro.vaadin.telemetry.VaadinPresence.observedAction(this);
             handleRowDoubleClick(e.getItem());
+        });
+        grid.addSortListener(event -> {
+            if (interaction == null || syncingSort) return;
+            var proposed = List.copyOf(event.getSortOrder()); var previous = approvedSort;
+            syncingSort = true; try { grid.sort(previous); } finally { syncingSort = false; }
+            interact(InteractionKind.SORT, null, () -> {
+                syncingSort = true;
+                try { approvedSort = proposed; grid.sort(proposed); }
+                finally { syncingSort = false; }
+            });
         });
         updateActionStates();
     }
@@ -1537,6 +1710,14 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
      */
     void handleRowDoubleClick(T item) {
         if (item == null) {
+            return;
+        }
+        if (interaction != null) {
+            ActionDecision edit = decide(CrudAction.EDIT, item);
+            ActionDecision open = decide(CrudAction.OPEN, item);
+            if (edit.actionable() || open.actionable()) interact(edit.actionable() ? InteractionKind.EDIT : InteractionKind.OPEN,
+                item, () -> commitSelection(item));
+            else notifyBlocked(blockedExplanation(edit, open));
             return;
         }
         ActionDecision edit = decide(CrudAction.EDIT, item);
@@ -1577,7 +1758,12 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     // === Данные ===
 
     public void refresh() {
-        filterGrid.refreshAll();
+        interact(InteractionKind.REFRESH, null, () -> {
+            if (interaction == null) { filterGrid.refreshAll(); return; }
+            boolean previous = syncingSelection; syncingSelection = true;
+            try { filterGrid.refreshAll(); }
+            finally { syncingSelection = previous; }
+        });
     }
 
     private String entityName() {
@@ -1592,7 +1778,20 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         dialog.setCancelable(true);
         dialog.setConfirmText("Удалить");
         dialog.setConfirmButtonTheme("error primary");
+        var answered = new java.util.concurrent.atomic.AtomicBoolean();
         dialog.addConfirmListener(e -> {
+            if (!answered.compareAndSet(false, true)) return;
+            dialog.close();
+            if (interaction != null) {
+                interact(InteractionKind.DELETE, entity, () -> {
+                    ActionDecision decision = decide(CrudAction.DELETE, entity);
+                    if (!decision.actionable()) throw new AccessDeniedException(decision.message());
+                    if (service == null) throw new IllegalStateException("Delete service is unavailable");
+                    service.delete((ID) entity.getId());
+                    interaction.deleted(entity);
+                });
+                return;
+            }
             if (service != null) {
                 OperationScope scope = null;
                 try {
@@ -1617,6 +1816,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
                 onDelete.accept(entity);
             }
         });
+        dialog.addCancelListener(e -> answered.compareAndSet(false, true));
         dialog.open();
     }
 
@@ -1678,13 +1878,15 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     private void applyColumns(List<ColumnPath> columns) {
-        if (columns == null || columns.isEmpty()) return;
-        this.activeColumns = deduplicate(columns);
-        filterGrid.rebuildColumns(this::configureColumnsAndFilters);
-        if (afterColumnsConfigured != null) {
-            afterColumnsConfigured.run();
-        }
-        refresh();
+        interact(InteractionKind.FILTER, null, () -> {
+            if (columns == null || columns.isEmpty()) return;
+            this.activeColumns = deduplicate(columns);
+            filterGrid.rebuildColumns(this::configureColumnsAndFilters);
+            if (afterColumnsConfigured != null) {
+                afterColumnsConfigured.run();
+            }
+            refresh();
+        });
     }
 
     private static List<ColumnPath> deduplicate(List<ColumnPath> columns) {
@@ -1742,7 +1944,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     }
 
     public T getSelectedItem() {
-        return filterGrid.getGrid().asSingleSelect().getValue();
+        return interaction == null ? filterGrid.getGrid().asSingleSelect().getValue() : approvedSelection;
     }
 
     public EntityMetadataInfo getMetadata() {

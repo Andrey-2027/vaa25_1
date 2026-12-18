@@ -28,6 +28,19 @@ import java.util.function.Consumer;
  * о координаторе не знает — навигацию подставляет сам координатор.</p>
  */
 public interface FormNavigator {
+    <T extends IdentifiableEntity<Long>> MasterDetailForm<T> createMasterDetail(
+        Class<T> entityClass, String variant, Map<String, Object> parameters);
+    default <T extends IdentifiableEntity<Long>> MasterDetailForm<T> createMasterDetail(Class<T> type) {
+        return createMasterDetail(type, null, null);
+    }
+    /** Create an empty, independently owned slot; opening is a guarded asynchronous request. */
+    <T extends IdentifiableEntity<Long>> EmbeddedItemHost<T> createEmbeddedItemHost(
+        Class<T> entityClass, String variant, Consumer<T> onSaved);
+
+    default <T extends IdentifiableEntity<Long>> EmbeddedItemHost<T> createEmbeddedItemHost(Class<T> entityClass) {
+        return createEmbeddedItemHost(entityClass, null, null);
+    }
+
     default <T extends IdentifiableEntity<Long>, ID> ListForm<T, ID> createFilteredListForm(
             Class<T> entityClass, String variant, org.ipro.form.registry.Filter<?>... filters) {
         return createListForm(entityClass, variant,

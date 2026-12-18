@@ -20,6 +20,14 @@ import java.util.function.Consumer;
  */
 public interface WorkspaceGateway {
 
+    /** Optional opening owner. Detaching or hiding a tab must not dispose it. */
+    interface EntryLifecycle {
+        /** Asynchronous guard; only the supplied continuation may physically remove the tab. */
+        void beforeClose(Runnable proceed);
+        /** Called exactly at final removal, never on tab selection or temporary detach. */
+        void dispose();
+    }
+
     /** Открыть (или активировать существующую) вкладку с View-классом. */
     <T extends Component> void open(Class<T> viewType, String entryId,
                                     String tabTitle, Consumer<T> initializer);

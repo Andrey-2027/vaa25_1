@@ -4,37 +4,34 @@ import com.vaadin.flow.component.combobox.MultiSelectComboBox;
 import com.vaadin.flow.component.textfield.PasswordField;
 import org.ip.application.user.UserPasswordChangePermission;
 import org.ip.application.user.UserRoleAssignmentPermission;
-import org.ipro.form.FieldFactory;
+import org.ipro.crud.EntityLookup;
+import org.ipro.form.builder.External;
+import org.ipro.form.builder.FormBehavior;
+import org.ipro.form.builder.FormFor;
+import org.ipro.form.builder.FormLifecycle.Access;
+import org.ipro.form.builder.FormLifecycle.Change;
+import org.ipro.form.builder.FormLifecycle.Opening;
+import org.ipro.form.builder.FormLifecycle.State;
+import org.ipro.form.builder.ValueType;
+import org.ipro.form.builder.layout.ItemFormLayout;
+import org.ipro.form.builder.layout.Layout;
 import org.ipro.form.builtin.ItemForm;
-import org.ipro.metadata.EntityMetadataInfo;
 import org.ip.model.Role;
 import org.ip.model.User;
 
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
- * Форма элемента для {@link User} — написана вручную (наследование ItemForm, composition
- * не в буквальном смысле "нет наследования вообще", а в смысле "дополняем существующий
- * компонент прямым кодом", как WorkshopItemForm) — два аспекта, которые generic-механизм
- * не покрывает:
- *   - пароль нужно хэшировать при сохранении (см. User.rawPassword/UserService) — не
- *     обычное свойство сущности, которое можно просто отрисовать и записать как есть;
- *   - множественный выбор ролей (Set&lt;Role&gt;) — сейчас нет FieldType для
- *     "множественная ссылка на сущности", это единичный случай, не стоит обобщать
- *     платформу под него заранее.
- *
- * <p><b>Доступность полей — тот же ответ, что у серверного пути.</b> И пароль, и набор ролей
- * защищены отдельными операциями владельца, поэтому поле спрашивает решение у
- * {@link UserRoleAssignmentPermission} и {@link UserPasswordChangePermission}, а не живёт по
- * собственному условию формы: открытое поле, которое сервер откажет, — обещание, которого никто
- * не исполнит (то же правило, что у кнопок AttributeTypeForm). Значение read-only поля остаётся
- * в форме, поэтому сохранение без изменения ролей приходит на границу как «набор не менялся».</p>
+ * Пароль и назначения ролей используют общий binding; права принадлежат владельцам операций.
  */
+@FormFor(User.class)
 public class UserItemForm extends ItemForm<User> {
 
+    private static final int ROLE_LIMIT = 200;
     private static final String PASSWORD_HINT =
         "Оставьте пустым при редактировании, чтобы не менять пароль";
     private static final String NO_PASSWORD_RIGHT =
@@ -44,82 +41,85 @@ public class UserItemForm extends ItemForm<User> {
     private static final String OWN_ROLES_HINT =
         "Роли своей учётной записи назначает другой держатель права";
 
-    private final PasswordField passwordField = new PasswordField("Пароль");
-    private final MultiSelectComboBox<Role> rolesField = new MultiSelectComboBox<>("Роли");
+    private final EntityLookup lookup;
     private final UserRoleAssignmentPermission rolePermissions;
     private final UserPasswordChangePermission passwordPermissions;
+    private String openingUsername;
+    private boolean persistedTargetCaptured;
 
-    public UserItemForm(EntityMetadataInfo metadata, FieldFactory fieldFactory, List<Role> allRoles,
-                        UserRoleAssignmentPermission rolePermissions,
+    private final External<User, String, PasswordField> password =
+        external("rawPassword", ValueType.of(String.class), this::createPasswordField)
+            .bind(user -> "", (user, value) -> user.setRawPassword(value.isBlank() ? null : value))
+            .requiredWhen(State::isNew).access(this::passwordAccess).sensitive();
+    private final External<User, Set<Role>, MultiSelectComboBox<Role>> roles =
+        external("roles", ValueType.set(Role.class, Role::getId), this::createRolesField)
+            .bind(User::getRoles, (user, value) -> user.setRoles(new HashSet<>(value)))
+            .access(this::rolesAccess).readPaths("roles");
+
+    public UserItemForm(EntityLookup lookup, UserRoleAssignmentPermission rolePermissions,
                         UserPasswordChangePermission passwordPermissions) {
-        super(metadata, fieldFactory);
-
-        this.rolePermissions = rolePermissions;
-        this.passwordPermissions = passwordPermissions;
-
-        passwordField.setWidthFull();
-        passwordField.setHelperText(PASSWORD_HINT);
-
-        rolesField.setWidthFull();
-        rolesField.setItems(allRoles);
-        rolesField.setItemLabelGenerator(Role::getName);
-
-        getFormLayout().add(passwordField, rolesField);
-        applyAdministrationFieldAccess(null);
+        this.lookup = Objects.requireNonNull(lookup);
+        this.rolePermissions = Objects.requireNonNull(rolePermissions);
+        this.passwordPermissions = Objects.requireNonNull(passwordPermissions);
     }
 
-    @Override
-    public void setEntity(User entity) {
-        super.setEntity(entity);
-        refreshAdministrationFields(entity);
+    @Override protected ItemFormLayout layout(Layout l) {
+        return l.of(l.remainingFields(), password.element(l), roles.element(l));
     }
 
-    @Override
-    public void applyPersistedEntity(User saved) {
-        super.applyPersistedEntity(saved);
-        refreshAdministrationFields(saved);
+    @Override protected void behavior(FormBehavior b) {
+        lifecycle(b).onPrepare(this::prepareRoles);
     }
 
-    private void refreshAdministrationFields(User entity) {
-        passwordField.clear();
-        passwordField.setRequiredIndicatorVisible(entity == null || entity.getId() == null);
-        rolesField.setValue(entity != null ? new HashSet<>(entity.getRoles()) : Set.of());
-        applyAdministrationFieldAccess(entity != null ? entity.getUsername() : null);
+    private PasswordField createPasswordField() {
+        var editor = new PasswordField("Пароль");
+        editor.setWidthFull();
+        return editor;
     }
 
-    /**
-     * Создание идёт мимо {@link #setEntity}: форма готовит новую сущность сама, поэтому доступ
-     * полей пересчитывается и здесь — иначе на новой записи осталось бы решение от прошлой.
-     */
-    @Override
-    public User initializeNewEntity(Map<String, Object> initialValues) {
-        User created = super.initializeNewEntity(initialValues);
-        passwordField.clear();
-        passwordField.setRequiredIndicatorVisible(true);
-        rolesField.setValue(Set.of());
-        applyAdministrationFieldAccess(null);
-        return created;
+    private MultiSelectComboBox<Role> createRolesField() {
+        var editor = new MultiSelectComboBox<Role>("Роли");
+        editor.setWidthFull();
+        editor.setItemLabelGenerator(Role::getName);
+        return editor;
     }
 
-    @Override
-    public User getEntity() {
-        User user = super.getEntity();
-        user.setRoles(new HashSet<>(rolesField.getValue()));
-        String password = passwordField.getValue();
-        user.setRawPassword(password == null || password.isBlank() ? null : password);
-        return user;
+    private Access passwordAccess(State<User> state) {
+        return passwordPermissions.canChangePassword()
+            ? Access.allow(PASSWORD_HINT) : Access.deny(NO_PASSWORD_RIGHT);
     }
 
-    /** Решение о доступности полей — у владельцев операций, а не у формы. */
-    private void applyAdministrationFieldAccess(String targetUsername) {
-        boolean rolesAllowed = rolePermissions.canAssignRoles();
-        boolean rolesForThisRecord = rolePermissions.canAssignRolesFor(targetUsername);
-        rolesField.setReadOnly(!rolesForThisRecord);
-        rolesField.setHelperText(rolesForThisRecord ? null
-            : rolesAllowed ? OWN_ROLES_HINT : NO_ROLES_RIGHT);
+    private Access rolesAccess(State<User> state) {
+        // Новая запись впервые получает canonical target после сохранения. Для существующей
+        // записи target фиксируется в prepare: правка логина в UI не снимает запрет своих ролей.
+        if (!persistedTargetCaptured && state.reason() == Change.SAVED && !state.isNew()) {
+            openingUsername = state.entity().getUsername();
+            persistedTargetCaptured = true;
+        }
+        if (rolePermissions.canAssignRolesFor(openingUsername)) return Access.allow(null);
+        return Access.deny(rolePermissions.canAssignRoles() ? OWN_ROLES_HINT : NO_ROLES_RIGHT);
+    }
 
-        boolean passwordAllowed = passwordPermissions.canChangePassword();
-        passwordField.setReadOnly(!passwordAllowed);
-        passwordField.setHelperText(passwordAllowed ? PASSWORD_HINT : NO_PASSWORD_RIGHT);
+    private void prepareRoles(Opening<User> opening) {
+        persistedTargetCaptured = !opening.state().isNew();
+        openingUsername = persistedTargetCaptured ? opening.state().entity().getUsername() : null;
+        // Дополнительная запись — sentinel переполнения, а не молчаливое обрезание справочника.
+        var found = lookup.search(Role.class, List.of("name"), "", ROLE_LIMIT + 1);
+        if (found.size() > ROLE_LIMIT)
+            throw new IllegalStateException("Справочник ролей превышает 200 записей: нужен отдельный сценарий поиска");
+        var options = new LinkedHashMap<Long, Role>();
+        found.forEach(role -> options.put(Objects.requireNonNull(role.getId(), "Saved role id"), role));
+        for (Role assigned : opening.state().entity().getRoles()) {
+            Long id = Objects.requireNonNull(assigned.getId(), "Assigned role id");
+            if (!options.containsKey(id)) {
+                var available = lookup.findSelectedById(Role.class, id);
+                if (available.isEmpty()) {
+                    // Сохраняем canonical назначения; недоступный набор не разрешаем менять.
+                    opening.restrict(roles, Access.deny("Назначенная роль недоступна: набор ролей сохранён без изменения"));
+                    options.put(id, assigned);
+                } else options.put(id, available.get());
+            }
+        }
+        opening.editor(roles).setItems(options.values()).setIdentifierProvider(Role::getId);
     }
 }

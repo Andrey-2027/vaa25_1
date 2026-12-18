@@ -7,9 +7,9 @@ import org.ip.application.user.UserRoleAssignmentPermission;
 import org.ip.model.Role;
 import org.ip.model.User;
 import org.ipro.crud.LookupService;
+import org.ipro.crud.EntityLookup;
 import org.ipro.form.FieldFactory;
 import org.ipro.form.SelectionFormAssembler;
-import org.ipro.metadata.EntityMetadataInfo;
 import org.ipro.metadata.MetadataResolver;
 import org.junit.jupiter.api.Test;
 
@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -32,6 +31,7 @@ import static org.mockito.Mockito.when;
  */
 class UserItemFormAccessTest {
 
+    private final EntityLookup lookup = mock(EntityLookup.class);
     private final UserRoleAssignmentPermission rolePermissions =
         mock(UserRoleAssignmentPermission.class);
     private final UserPasswordChangePermission passwordPermissions =
@@ -42,10 +42,8 @@ class UserItemFormAccessTest {
         when(rolePermissions.canAssignRoles()).thenReturn(true);
         when(rolePermissions.canAssignRolesFor(null)).thenReturn(true);
         when(passwordPermissions.canChangePassword()).thenReturn(true);
-        Role role = new Role("AF54");
-        var fields = new FieldFactory(mock(LookupService.class), mock(SelectionFormAssembler.class));
-        var form = new UserItemForm(new MetadataResolver().resolve(User.class), fields, List.of(role),
-            rolePermissions, passwordPermissions);
+        Role role = role(1L, "AF54");
+        var form = form(List.of(role));
         var password = passwordField(form);
         var roles = rolesField(form);
         assertThat(password.getLabel()).isEqualTo("Пароль");
@@ -76,7 +74,7 @@ class UserItemFormAccessTest {
         form.setEntity(user("other"));
 
         assertThat(rolesField(form).isReadOnly()).isFalse();
-        assertThat(rolesField(form).getHelperText()).isNull();
+        assertThat(rolesField(form).getHelperText()).isNullOrEmpty();
         assertThat(passwordField(form).isReadOnly()).isFalse();
         assertThat(passwordField(form).getHelperText()).contains("Оставьте пустым");
     }
@@ -114,7 +112,7 @@ class UserItemFormAccessTest {
             .isEqualTo("Нет права «Смена пароля пользователя» — пароль меняет держатель права");
     }
 
-    /** Создание идёт мимо {@code setEntity}: решение пересчитывается и там. */
+    /** Новое открытие имеет собственную цель и решение; экземпляры форм не переиспользуются. */
     @Test
     void creatingARecordRecomputesTheSameDecision() {
         when(rolePermissions.canAssignRoles()).thenReturn(true);
@@ -125,22 +123,30 @@ class UserItemFormAccessTest {
         form.setEntity(user("self"));
         assertThat(rolesField(form).isReadOnly()).isTrue();
 
-        form.initializeNewEntity(null);
+        var created = form();
+        created.initializeNewEntity(null);
 
-        assertThat(rolesField(form).isReadOnly())
+        assertThat(rolesField(created).isReadOnly())
             .as("новая запись не является своей: учётной записи ещё нет")
             .isFalse();
-        assertThat(passwordField(form).isReadOnly()).isFalse();
+        assertThat(passwordField(created).isReadOnly()).isFalse();
     }
 
     private UserItemForm form() {
-        EntityMetadataInfo metadata = mock(EntityMetadataInfo.class);
-        doReturn(User.class).when(metadata).getEntityClass();
-        when(metadata.getFormFields()).thenReturn(List.of());
+        return form(List.of(role(1L, "ADMIN")));
+    }
+
+    private UserItemForm form(List<Role> allRoles) {
+        when(lookup.search(Role.class, List.of("name"), "", 201)).thenReturn(allRoles);
         FieldFactory fieldFactory =
             new FieldFactory(mock(LookupService.class), mock(SelectionFormAssembler.class));
-        return new UserItemForm(metadata, fieldFactory, List.of(new Role("ADMIN")),
-            rolePermissions, passwordPermissions);
+        var form = new UserItemForm(lookup, rolePermissions, passwordPermissions);
+        form.buildDescription(new MetadataResolver().resolve(User.class), fieldFactory);
+        return form;
+    }
+
+    private static Role role(Long id, String name) {
+        var role = new Role(name); role.setId(id); return role;
     }
 
     @Test

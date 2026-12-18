@@ -39,11 +39,12 @@ public final class MetadataDrivenItemFormSaveAdapter {
     /** Сохранить форму через metadata-driven aggregate service и применить persisted state. */
     public <T extends IdentifiableEntity<Long>> FormSaveResult<T> save(ItemForm<T> form) {
         Objects.requireNonNull(form, "form must not be null");
+        if (form.isRecoveryRequired()) return form.save();
+        FormSaveHandler.requireCommitBoundary();
         T aggregate = form.getEntity();
         MetadataDrivenAggregateSaveService.AggregateSaveResult<T> result =
             aggregateSaveService.save(aggregate, harvest(form), EventSource.UI);
-        apply(form, result);
-        return new FormSaveResult.Success<>(result.aggregate());
+        return form.completeCommittedSave(result.aggregate(), () -> apply(form, result));
     }
 
     /** Снять только фактически подключённые секции формы. */

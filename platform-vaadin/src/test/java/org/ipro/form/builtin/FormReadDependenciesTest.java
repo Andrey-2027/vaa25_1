@@ -3,6 +3,7 @@ package org.ipro.form.builtin;
 import org.ipro.crud.BaseEntity;
 import org.ipro.form.builder.ItemFormCustomizationRegistrar;
 import org.ipro.form.builder.FormFor;
+import org.ipro.form.builder.ValueType;
 import org.ipro.form.builder.layout.*;
 import org.ipro.form.registry.FormRegistry;
 import org.ipro.metadata.MetadataResolver;
@@ -34,6 +35,27 @@ class FormReadDependenciesTest {
         @Override protected ItemFormLayout layout(Layout l) {
             return l.of(l.display(includeNested ? "target.leaf.name" : "code"));
         }
+    }
+
+    @FormFor(value = Root.class, variant = "external")
+    static class ExternalDescription extends ItemForm<Root> {
+        final org.ipro.form.builder.External<Root, String, com.vaadin.flow.component.textfield.TextField> computed =
+            external("computed", ValueType.of(String.class), ExternalDescription::forbiddenFactory)
+                .bind(root -> root.target.leaf.name, (root, value) -> {}).readPaths("target.leaf.name");
+        private static com.vaadin.flow.component.textfield.TextField forbiddenFactory() { throw new AssertionError("Factory at describe time"); }
+        @Override protected ItemFormLayout layout(Layout l) { return l.of(computed.element(l)); }
+    }
+
+    @Test void externalReadDependenciesReachRegistryAndInvalidPathFailsBeforeFactory() {
+        var registry = new FormRegistry();
+        var registrar = new ItemFormCustomizationRegistrar(registry, List.of());
+        registrar.setAnnotatedForms(List.of(ExternalDescription.class), metadata, new DefaultListableBeanFactory());
+        registrar.afterPropertiesSet(); registrar.afterSingletonsInstantiated();
+        assertThat(registry.getItemReadPaths(Root.class, "external")).containsExactly("target.leaf");
+        var bad = new ExternalDescription();
+        bad.computed.readPaths("target.absent");
+        assertThatThrownBy(() -> bad.describeLayout(metadata.resolve(Root.class)))
+            .hasMessageContaining(bad.getClass().getName()).hasMessageContaining("absent");
     }
 
     @Test void pathsComeFromTheFinalTreeIncludingLaterTabsAndExplicitFormatterInputs() {

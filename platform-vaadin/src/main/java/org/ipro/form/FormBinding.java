@@ -66,7 +66,7 @@ public class FormBinding {
             isEmpty, setReadOnly);
     }
 
-    private FormBinding(BindingDescriptor descriptor,
+    protected FormBinding(BindingDescriptor descriptor,
                         FieldMetadataInfo fieldInfo,
                         Component component,
                         Function<Object, Object> readFromEntity,

@@ -152,8 +152,12 @@ class WorkshopItemFormTest {
         assertThat(readonly.isReadOnly()).isTrue();
         assertThat(readonly.getEntityField("name",String.class).isReadOnly()).isTrue();
     }
-    @Test void oldConstructorFormsStillBuildInTheSameContext() {
+    @Test void migratedUserAndLegacyConstructorFormsBuildInTheSameContext() {
         assertThat(resolver.resolveItemForm(User.class,null,null,null)).isInstanceOf(UserItemForm.class);
+        assertThat(resolver.resolveItemForm(Nomenclature.class,null,null,null)).isInstanceOf(NomenclatureItemForm.class)
+            .satisfies(form -> assertThat(((ItemForm<?>) form).isDescriptionForm()).isTrue());
+        assertThat(metadata.resolve(Nomenclature.class).getSelectColumnPaths()).extracting(org.ipro.metadata.ColumnPath::getKey)
+            .containsExactly("code", "name", "typeNom");
         var correction=resolver.resolveItemForm(AccountingObjectCorrection.class,null,null,null);
         assertThat(correction).isInstanceOf(AccountingObjectCorrectionFormConfig.CorrectionForm.class);
         assertThat(correction.getEntityField("date",java.time.LocalDateTime.class)).isNotNull();

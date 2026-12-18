@@ -149,7 +149,7 @@ class PlatformVaadinSurfaceTest {
                 + " Б1 добавила INTERNAL поиск автокомплита с отбором выбора FilterableSearchFunction — итого 141;"
                 + " последующие срезы довели состав до 200; FQ-9 добавила QueryListNode и два порта — итого 203;"
                 + " FQ-10 добавила ListDetailLayout и внутренний ListDetailPanel, ДГ2-17-3.5 добавил VaadinPresence; ДГ2-14.2 добавил RecordHistoryOpener — итого 207")
-            .hasSize(207);
+            .hasSize(216); // EF1-07: MasterDetailForm added to the reviewed public API.
         assertThat(withoutRole)
             .as("тип будущего platform-vaadin без роли: классификация — решение, которое нужно"
                 + " принять до переноса, а не после него")

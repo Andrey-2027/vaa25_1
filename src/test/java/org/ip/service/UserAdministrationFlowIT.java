@@ -10,6 +10,9 @@ import org.ip.config.DataInitializer;
 import org.ip.model.Role;
 import org.ip.model.User;
 import org.ip.views.forms.UserItemForm;
+import org.ipro.form.FormSaveHandler;
+import org.ipro.form.FormSaveResult;
+import org.ipro.identity.IdentifiableEntity;
 import org.ipro.form.registry.FormResolver;
 import org.ipro.rls.AccessGrant;
 import org.ipro.rls.c5.C5AccessDeniedException;
@@ -46,7 +49,9 @@ class UserAdministrationFlowIT {
     @Autowired UserService users;
     @Autowired org.ipro.data.EntityDataAccess access;
     @Autowired PasswordEncoder passwords;
-    @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager entityManager;
+    @Autowired FormSaveHandler<IdentifiableEntity<Long>> formSaves;
+    @Autowired org.ipro.rls.AccessGrantRepository grants;
+    private UI currentUi;
     private String actor;
 
     @BeforeEach
@@ -54,13 +59,14 @@ class UserAdministrationFlowIT {
         actor = "user-ui-" + UUID.randomUUID().toString().substring(0, 8);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
             actor, "n/a", List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));
-        UI.setCurrent(new UI());
+        currentUi = new UI(); UI.setCurrent(currentUi);
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(new MockHttpServletRequest()));
     }
 
     @AfterEach
     void logout() {
         UI.setCurrent(null);
+        currentUi = null;
         SecurityContextHolder.clearContext();
         RequestContextHolder.resetRequestAttributes();
     }
@@ -72,14 +78,17 @@ class UserAdministrationFlowIT {
     }
 
     @Test
-    void creationNeedsRoleReadEvenWithUserRead() {
+    void preparingCreationNeedsRoleReadEvenWithUserRead() {
         grant(User.class);
-        assertThatThrownBy(() -> forms.resolveItemForm(User.class, null, null, Map.of()))
+        // Description/build is query-free; the bounded role lookup belongs to preparation.
+        var form = forms.resolveItemForm(User.class, null, null, Map.of());
+        assertThatThrownBy(form::initializeNewEntity)
             .isInstanceOf(C5AccessDeniedException.class).hasMessageContaining(Role.class.getName());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
     void createsUserThroughExistingFormAndReturnsItInCanonicalList() {
         grant(User.class);
         grant(Role.class);
@@ -98,20 +107,22 @@ class UserAdministrationFlowIT {
         assertThat(form).isInstanceOf(UserItemForm.class);
         form.initializeNewEntity(null);
         ((TextField) form.getField("username")).setValue("rest-check-" + actor);
-        PasswordField password = form.getFormLayout().getChildren().filter(PasswordField.class::isInstance)
-            .map(PasswordField.class::cast).findFirst().orElseThrow();
+        PasswordField password = (PasswordField) form.getField("rawPassword");
         password.setValue("test-only-secret");
-        MultiSelectComboBox<Role> roles = form.getFormLayout().getChildren()
-            .filter(MultiSelectComboBox.class::isInstance)
-            .map(component -> (MultiSelectComboBox<Role>) component).findFirst().orElseThrow();
+        MultiSelectComboBox<Role> roles = (MultiSelectComboBox<Role>) form.getField("roles");
         roles.setValue(Set.of(role));
 
-        User saved = users.save(form.getEntity());
+        form.setSaveHandler((FormSaveHandler) formSaves);
+        var result = form.save();
+        assertThat(result).isInstanceOf(FormSaveResult.Success.class);
+        User saved = ((FormSaveResult.Success<User>) result).saved();
         assertThat(saved.getId()).isNotNull();
         assertThat(saved.getRawPassword()).isNull();
         assertThat(passwords.matches("test-only-secret", saved.getPassword())).isTrue();
         assertThat(saved.getRoles()).extracting(Role::getName).contains(role.getName());
         assertThat(users.findAll()).extracting(User::getUsername).contains(saved.getUsername());
+        assertThat(password.getValue()).isEmpty();
+        assertThat(form.isDirty()).isFalse();
     }
 
     private void grant(Class<?> type) {
@@ -120,8 +131,7 @@ class UserAdministrationFlowIT {
         grant.setSubjectKey(actor);
         grant.setDimension(C5PermissionKeys.entityRead(type));
         grant.setCanRead(true);
-        entityManager.persist(grant);
-        entityManager.flush();
+        grants.saveAndFlush(grant);
     }
 
     /** Именованная операция: право выражается строкой ключа {@code ACTION:...} (ADR-0019 §1). */
@@ -131,8 +141,7 @@ class UserAdministrationFlowIT {
         action.setSubjectKey(actor);
         action.setDimension(C5PermissionKeys.action(permissionId));
         action.setCanUpdate(true);
-        entityManager.persist(action);
-        entityManager.flush();
+        grants.saveAndFlush(action);
     }
 
     /** Операция — отдельная строка того же ключа {@code ENTITY:<SimpleName>} (ADR-0017 §3). */
@@ -144,8 +153,7 @@ class UserAdministrationFlowIT {
             operations.setDimension(C5PermissionKeys.entityOperations(type));
             operations.setCanUpdate(true);
             operations.setCanDelete(true);
-            entityManager.persist(operations);
+            grants.saveAndFlush(operations);
         }
-        entityManager.flush();
     }
 }

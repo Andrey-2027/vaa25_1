@@ -32,8 +32,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 @SpringBootTest(classes = Application.class)
 class ItemFormConstructionTest {
     @MockitoBean DataInitializer initializer;
-    // Nomenclature and User eagerly load dictionaries in their factories. Construction
-    // uses empty lookup results, as in ExplorerFormPreview; data access is tested separately.
+    // Migrated User/Nomenclature do not query lookup during description/build. Other legacy
+    // forms still use this mock; targeted migration tests verify absence of unwanted reads.
     @MockitoBean LookupService lookups;
     // Construction has no authenticated UI; runtime permissions are covered by EmbeddedListRuntimeIT.
     @MockitoBean org.ipro.form.registry.EmbeddedListFactory embeddedLists;

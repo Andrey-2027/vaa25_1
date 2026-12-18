@@ -156,7 +156,7 @@ class PlatformVaadinModuleTest {
                 + " EmbeddedListContent и EmbeddedQueryListFactory — итого 203; FQ-10 добавила ListDetailLayout"
                 + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206; ДГ2-14.2 добавил RecordHistoryOpener — итого 207; актуальный перечень ведёт"
                 + " VaadinModuleCompositionTest")
-            .isEqualTo(207);
+            .isEqualTo(216); // EF1-07: MasterDetailForm added to the reviewed public API.
         assertThat(copies)
             .as("тип есть и в модуле, и в дереве приложения — это split package: компилятор"
                 + " различает такие копии по порядку classpath, а не по замыслу, поэтому"

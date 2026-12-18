@@ -45,7 +45,22 @@ public class BrowserView extends VerticalLayout {
         if(id==null){Map<String,Object> initial=new HashMap<>();if(metadata.resolve(type).getFieldByName("date")!=null)initial.put("date",java.time.LocalDate.of(2026,10,31));
             if(metadata.resolve(type).getFieldByName("counterparty")!=null&&owner.getValue()!=null)initial.put("counterparty",owner.getValue());form.initializeNewEntity(initial);
         }else{form.setEntity((IdentifiableEntity)data.detail(type,id).orElseThrow());lastId=id;}
-        body.add(new Button("Сохранить карточку",e->{var result=form.save();if(result instanceof FormSaveResult.Success success){lastId=(Long)((IdentifiableEntity)success.saved()).getId();status.setText("Сохранено ID="+lastId);reload();}else if(result instanceof FormSaveResult.Failure f){status.setText("Ошибка: "+String.join("; ",(List<String>)f.messages()));}else status.setText("Конфликт: "+result);}),form);
+        body.add(new Button("Сохранить карточку", e -> {
+            var result = form.save();
+            if (result instanceof FormSaveResult.Success success) {
+                lastId = (Long) ((IdentifiableEntity) success.saved()).getId();
+                status.setText("Сохранено ID=" + lastId); reload();
+            } else if (result instanceof FormSaveResult.CommittedUiFailure saved) {
+                lastId = (Long) ((IdentifiableEntity) saved.saved()).getId();
+                status.setText("Данные записаны ID=" + lastId + ". Обновление карточки не завершено; откройте её повторно.");
+            } else if (result instanceof FormSaveResult.Uncertain) {
+                status.setText("Исход записи неизвестен. Повторная запись заблокирована; проверьте данные отдельно.");
+            } else if (result instanceof FormSaveResult.Conflict conflict) {
+                status.setText("Конфликт: " + String.join("; ", (List<String>) conflict.messages()));
+            } else if (result instanceof FormSaveResult.Failure failure) {
+                status.setText("Ошибка: " + String.join("; ", (List<String>) failure.messages()));
+            }
+        }), form);
         status.setText(id==null?"Новая карточка":"Повторно открыто ID="+id);
     }
     void delete(){var selected=grid.asSingleSelect().getValue();if(selected==null)return;try{data.delete(type,selected.getId());status.setText("Удалено");reload();}catch(RuntimeException e){status.setText("Отказ удаления: "+e.getMessage());}}

@@ -16,5 +16,17 @@ import org.ipro.identity.IdentifiableEntity;
  */
 public interface FormSaveHandler<T extends IdentifiableEntity<Long>> {
 
+    /**
+     * UI save must own its outer transaction boundary. A REQUIRED return inside
+     * an ambient transaction does not confirm commit. Call before harvesting/writing,
+     * including in custom handlers invoked directly rather than through ItemForm.
+     */
+    static void requireCommitBoundary() {
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()
+                || org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException("Сохранение карточки внутри внешней транзакции запрещено");
+        }
+    }
+
     FormSaveResult<T> save(ItemForm<T> form);
 }

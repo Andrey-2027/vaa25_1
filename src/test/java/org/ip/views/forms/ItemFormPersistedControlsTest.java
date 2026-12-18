@@ -23,7 +23,9 @@ class ItemFormPersistedControlsTest {
     @Test
     void nomenclatureBindingCommandsFollowTheFirstPersistedEntityAndReadOnlyReason() {
         var service = mock(NomSklAttributeService.class);
-        var form = new NomenclatureItemForm(metadata(Nomenclature.class), mock(FieldFactory.class), service, List.of());
+        var form = new NomenclatureItemForm(service, mock(org.ipro.crud.EntityLookup.class));
+        form.buildDescription(metadata(Nomenclature.class), mock(FieldFactory.class));
+        form.initializeNewEntity();
         var bind = button(form, "Привязать атрибут");
         assertThat(bind.isEnabled()).isFalse();
         var saved = new Nomenclature();

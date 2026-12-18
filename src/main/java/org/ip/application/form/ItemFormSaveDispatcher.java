@@ -45,6 +45,8 @@ public class ItemFormSaveDispatcher implements FormSaveHandler<IdentifiableEntit
     @Override
     public FormSaveResult<IdentifiableEntity<Long>> save(ItemForm<IdentifiableEntity<Long>> form) {
         Objects.requireNonNull(form, "form must not be null");
+        if (form.isRecoveryRequired()) return form.save();
+        FormSaveHandler.requireCommitBoundary();
 
         var customHandler = handlerRegistry.find(form.getEntityClass());
         if (customHandler.isPresent()) {
@@ -70,8 +72,9 @@ public class ItemFormSaveDispatcher implements FormSaveHandler<IdentifiableEntit
 
         BaseService<IdentifiableEntity<Long>, Long> service = serviceLocator.findService(form.getEntityClass());
         IdentifiableEntity<Long> saved = service.save(form.getEntity());
-        form.applyPersistedEntity(saved);
-        form.commitSnapshot();
-        return new FormSaveResult.Success<>(saved);
+        return form.completeCommittedSave(saved, () -> form.applySavedState(() -> {
+            form.applyPersistedEntity(saved);
+            form.commitSnapshot();
+        }));
     }
 }

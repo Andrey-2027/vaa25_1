@@ -17,6 +17,16 @@ public record CustomNode(Component component, Supplier<? extends Component> fact
             throw new IllegalArgumentException("Specify either a component or a component factory");
     }
 
+    /** Keep the two-component record shape (including existing deconstruction patterns). */
+    public static CustomNode forPreview(Supplier<? extends Component> factory) {
+        return new CustomNode(null, new PreviewFactory(Objects.requireNonNull(factory)));
+    }
+
+    public boolean previewSafe() { return factory instanceof PreviewFactory; }
+    private record PreviewFactory(Supplier<? extends Component> delegate) implements Supplier<Component> {
+        @Override public Component get() { return delegate.get(); }
+    }
+
     /** Compatibility entry point for an already constructed component. */
     public CustomNode(Component component) {
         this(component, null);

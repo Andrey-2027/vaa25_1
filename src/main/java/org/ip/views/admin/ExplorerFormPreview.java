@@ -3,7 +3,6 @@ package org.ip.views.admin;
 import com.vaadin.flow.component.Component;
 import org.ip.model.*;
 import org.ip.views.forms.NomenclatureItemForm;
-import org.ip.views.forms.NomenclatureItemFormConfig;
 import org.ipro.crud.TableSectionService;
 import org.ipro.form.BindingDescriptor;
 import org.ipro.metadata.FieldMetadataInfo;
@@ -38,9 +37,8 @@ final class ExplorerFormPreview {
                 && registration.registrationClasses().isEmpty() ? null
                 : "Для этой регистрации безопасный путь предпросмотра не подключён";
         }
-        Class<?> expectedConfig = NomenclatureItemFormConfig.class;
         if (expectedForm == null || registration.formClass() != expectedForm
-                || !registration.registrationClasses().equals(List.of(expectedConfig.getName())))
+                || !registration.registrationClasses().equals(List.of(expectedForm.getName())))
             return "Для этой регистрации безопасный путь предпросмотра не подключён";
         return null;
     }
@@ -54,7 +52,8 @@ final class ExplorerFormPreview {
                 : new Nomenclature();
             LocalFields fields = new LocalFields(example
                 ? List.of(value.getUnitOfMeasurement(), value.getGroupNom()) : List.of());
-            NomenclatureItemForm form = NomenclatureItemForm.preview(metadata.resolve(Nomenclature.class), fields);
+            NomenclatureItemForm form = NomenclatureItemForm.preview();
+            form.buildDescription(metadata.resolve(Nomenclature.class), fields);
             fields.bind(form);
             attach(form, Nomenclature.class, metadata, fields);
             form.setReadOnly(true);

@@ -120,17 +120,17 @@ class EntitySummaryPanelTextTest {
     void theFormSourceShowsTheCheckedSymbolOrTheDeclaringPath() {
         EntitySummary.FormRow checked = new EntitySummary.FormRow(FormType.ITEM, null,
             "кастомная фабрика", false, "",
-            FactOrigin.REGISTRATION, "org.ip.views.forms.NomenclatureItemFormConfig");
+            FactOrigin.REGISTRATION, "org.ip.views.forms.NomenclatureItemForm");
         EntitySummary.FormRow pathOnly = new EntitySummary.FormRow(FormType.ITEM, null,
-            "кастомная фабрика", false, "org/ip/views/forms/NomenclatureItemFormConfig.java");
+            "кастомная фабрика", false, "org/ip/views/forms/NomenclatureItemForm.java");
         EntitySummary.FormRow platform = new EntitySummary.FormRow(FormType.LIST, null,
             "платформенная автогенерация", true, "");
 
         assertThat(EntitySummaryPanel.formSourceText(checked))
-            .isEqualTo("регистрация · org.ip.views.forms.NomenclatureItemFormConfig");
+            .isEqualTo("регистрация · org.ip.views.forms.NomenclatureItemForm");
         assertThat(EntitySummaryPanel.formSourceText(pathOnly))
             .as("путь декларанта показывается, когда проверенного символа нет")
-            .isEqualTo("регистрация · org/ip/views/forms/NomenclatureItemFormConfig.java");
+            .isEqualTo("регистрация · org/ip/views/forms/NomenclatureItemForm.java");
         assertThat(EntitySummaryPanel.formSourceText(platform))
             .isEqualTo("платформа");
     }

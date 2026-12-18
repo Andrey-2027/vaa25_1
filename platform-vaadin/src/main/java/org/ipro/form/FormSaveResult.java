@@ -9,8 +9,11 @@ import java.util.List;
  *
  * <p>Единственный канал передачи исхода {@code save()}: успех несёт сохранённую
  * сущность, ошибка — человекочитаемые сообщения (валидация, исключения из use case)
- * и причину. Исключения до UI не долетают: {@code ItemForm.save()} сам оборачивает
- * {@link RuntimeException} от обработчика в {@code Failure}.</p>
+ * и причину. После подтверждённого commit адаптер применяет UI через
+ * {@code ItemForm.completeCommittedSave}: ошибка этого применения —
+ * {@code CommittedUiFailure}, повторная запись запрещена до canonical recovery.
+ * Исключения до подтверждения результата {@code ItemForm.save()} переводит в
+ * {@code Failure}/{@code Conflict}.</p>
  *
  * <p>{@code Conflict} — отдельный исход, а не {@code Failure}: конфликт параллельного
  * сохранения ({@code @Version} в {@code BaseEntity}) означает, что данные формы
@@ -21,9 +24,36 @@ import java.util.List;
  * {@link #success()}; use case/adapter форму не закрывают.</p>
  */
 public sealed interface FormSaveResult<T extends IdentifiableEntity<Long>>
-        permits FormSaveResult.Success, FormSaveResult.Failure, FormSaveResult.Conflict {
+        permits FormSaveResult.Success, FormSaveResult.Failure, FormSaveResult.Conflict,
+                FormSaveResult.CommittedUiFailure, FormSaveResult.Uncertain {
 
     boolean success();
+
+    /** A confirmed write is independent of UI readiness. False does not prove rollback; check outcomeKnown(). */
+    default boolean committed() { return this instanceof Success<?> || this instanceof CommittedUiFailure<?>; }
+
+    /** False means the transaction outcome requires independent verification. */
+    default boolean outcomeKnown() { return !(this instanceof Uncertain<?>); }
+
+    /** No confirmation of commit or rollback. Retrying in the same opening is forbidden. */
+    record Uncertain<T extends IdentifiableEntity<Long>>(Throwable cause) implements FormSaveResult<T> {
+        public Uncertain { java.util.Objects.requireNonNull(cause); }
+        public boolean success() { return false; }
+    }
+
+    enum Phase { APPLY, STATE_CALLBACK }
+
+    /** The transaction completed; retrying the write is forbidden until canonical recovery. */
+    record CommittedUiFailure<T extends IdentifiableEntity<Long>>(T saved, Phase phase, Throwable cause)
+            implements FormSaveResult<T> {
+        public CommittedUiFailure {
+            java.util.Objects.requireNonNull(saved);
+            java.util.Objects.requireNonNull(saved.getId(), "Committed entity requires an id");
+            java.util.Objects.requireNonNull(phase);
+            java.util.Objects.requireNonNull(cause);
+        }
+        public boolean success() { return false; }
+    }
 
     /** Успешное сохранение; {@code saved} — персистентная сущность. */
     record Success<T extends IdentifiableEntity<Long>>(T saved) implements FormSaveResult<T> {

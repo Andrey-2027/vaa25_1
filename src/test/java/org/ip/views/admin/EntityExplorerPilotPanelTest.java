@@ -110,7 +110,7 @@ class EntityExplorerPilotPanelTest {
         var registry = new FormRegistry();
         registry.registerItemForm(Nomenclature.class, (String) null,
             context -> { throw new AssertionError("Metadata must not run a form factory"); },
-            "org.ip.views.forms.NomenclatureItemFormConfig", org.ip.views.forms.NomenclatureItemForm.class);
+            "org.ip.views.forms.NomenclatureItemForm", org.ip.views.forms.NomenclatureItemForm.class);
         registry.registerItemForm(Nomenclature.class, "unknown", context -> { throw new AssertionError("Factory invoked"); });
         var assembler = new EntitySummaryAssembler("org.ip.model", new MetadataResolver(), registry,
             new ReferenceIndex("org.ip.model"), new NumberingMetadataRegistry("org.ip.model"),
@@ -121,7 +121,7 @@ class EntityExplorerPilotPanelTest {
             .singleElement().satisfies(f -> {
                 assertThat(f.formClass()).isEqualTo(org.ip.views.forms.NomenclatureItemForm.class);
                 assertThat(f.baseClass()).isEqualTo("ItemForm<Nomenclature>");
-                assertThat(f.registrationClasses()).containsExactly("org.ip.views.forms.NomenclatureItemFormConfig");
+                assertThat(f.registrationClasses()).containsExactly("org.ip.views.forms.NomenclatureItemForm");
             });
         assertThat(doc.forms()).filteredOn(f -> f.formType().name().equals("ITEM"))
             .singleElement().satisfies(f -> {

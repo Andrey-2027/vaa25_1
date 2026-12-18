@@ -114,9 +114,16 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private int savedStateDepth;
 
     public final void addFieldChangeListener(String field, Consumer<FieldChange> listener) {
+        listenToFieldChanges(field, listener);
+    }
+
+    /** A removable behavior subscription owned by one opening. */
+    public final Registration listenToFieldChanges(String field, Consumer<FieldChange> listener) {
         var binding = registry.getBinding(field).orElseThrow(() -> new IllegalArgumentException("Unknown behavior field '" + field + "'"));
         observe(binding);
-        fieldChangeListeners.computeIfAbsent(field, key -> new ArrayList<>()).add(java.util.Objects.requireNonNull(listener));
+        var listeners = fieldChangeListeners.computeIfAbsent(field, key -> new ArrayList<>());
+        listeners.add(java.util.Objects.requireNonNull(listener));
+        return () -> listeners.remove(listener);
     }
 
     private void observe(org.ipro.form.FormBinding binding) {
@@ -167,6 +174,27 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private boolean initialFocusRequested;
     private int loadingValues;
     private final List<Runnable> loadedHandlers = new ArrayList<>();
+    private final org.ipro.form.builder.ExternalFormSupport<T> externalFields =
+        new org.ipro.form.builder.ExternalFormSupport<>(this, registry);
+
+    protected final <V, C extends Component & com.vaadin.flow.component.HasValue<?, V>>
+            org.ipro.form.builder.External<T, V, C> external(String key,
+                org.ipro.form.builder.ValueType<V> type, Supplier<C> factory) {
+        return externalFields.external(key, type, factory);
+    }
+
+    protected final org.ipro.form.builder.FormLifecycle<T> lifecycle(FormBehavior behavior) {
+        return externalFields.lifecycle(behavior);
+    }
+
+    /** Must be selected before building. Runtime callbacks and unsafe custom factories are skipped. */
+    public final void enablePreviewMode() {
+        if (initialized) throw new IllegalStateException("Preview mode must be selected before build");
+        externalFields.preview();
+    }
+    public final void refreshExternalAccess() { externalFields.refreshAccess(); }
+    /** Actual destruction, distinct from temporary detach/reattach. */
+    public final void disposeOpening() { externalFields.dispose(); }
 
     /**
      * Режим, запрошенный через {@link #setReadOnly(boolean)} / {@link #setReadOnly(ReadOnlyReason)}.
@@ -221,6 +249,12 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private ItemSectionHost<T> sections;
     private Supplier<T> entityFactory;
     private Runnable onSave;
+    private FormSaveResult<T> lastSaveResult;
+    private long saveSequence;
+    private FormSaveResult.CommittedUiFailure<T> recovery;
+    private FormSaveResult.Uncertain<T> uncertain;
+    private Long recoveryId;
+    private FormSaveResult.Phase applicationPhase = FormSaveResult.Phase.APPLY;
     private Runnable onWrite;
     private Runnable onCancel;
     private FormSaveHandler<T> saveHandler;
@@ -295,6 +329,9 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             declaration.expandRemaining();
             adjust(new FormAdjust(declaration));
             ItemFormLayout result = declaration.compile();
+            explicitlyPlacedFields.clear();
+            externalFields.beginDescription();
+            validateLayout(result.nodes(), new java.util.HashSet<>(), new java.util.HashSet<>(), new int[1]);
             if (getChildren().findAny().isPresent()) throw new IllegalStateException("layout/adjust must not create UI children");
             return result;
         } catch (RuntimeException failure) {
@@ -309,6 +346,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     public final void validateDescriptionBehavior(ItemFormLayout definition) {
         if (initialized) throw new IllegalStateException("Startup validation requires an empty form");
         explicitlyPlacedFields.clear();
+        externalFields.beginDescription();
         validateLayout(definition.nodes(), new java.util.HashSet<>(), new java.util.HashSet<>(), new int[1]);
         if (openingParameters == null) setOpeningParameters(java.util.Map.of());
         behavior(FormBehavior.forDescription(explicitlyPlacedFields.stream().filter(name -> !name.contains(".")).collect(java.util.stream.Collectors.toSet()), openingParameters));
@@ -322,8 +360,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         ItemFormLayout definition = describeLayout(info);
         fieldFactory = factory;
         buildLayout(definition);
+        if (externalFields.isPreview()) setReadOnly(ReadOnlyReason.requested());
         setHeight("auto");
-        behavior(new FormBehavior(this));
+        behavior(externalFields.isPreview()
+            ? FormBehavior.forDescription(explicitlyPlacedFields, openingParameters) : new FormBehavior(this));
         addAttachListener(event -> event.getUI().beforeClientResponse(this, context -> {
             if (initialFocusRequested) return;
             initialFocusRequested = true;
@@ -346,10 +386,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     public final void addLoadedHandler(Runnable handler) { loadedHandlers.add(java.util.Objects.requireNonNull(handler)); }
     private void loaded() {
         if (loadingValues == 0) {
-            deliveringLoadedHandlers = true;
-            try { loadedHandlers.forEach(Runnable::run); }
-            finally { deliveringLoadedHandlers = false; embeddedChangedFields.clear(); }
-            synchronizeEmbeddedLists();
+            applicationPhase = FormSaveResult.Phase.STATE_CALLBACK;
+            try {
+                deliveringLoadedHandlers = true;
+                try { if (!externalFields.isPreview()) loadedHandlers.forEach(Runnable::run); }
+                finally { deliveringLoadedHandlers = false; embeddedChangedFields.clear(); }
+                synchronizeEmbeddedLists();
+                externalFields.completeLoad();
+            } catch (RuntimeException | Error failure) {
+                externalFields.failedApplication(failure);
+                throw failure;
+            }
         }
     }
 
@@ -359,7 +406,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         savedStateDepth++;
         boolean success = false;
         try { apply.run(); success = true; }
-        finally { savedStateDepth--; loadingValues--; if (success) loaded(); }
+        finally {
+            savedStateDepth--; loadingValues--;
+            if (success) loaded(); else externalFields.failedApplication();
+        }
     }
 
     /**
@@ -447,6 +497,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
 
     private void buildLayout(ItemFormLayout layout) {
         readPaths = org.ipro.form.builder.layout.FormReadDependencies.readPaths(entityClass, layout);
+        explicitlyPlacedFields.clear();
+        externalFields.beginDescription();
         validateLayout(layout.nodes(), new java.util.HashSet<>(), new java.util.HashSet<>(), new int[1]);
         initCommon();
 
@@ -527,24 +579,31 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                 renderDisplayNode(key, label, formatter, target);
             case PanelNode panel -> target.add(renderPanel(panel));
             case TabSheetNode(List<TabDefinition> tabs) -> target.add(renderTabSheet(tabs));
-            case CustomNode custom -> target.add(custom.createComponent());
+            case CustomNode custom -> target.add(externalFields.isPreview() && !custom.previewSafe()
+                ? new Span("Предпросмотр блока недоступен: не объявлена безопасная фабрика") : custom.createComponent());
+            case org.ipro.form.builder.layout.ExternalNode external -> target.add(externalFields.render(external));
             case RemainingFieldsNode remaining -> layoutFields.stream()
                 .filter(field -> !field.isHidden())
                 .filter(field -> !explicitlyPlacedFields.contains(field.getName()))
                 .filter(field -> !remaining.excludedFields().contains(field.getName()))
                 .sorted(java.util.Comparator.comparingInt(FieldMetadataInfo::getOrder))
                 .forEach(field -> renderField(field.getName(), null, target));
-            case SectionNode section -> target.add(sections.placeSection(section.rowClass()));
+            case SectionNode section -> target.add(externalFields.isPreview()
+                ? new Span("Данные раздела недоступны в предпросмотре") : sections.placeSection(section.rowClass()));
             case org.ipro.form.builder.layout.EmbeddedListNode list -> target.add(
-                renderEmbeddedList(list, true, false));
-            case org.ipro.form.builder.layout.QueryListNode list -> target.add(renderQueryList(list, true, false));
+                externalFields.isPreview() ? new Span("Список недоступен в предпросмотре") : renderEmbeddedList(list, true, false));
+            case org.ipro.form.builder.layout.QueryListNode list -> target.add(externalFields.isPreview()
+                ? new Span("Список недоступен в предпросмотре") : renderQueryList(list, true, false));
             case ElementNode element -> renderElement(element, target);
         }
     }
 
     private void renderElement(ElementNode element, FormLayout target) {
         long count = target.getChildren().count();
-        if (element.content() instanceof org.ipro.form.builder.layout.EmbeddedListNode list)
+        if (externalFields.isPreview() && (element.content() instanceof org.ipro.form.builder.layout.EmbeddedListNode
+                || element.content() instanceof org.ipro.form.builder.layout.QueryListNode))
+            renderNode(element.content(), target);
+        else if (element.content() instanceof org.ipro.form.builder.layout.EmbeddedListNode list)
             target.add(renderEmbeddedList(list, element.visible(), element.readOnly()));
         else if (element.content() instanceof org.ipro.form.builder.layout.QueryListNode list)
             target.add(renderQueryList(list, element.visible(), element.readOnly()));
@@ -572,6 +631,11 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                 }
             });
         }
+        if (element.content() instanceof org.ipro.form.builder.layout.ExternalNode external) {
+            registry.getBinding(external.field().key()).ifPresent(binding -> {
+                if (element.readOnly()) binding.setDeclaredReadOnly(true);
+            });
+        }
     }
 
     /** Resolve declarations before creating any components, including fields on later tabs. */
@@ -580,6 +644,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         for (LayoutNode node : nodes) {
             switch (node) {
                 case FieldNode field -> explicitlyPlacedFields.add(field.fieldName());
+                case org.ipro.form.builder.layout.ExternalNode external -> {
+                    externalFields.validate(external.field(), metadata);
+                    explicitlyPlacedFields.add(external.field().key());
+                }
                 case RemainingFieldsNode remaining -> {
                     if (++remainingCount[0] > 1)
                         throw new IllegalArgumentException("Only one RemainingFieldsNode is allowed in " + entityClass.getSimpleName());
@@ -984,24 +1052,29 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      * и перезагружает строки табличных частей для этого родителя.
      */
     public void setEntity(T entity) {
+        externalFields.checkCanOpen();
         loadingValues++;
         boolean success = false;
         try {
         requireSameOpeningOwner(entity);
         this.entity = entity;
+        if (externalFields.isActive() && this.entity == null) this.entity = newInstance();
+        externalFields.beginOpening(this.entity);
         entityStateListeners.forEach(listener -> listener.accept(entity));
-        T populatingEntity = entity != null ? entity : newInstance();
+        T populatingEntity = this.entity != null ? this.entity : newInstance();
         registry.readAllFromEntity(populatingEntity);
         refreshOwnerLock();
         for (Consumer<T> refresher : displayRefreshers) {
             refresher.accept(populatingEntity);
         }
-        sections.setParent(entity);
+        sections.setParent(this.entity);
         history.update();
 
         success = true;
 
-        } finally { loadingValues--; if (success) loaded(); }
+        } catch (RuntimeException | Error failure) {
+            externalFields.failedApplication(failure); throw failure;
+        } finally { loadingValues--; if (success) loaded(); else externalFields.failedApplication(); }
     }
 
     /**
@@ -1033,6 +1106,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      * неизвестное поле — {@code IllegalArgumentException} сразу, а не тихая потеря.</p>
      */
     public T initializeNewEntity(Map<String, Object> initialValues) {
+        externalFields.checkCanOpen();
         loadingValues++;
         boolean success = false;
         try {
@@ -1058,6 +1132,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             openingCatalogOwner = requestedOwner;
         }
         requireSameOpeningOwner(entity);
+        externalFields.beginOpening(entity);
         registry.readAllFromEntity(entity);
         refreshOwnerLock();
         for (Consumer<T> refresher : displayRefreshers) {
@@ -1067,7 +1142,9 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         history.update();
         success = true; return entity;
 
-        } finally { loadingValues--; if (success) loaded(); }
+        } catch (RuntimeException | Error failure) {
+            externalFields.failedApplication(failure); throw failure;
+        } finally { loadingValues--; if (success) loaded(); else externalFields.failedApplication(); }
     }
 
     private void applyInitialValues(T entity, Map<String, Object> initialValues) {
@@ -1106,6 +1183,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         boolean success = false;
         try {
         requireSameOpeningOwner(saved);
+        externalFields.saved(saved);
         this.entity = saved;
         entityStateListeners.forEach(listener -> listener.accept(saved));
         registry.readAllFromEntity(saved);
@@ -1118,7 +1196,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
 
         success = true;
 
-        } finally { savedStateDepth--; loadingValues--; if (success) loaded(); }
+        } finally {
+            savedStateDepth--; loadingValues--;
+            if (success) loaded(); else externalFields.failedApplication();
+        }
     }
     public T getEntity() {
         if (entity == null) {
@@ -1177,12 +1258,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      */
     @Override
     public boolean isDirty() {
+        if (isRecoveryRequired()) return true;
         if (sections.isDirty()) return true;
         return registry.isDirty();
     }
 
     @Override
     public String getCloseConfirmMessage() {
+        if (uncertain != null) return "Исход записи неизвестен. Повторная запись заблокирована. "
+            + "Проверьте данные отдельно. Закрытие формы не откатывает возможную запись; текущий ввод будет потерян.";
+        if (recovery != null) return "Данные уже записаны, но обновление формы не завершено. "
+            + "Перечитайте карточку. При уходе текущий ввод, включая изменения после ошибки, будет потерян.";
         return "Есть несохранённые изменения. Закрыть без сохранения?";
     }
 
@@ -1191,12 +1277,60 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      *
      * <p>Сначала валидирует поля и табличные части; при ошибках возвращает
      * {@link FormSaveResult.Failure} без обращения к обработчику. Исключения
-     * от обработчика тоже превращаются в {@code Failure} — до UI исключения не
-     * долетают. Форму/диалог закрывает только host, читающий {@link #success()}.</p>
+     * до подтверждения результата превращаются в {@code Failure}/{@code Conflict},
+     * сбой подтверждения транзакции — в {@code Uncertain}. Подтверждённая запись
+     * с ошибкой применения возвращает {@code CommittedUiFailure}.
+     * Закрытием владеет host, читающий {@link FormSaveResult#success()}.</p>
      *
      * @return результат сохранения (успех/сообщения об ошибках)
      */
     public FormSaveResult<T> save() {
+        saveSequence++;
+        if (uncertain != null) return lastSaveResult = uncertain;
+        if (recovery != null) return lastSaveResult = recovery;
+        if (!readOnlyMode && lastSaveResult instanceof FormSaveResult.Success<T> && !isDirty()) return lastSaveResult;
+        lastSaveResult = saveAttempt();
+        if (lastSaveResult instanceof FormSaveResult.CommittedUiFailure<T> failure) {
+            recovery = failure;
+            recoveryId = failure.saved().getId();
+        }
+        if (lastSaveResult instanceof FormSaveResult.Uncertain<T> unknown) uncertain = unknown;
+        return lastSaveResult;
+    }
+
+    /** Apply exactly once, only after the transaction-owning service proxy returned. */
+    public final FormSaveResult<T> completeCommittedSave(T saved, Runnable apply) {
+        java.util.Objects.requireNonNull(saved);
+        java.util.Objects.requireNonNull(saved.getId(), "Committed entity requires an id");
+        applicationPhase = FormSaveResult.Phase.APPLY;
+        try {
+            apply.run();
+            recovery = null;
+            recoveryId = null;
+            return new FormSaveResult.Success<>(saved);
+        } catch (RuntimeException failure) {
+            recovery = new FormSaveResult.CommittedUiFailure<>(saved, applicationPhase, failure);
+            recoveryId = saved.getId();
+            return recovery;
+        }
+    }
+
+    public final boolean isRecoveryRequired() { return recovery != null || uncertain != null; }
+    public final Long recoveryRecordId() { return recoveryId; }
+
+    /** Caller supplies a fresh, access-checked canonical header; reloads attached rows, never writes/repeats prepare. */
+    public final FormSaveResult<T> recoverPersistedState(T canonical) {
+        if (recovery == null) throw new IllegalStateException("No committed UI failure to recover");
+        if (canonical == null || !recoveryId.equals(canonical.getId()))
+            throw new IllegalArgumentException("Recovery requires the committed record");
+        return lastSaveResult = completeCommittedSave(canonical, () -> applySavedState(() -> {
+            applyPersistedEntity(canonical);
+            sections.setParent(canonical);
+            commitSnapshot();
+        }));
+    }
+
+    private FormSaveResult<T> saveAttempt() {
         if (readOnlyMode) {
             // Карточка открыта только для просмотра: сохранение — не отказ прав (серверный запрет
             // остаётся последней линией), а отсутствующее действие. Программный клик по кнопке
@@ -1215,6 +1349,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             return new FormSaveResult.Failure<>(errors, null);
         }
         try {
+            FormSaveHandler.requireCommitBoundary();
             var owner = catalogOwner();
             if (owner != null && openingCatalogOwner instanceof IdentifiableEntity<?> target) {
                 return org.ipro.data.CatalogOwnerContext.call(owner.targetTypeId(), (Long)target.getId(), () -> saveHandler.save(this));
@@ -1226,6 +1361,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             return new FormSaveResult.Conflict<>(
                 List.of("Запись изменена другим пользователем. Перечитайте данные "
                     + "и повторите сохранение."), ex);
+        } catch (org.springframework.transaction.TransactionSystemException
+                | org.springframework.transaction.HeuristicCompletionException ex) {
+            // A commit/rollback infrastructure failure cannot be advertised as a rollback.
+            return new FormSaveResult.Uncertain<>(ex);
         } catch (RuntimeException ex) {
             return new FormSaveResult.Failure<>(
                 List.of(saveFailureMessage(ex)), ex);
@@ -1257,8 +1396,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             // эмитит ровно один раз aggregate save service (metadata-driven либо custom).
             scope = TelemetryBridge.beginOperation("ui:save-intent:" + entityClass.getSimpleName());
             if (onSave != null) {
+                long before = saveSequence;
                 onSave.run();
-                return !isDirty(); // если after-save snapshot обновился — isDirty() вернёт false
+                return saveSequence != before && lastSaveResult != null && lastSaveResult.success()
+                    && !isRecoveryRequired();
             }
             return save().success();
         } catch (RuntimeException ex) {
@@ -1327,7 +1468,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      * @param reason причина режима просмотра; {@code null} — режим редактирования
      */
     public void setReadOnly(ReadOnlyReason reason) {
-        readOnlyMode = reason != null;
+        boolean wasReadOnly = readOnlyMode;
+        readOnlyMode = reason != null || externalFields.isPreview();
         this.readOnlyReason = reason;
         registry.setReadOnly(readOnlyMode);
         refreshOwnerLock();
@@ -1339,6 +1481,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         updateWriteCommand();
         sections.setReadOnly(readOnlyMode);
         setReadOnlyNotice(reason == null ? "" : reason.noticeText());
+        if (wasReadOnly != readOnlyMode) externalFields.refreshAccess();
     }
 
     /**

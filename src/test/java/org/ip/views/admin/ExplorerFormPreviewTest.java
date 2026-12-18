@@ -29,7 +29,7 @@ class ExplorerFormPreviewTest {
             type == Nomenclature.class ? "кастомная фабрика" : "платформенная автогенерация",
             type != Nomenclature.class, "", type == Nomenclature.class ? FactOrigin.REGISTRATION : FactOrigin.PLATFORM_DEFAULT, "",
             type == Nomenclature.class ? NomenclatureItemForm.class : ItemForm.class, "", type == Nomenclature.class,
-            type == Nomenclature.class ? List.of(NomenclatureItemFormConfig.class.getName()) : List.of())));
+            type == Nomenclature.class ? List.of(NomenclatureItemForm.class.getName()) : List.of())));
         return summary;
     }
 
@@ -164,8 +164,10 @@ class ExplorerFormPreviewTest {
 
     @Test void workingFormStateAndOtherPreviewRemainUntouched() {
         var bindings = mock(NomSklAttributeService.class);
-        var working = new NomenclatureItemForm(metadata.resolve(Nomenclature.class),
-            new ExplorerFormPreview.LocalFields(List.of()), bindings, List.of());
+        var fields = new ExplorerFormPreview.LocalFields(List.of());
+        var working = new NomenclatureItemForm(bindings, mock(org.ipro.crud.EntityLookup.class));
+        working.buildDescription(metadata.resolve(Nomenclature.class), fields);
+        fields.bind(working);
         var value = new Nomenclature(); value.setName("Несохранённое значение рабочей формы");
         working.setEntity(value);
         ((com.vaadin.flow.component.textfield.TextField) working.getField("name")).setValue("Правка в рабочей форме");

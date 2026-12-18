@@ -11,7 +11,7 @@ import java.util.List;
 /**
  * C4.6 волна C: у {@code UnitOfMeasurement} больше нет typed-сервиса, поэтому список
  * единиц приходит canonical lookup'ом — тем же путём, что и остальные списочные выдачи
- * формы (как {@code UserFormConfig} после волны A).
+ * формы; декларативные карточки регистрируются отдельно через {@code @FormFor}.
  */
 public class NomenclatureForm extends AbstractEntityForm<Nomenclature> {
 

@@ -8,6 +8,9 @@ public interface Savable {
 
     boolean doSave();
 
+    /** Committed UI failure or an uncertain transaction outcome: never offer another write. */
+    default boolean isRecoveryRequired() { return false; }
+
     /**
      * Находится ли представление в режиме просмотра (E1.5).
      *

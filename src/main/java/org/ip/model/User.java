@@ -19,11 +19,11 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * Пользователь. Форма элемента — не generic (см. UserItemForm/UserFormConfig): пароль
+ * Пользователь. Форма элемента — UserItemForm с декларативными внешними полями: пароль
  * нужно хэшировать при сохранении, а множественный выбор ролей (Set&lt;Role&gt;) сейчас
  * не выражается через @FieldMetadata (нет ENTITY_REFERENCE_MULTI — см. обсуждение).
  * Поэтому у password/roles намеренно нет @FieldMetadata — generic-механизм их не видит
- * ни в гриде, ни в форме; они редактируются только в UserItemForm явным кодом.
+ * ни в гриде, ни в форме; UserItemForm привязывает их через External.
  */
 @Entity
 @Table(name = "app_user")

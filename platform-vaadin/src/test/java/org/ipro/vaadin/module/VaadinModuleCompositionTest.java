@@ -168,6 +168,11 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.builder.layout.CustomNode",
         "org.ipro.form.builder.FormFor",
         "org.ipro.form.builder.FormBehavior",
+        "org.ipro.form.builder.External",
+        "org.ipro.form.builder.ValueType",
+        "org.ipro.form.builder.FormLifecycle",
+        "org.ipro.form.builder.ExternalFormSupport",
+        "org.ipro.form.builder.layout.ExternalNode",
         "org.ipro.form.builder.layout.ElementNode",
         "org.ipro.form.builder.layout.Layout",
         "org.ipro.form.builder.layout.FormAdjust",
@@ -203,6 +208,9 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.coordinator.ItemFormLinkAffordance",
         "org.ipro.form.coordinator.FormStructureAffordance",
         "org.ipro.form.coordinator.ItemFormWrapperView",
+        "org.ipro.form.coordinator.ItemFormController",
+        "org.ipro.form.coordinator.EmbeddedItemHost",
+        "org.ipro.form.coordinator.MasterDetailForm",
         "org.ipro.form.coordinator.ListFormWrapper",
         "org.ipro.form.host.BrowserHistory",
         "org.ipro.form.host.FormRouteUrlBridge",
@@ -390,7 +398,7 @@ class VaadinModuleCompositionTest {
                 + " ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила узел queryList"
                 + " и два порта встроенного содержимого — итого 203; FQ-10 добавила ListDetailLayout"
                 + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206; ДГ2-14.2 добавил RecordHistoryOpener — итого 207.")
-            .hasSize(207);
+            .hasSize(215); // EF1: reviewed types added in iteration 1.
     }
 
     @Test

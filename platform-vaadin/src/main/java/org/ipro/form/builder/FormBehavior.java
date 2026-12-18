@@ -16,6 +16,11 @@ public final class FormBehavior {
     }
     public static FormBehavior forDescription(java.util.Set<String> fields) { return forDescription(fields, new FormParameters()); }
     public static FormBehavior forDescription(java.util.Set<String> fields, FormParameters parameters) { return new FormBehavior(fields, parameters); }
+    /** Verifies that a typed lifecycle facade is connected to its own form. */
+    public boolean isDescriptionFor(ItemForm<?> owner) {
+        if (form != null && form != owner) throw new IllegalArgumentException("Behavior belongs to another form");
+        return form == null;
+    }
     public <V> V parameter(FormParameter<V> parameter) {
         return form == null ? parameters.get(parameter) : form.getOpeningParameter(parameter);
     }

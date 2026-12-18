@@ -42,6 +42,7 @@ public final class FormReadDependencies {
                 case FieldNode field -> {
                     if (field.fieldName().contains(".")) result.addAll(fetchPaths(type, List.of(field.fieldName())));
                 }
+                case ExternalNode external -> result.addAll(fetchPaths(type, external.field().readPaths()));
                 case PanelNode panel -> collect(type, panel.children(), result);
                 case TabSheetNode tabs -> tabs.tabs().forEach(tab -> collect(type, tab.children(), result));
                 default -> { }
