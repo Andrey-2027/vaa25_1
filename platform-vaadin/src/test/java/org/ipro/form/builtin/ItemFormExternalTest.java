@@ -258,8 +258,8 @@ class ItemFormExternalTest {
         var missing = new Card() {
             @Override protected ItemFormLayout layout(Layout l) { return l.of(l.remainingFields()); }
         };
-        var definition = missing.describeLayout(metadata.resolve(Doc.class));
-        assertThatThrownBy(() -> missing.validateDescriptionBehavior(definition)).hasMessageContaining("amount").hasMessageContaining("not placed");
+        assertThatThrownBy(() -> missing.describeLayout(metadata.resolve(Doc.class)))
+            .hasMessageContaining("amount").hasMessageContaining("not placed");
     }
 
     @Test void previewSkipsRuntimeCallbacksAndUnsafeCustomFactories() {

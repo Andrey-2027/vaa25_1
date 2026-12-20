@@ -39,6 +39,14 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
         return new FormLifecycle<>(this, behavior.isDescriptionFor(form));
     }
     public void beginDescription() { placed.clear(); }
+    public void validateAllPlaced() {
+        Set<String> placedKeys = new HashSet<>();
+        placed.forEach(field -> placedKeys.add(field.key));
+        for (String key : new TreeSet<>(declared)) {
+            if (!placedKeys.contains(key))
+                throw error(key, "External is not placed in layout; add its element(layout) explicitly (remainingFields does not include External)");
+        }
+    }
     public void validate(External<?, ?, ?> field, EntityMetadataInfo metadata) {
         requireOwned(field);
         if (!placed.add(field)) throw error(field.key, "External placed twice");
@@ -47,6 +55,10 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
         catch (RuntimeException failure) { throw error(field.key, failure.getMessage()); }
     }
     public Component render(ExternalNode node) { return renderTyped(node.field(), node.label()); }
+    /** Internal renderer callback for editors without native FormItem required synchronization. */
+    public void requiredIndicator(ExternalNode node, Consumer<Boolean> indicator) {
+        binding(node.field()).requiredIndicator = Objects.requireNonNull(indicator);
+    }
     private <E, V, C extends Component & HasValue<?, V>> Component renderTyped(External<E, V, C> field, String label) {
         requireOwned(field);
         C editor = Objects.requireNonNull(field.factory.get(), "External editor factory result: " + field.key);
@@ -181,6 +193,7 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
         private Object baseline;
         private Access preparation = Access.allow(null);
         private boolean required;
+        private Consumer<Boolean> requiredIndicator = ignored -> { };
         ExternalBinding(External<E, V, C> field, C editor, String label) {
             super(new BindingDescriptor(field.key, label, false), null, editor,
                 entity -> field.reader.apply(castEntity(entity)),
@@ -197,6 +210,15 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
             Access owner = preview ? Access.allow(null) : Objects.requireNonNull(field.access.apply(typed), "External access decision");
             required = !preview && field.required.test(typed);
             editor.setRequiredIndicatorVisible(required);
+            requiredIndicator.accept(required);
+            editor.getParent().filter(com.vaadin.flow.component.formlayout.FormLayout.FormItem.class::isInstance).ifPresent(item -> {
+                item.getElement().setAttribute("required", required);
+                // Native Vaadin editors synchronize required/ARIA via FormItem's observer.
+                // A bare HasValue has no native ARIA synchronization; FormItem owns its indicator.
+                if (!(editor instanceof HasLabel)) {
+                    editor.getElement().setAttribute("aria-required", Boolean.toString(required));
+                }
+            });
             setLocked(!owner.allowed() || !preparation.allowed() || disposed || preview);
             setReadOnly(state.readOnly());
             if (editor instanceof HasHelper helper) helper.setHelperText(
@@ -225,7 +247,8 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
             if (isReadOnly()) return null;
             V value = field.type.checked(editor.getValue());
             String message = null;
-            if (required && editor.isEmpty()) message = "обязательно для заполнения";
+            boolean requiredError = required && editor.isEmpty();
+            if (requiredError) message = "обязательно для заполнения";
             if (message == null) for (var validator : field.validators) {
                 message = validator.apply(value);
                 if (message != null) break;
@@ -237,9 +260,9 @@ public final class ExternalFormSupport<T extends IdentifiableEntity<Long>> {
                     message = Objects.requireNonNullElse(validation.getErrorMessage(), "некорректное значение");
                 ownValidation = ruleError;
                 validation.setInvalid(message != null);
-                validation.setErrorMessage(message == null ? "" : field.sensitive ? "некорректное значение" : message);
+                validation.setErrorMessage(message == null ? "" : field.sensitive && !requiredError ? "некорректное значение" : message);
             }
-            return message == null ? null : getDescriptor().label() + ": " + (field.sensitive ? "некорректное значение" : message);
+            return message == null ? null : getDescriptor().label() + ": " + (field.sensitive && !requiredError ? "некорректное значение" : message);
         }
         private boolean ownValidation;
     }

@@ -183,3 +183,11 @@ docs/plans/e322-11-evidence/
 # Raw G1 extension run artifacts: JUnit XML, logs, copied test projects and generated
 # sources. Kept locally only; curated summaries stay in the architecture docs.
 docs/architecture/evidence/entity-generation-g1-extension-20261029/
+
+# Local diagnostics dg2-17 run artifacts: browser screenshots, logs, copies of
+# reports. Kept locally only; curated architecture docs stay versioned.
+docs/architecture/evidence/diagnostics-dg2-17-*
+
+# Local maps and UI mockups; keep out of Git publication.
+maps/
+docs/plans/mockups/

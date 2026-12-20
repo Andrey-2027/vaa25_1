@@ -107,6 +107,101 @@ class EmbeddedItemHostTest {
     private static void discard(ConfirmDialog dialog) { answer(dialog, "setRejectButton", ConfirmDialog.RejectEvent.class); }
     private static void confirm(ConfirmDialog dialog) { answer(dialog, "setConfirmButton", ConfirmDialog.ConfirmEvent.class); }
 
+    @SuppressWarnings("unchecked")
+    private MasterDetailForm<Document> master(EmbeddedItemHost<Document> host) {
+        var list = (org.ipro.form.builtin.ListForm<Document, Long>) mock(org.ipro.form.builtin.ListForm.class);
+        when(list.getElement()).thenReturn(new Element("div"));
+        when(list.findVisible(anyLong())).thenAnswer(call -> records.get(call.getArgument(0)));
+        var master = new MasterDetailForm<>(list, host, id -> Map.of());
+        saved = master::saved;
+        ui.add(master);
+        return master;
+    }
+    private static java.util.stream.Stream<com.vaadin.flow.component.Component> tree(com.vaadin.flow.component.Component root) {
+        return java.util.stream.Stream.concat(java.util.stream.Stream.of(root), root.getChildren().flatMap(EmbeddedItemHostTest::tree));
+    }
+    private void toolbar(String label) {
+        tree(current()).filter(com.vaadin.flow.component.button.Button.class::isInstance)
+            .map(com.vaadin.flow.component.button.Button.class::cast)
+            .filter(button -> label.equals(button.getText()) || label.equals(button.getElement().getAttribute("aria-label")))
+            .findFirst().orElseThrow().click();
+    }
+    private void flush() { ui.getInternals().getStateTree().runExecutionsBeforeClientResponse(); }
+
+    @Test void masterSaveReconcilesOnceIncludingDeferredResponseAndNextSave() {
+        var host = host(); var master = master(host); open(host, null); current().name.setValue("First");
+        assertThat(master.save().success()).isTrue(); flush();
+        verify(master.list(), times(1)).findVisible(42L);
+        verify(master.list(), times(1)).restoreSelectedPosition();
+        current().name.setValue("Second"); assertThat(master.save().success()).isTrue(); flush();
+        verify(master.list(), times(2)).findVisible(42L);
+        verify(writes, times(2)).save(any(Document.class), anyList(), eq(EventSource.UI));
+        assertThat(notifications).hasValue(2);
+    }
+
+    @Test void deferredReconcileFailureEnablesRetryAndRetryNeverRepeatsWriteOrCallback() {
+        var host = host(); var master = master(host); open(host, null); current().name.setValue("Written");
+        doThrow(new IllegalStateException("position failed")).doNothing().when(master.list()).restoreSelectedPosition();
+        try (var dialogs = mockConstruction(ConfirmDialog.class)) {
+            host.guarded(() -> { }, ignored -> { });
+            confirm(question(dialogs));
+        }
+        flush();
+        assertThat(master.isRecoveryRequired()).isTrue();
+        assertThat(tree(master).filter(com.vaadin.flow.component.button.Button.class::isInstance)
+            .map(com.vaadin.flow.component.button.Button.class::cast)
+            .anyMatch(button -> button.isVisible() && "Повторить обновление списка".equals(button.getText()))).isTrue();
+        master.retryListRefresh(); flush();
+        assertThat(master.isRecoveryRequired()).isFalse();
+        verify(writes, times(1)).save(any(Document.class), anyList(), eq(EventSource.UI));
+        assertThat(notifications).hasValue(1);
+    }
+
+    @Test void synchronousReconcileAndFailedRetryKeepRecoveryUntilSuccessfulRetry() {
+        var host = host(); var master = master(host); open(host, null); current().name.setValue("Written");
+        doThrow(new IllegalStateException("first")).doThrow(new IllegalStateException("retry")).doNothing()
+            .when(master.list()).restoreSelectedPosition();
+        master.save(); assertThat(master.isRecoveryRequired()).isTrue();
+        master.retryListRefresh(); assertThat(master.isRecoveryRequired()).isTrue();
+        master.retryListRefresh(); flush(); assertThat(master.isRecoveryRequired()).isFalse();
+        verify(writes, times(1)).save(any(Document.class), anyList(), eq(EventSource.UI));
+        assertThat(notifications).hasValue(1);
+    }
+
+    @Test void recoveryToolbarShowsBlockedSaveAndCloseUsesMasterQuestion() {
+        var host = host(); var master = master(host); open(host, null); current().name.setValue("Written");
+        doThrow(new IllegalStateException("refresh failed")).when(master.list()).refreshSavedItem(any());
+        master.save(); assertThat(master.isRecoveryRequired()).isTrue();
+        toolbar("Записать");
+        assertThat(tree(host).filter(com.vaadin.flow.component.html.Span.class::isInstance)
+            .map(com.vaadin.flow.component.html.Span.class::cast)
+            .anyMatch(span -> span.isVisible() && span.getText().contains("Обновите список"))).isTrue();
+        toolbar("Записать и закрыть"); assertThat(host.isOpened()).isTrue();
+        try (var dialogs = mockConstruction(ConfirmDialog.class)) {
+            toolbar("Закрыть"); assertThat(dialogs.constructed()).hasSize(1);
+            cancel(question(dialogs)); assertThat(host.isOpened()).isTrue();
+            toolbar("Закрыть"); discard(question(dialogs)); assertThat(host.isOpened()).isFalse();
+        }
+        verify(writes, times(1)).save(any(Document.class), anyList(), eq(EventSource.UI));
+        assertThat(notifications).hasValue(1);
+    }
+
+    @Test void ordinaryToolbarSaveAndCloseStillClearsSlotAndSelectionOnce() {
+        var host = host(); var master = master(host); open(host, null); current().name.setValue("Written");
+        toolbar("Записать и закрыть"); flush();
+        assertThat(host.isOpened()).isFalse(); assertThat(master.isRecoveryRequired()).isFalse();
+        verify(master.list()).requestSelection(null);
+        verify(writes, times(1)).save(any(Document.class), anyList(), eq(EventSource.UI));
+        assertThat(notifications).hasValue(1);
+    }
+
+    @Test void detachedMasterSaveReconcilesWithoutClientResponse() {
+        var host = host(); var master = master(host); ui.remove(master);
+        open(host, null); current().name.setValue("Written"); master.save();
+        verify(master.list()).findVisible(42L); verify(master.list()).restoreSelectedPosition();
+        assertThat(master.isRecoveryRequired()).isFalse();
+    }
+
     @Test void ownerRecoveryLatchBlocksToolbarSaveAndTransitionBeforeAnyDirtyQuestion() {
         var host = host(); open(host, null); current().name.setValue("Post-commit draft"); host.requireTransitionReady(() -> false);
         assertThat(host.save().success()).isFalse();

@@ -71,6 +71,14 @@ public final class Layout {
         if (result != token || !declared) throw new IllegalArgumentException("layout must return l.of(...)");
     }
 
+    /** Internal description boundary: validate original external placement before adjust can remove nodes. */
+    public void validateExternalPlacement(java.util.function.Consumer<org.ipro.form.builder.External<?, ?, ?>> validator) {
+        walk(roots, element -> {
+            if (element.owner() != this) throw new IllegalArgumentException("Element belongs to another layout");
+            if (element.kind == Kind.EXTERNAL) validator.accept(element.external);
+        });
+    }
+
     public void expandRemaining() {
         if (!declared) of(remainingFields());
         var explicit = new HashSet<String>();

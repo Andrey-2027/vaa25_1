@@ -36,7 +36,8 @@ public final class MasterDetailForm<T extends IdentifiableEntity<Long>> extends 
         var split = new SplitLayout(list, editor); split.setSizeFull(); split.setSplitterPosition(45);
         getContent().add(notice, retry, split); getContent().setFlexGrow(1, split);
         editor.requireTransitionReady(() -> !listRecovery);
-        editor.addClosedListener(() -> inside(() -> list.requestSelection(null)));
+        editor.compositionCommands(this::requestClose, this::reconcileSaved);
+        editor.addClosedListener(() -> { savedSnapshot = null; inside(() -> list.requestSelection(null)); });
         list.setInteraction(new ListForm.Interaction<>() {
             @Override public void request(ListForm.InteractionKind kind, T target, Runnable approved) { interact(kind, target, approved); }
             @Override public void deleted(T entity) {
@@ -65,7 +66,7 @@ public final class MasterDetailForm<T extends IdentifiableEntity<Long>> extends 
     @Override public String getCloseConfirmMessage() { return listRecovery ? "Данные записаны, но список не обновлён." : editor.getCloseConfirmMessage(); }
     public FormSaveResult<T> save() {
         if (listRecovery || closePending) return new FormSaveResult.Failure<>(List.of("Завершите восстановление или текущий переход."), null);
-        var result = editor.save(); if (result.success()) reconcileSaved(); return result;
+        return editor.save();
     }
     @Override public boolean doSave() { return save().success() && !listRecovery; }
 
@@ -84,7 +85,7 @@ public final class MasterDetailForm<T extends IdentifiableEntity<Long>> extends 
     public void retryListRefresh() {
         if (!listRecovery || repairList == null || editor.isTransitionPending()) return;
         try { repairList.run(); listRecovery = false; retry.setVisible(false); notice.setVisible(false); reconcileSaved(); }
-        catch (RuntimeException failure) { show("Данные записаны. Повторное обновление списка не удалось."); }
+        catch (RuntimeException failure) { listFailed(); show("Данные записаны. Повторное обновление списка не удалось."); }
     }
     private void listFailed() { listRecovery = true; show("Данные записаны. Не удалось обновить список."); retry.setVisible(true); }
 
@@ -124,7 +125,10 @@ public final class MasterDetailForm<T extends IdentifiableEntity<Long>> extends 
             case CREATE, COPY -> editor.openPrepared(null,
                 () -> kind == ListForm.InteractionKind.COPY ? copy.apply(target.getId()) : Map.of("initialValues", list.getRequiredContextValues()),
                 result -> { if (result.status() == EmbeddedItemHost.Status.OPENED) inside(approved); completed(result); });
-            default -> editor.guarded(() -> inside(() -> { approved.run(); reconcile(); }), this::completed);
+            default -> editor.guarded(() -> inside(() -> {
+                try { approved.run(); reconcile(); savedSnapshot = null; }
+                catch (RuntimeException failure) { if (savedSnapshot != null) listFailed(); throw failure; }
+            }), this::completed);
         }
     }
 
@@ -139,8 +143,15 @@ public final class MasterDetailForm<T extends IdentifiableEntity<Long>> extends 
     private void reconcileSaved() {
         if (disposed || listRecovery || savedSnapshot == null || editor.isDirty() || editor.isTransitionPending()) return;
         var current = editor.entity().orElse(null);
-        if (current == null || !Objects.equals(current.getId(), savedSnapshot.getId())) return;
-        editor.guarded(() -> inside(this::reconcile), this::completed);
+        if (current == null || !Objects.equals(current.getId(), savedSnapshot.getId())) { savedSnapshot = null; return; }
+        T snapshot = savedSnapshot;
+        editor.guarded(() -> {
+            try { inside(this::reconcile); }
+            catch (RuntimeException failure) { listFailed(); throw failure; }
+        }, result -> {
+            if (result.status() == EmbeddedItemHost.Status.OPENED && savedSnapshot == snapshot) savedSnapshot = null;
+            completed(result);
+        });
     }
     private void inside(Runnable action) { boolean previous = applying; applying = true; try { action.run(); } finally { applying = previous; } }
     private void completed(EmbeddedItemHost.Outcome result) {

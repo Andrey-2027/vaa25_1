@@ -46,14 +46,18 @@ class UserItemFormAccessTest {
         var form = form(List.of(role));
         var password = passwordField(form);
         var roles = rolesField(form);
-        assertThat(password.getLabel()).isEqualTo("Пароль");
-        assertThat(roles.getLabel()).isEqualTo("Роли");
+        assertThat(password.getLabel()).isNullOrEmpty();
+        assertThat(roles.getLabel()).isNullOrEmpty();
+        assertThat(password.getParent().orElseThrow()).isInstanceOf(com.vaadin.flow.component.formlayout.FormLayout.FormItem.class);
+        assertThat(roles.getParent().orElseThrow()).isInstanceOf(com.vaadin.flow.component.formlayout.FormLayout.FormItem.class);
+        assertThat(password.getParent().orElseThrow().getElement().getTextRecursively()).contains("Пароль");
+        assertThat(roles.getParent().orElseThrow().getElement().getTextRecursively()).contains("Роли");
         assertThat(password.isVisible()).isTrue();
         assertThat(roles.isVisible()).isTrue();
         var children = form.getFormLayout().getChildren().toList();
         assertThat(children.indexOf(form.getField("username").getParent().orElseThrow()))
-            .isLessThan(children.indexOf(password));
-        assertThat(children.indexOf(password)).isLessThan(children.indexOf(roles));
+            .isLessThan(children.indexOf(password.getParent().orElseThrow()));
+        assertThat(children.indexOf(password.getParent().orElseThrow())).isLessThan(children.indexOf(roles.getParent().orElseThrow()));
         form.initializeNewEntity(Map.of("username", "af54-user"));
         password.setValue("test-only");
         @SuppressWarnings("unchecked") var roleInput = (MultiSelectComboBox<Role>) roles;
@@ -173,14 +177,10 @@ class UserItemFormAccessTest {
     }
 
     private static MultiSelectComboBox<?> rolesField(UserItemForm form) {
-        return form.getFormLayout().getChildren()
-            .filter(MultiSelectComboBox.class::isInstance)
-            .map(MultiSelectComboBox.class::cast).findFirst().orElseThrow();
+        return (MultiSelectComboBox<?>) form.getField("roles");
     }
 
     private static PasswordField passwordField(UserItemForm form) {
-        return form.getFormLayout().getChildren()
-            .filter(PasswordField.class::isInstance)
-            .map(PasswordField.class::cast).findFirst().orElseThrow();
+        return (PasswordField) form.getField("rawPassword");
     }
 }

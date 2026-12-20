@@ -326,6 +326,9 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         try {
             Layout declaration = new Layout(info, getClass().getName());
             declaration.verifyResult(java.util.Objects.requireNonNull(layout(declaration), "layout result"));
+            externalFields.beginDescription();
+            declaration.validateExternalPlacement(field -> externalFields.validate(field, metadata));
+            externalFields.validateAllPlaced();
             declaration.expandRemaining();
             adjust(new FormAdjust(declaration));
             ItemFormLayout result = declaration.compile();
@@ -581,7 +584,12 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             case TabSheetNode(List<TabDefinition> tabs) -> target.add(renderTabSheet(tabs));
             case CustomNode custom -> target.add(externalFields.isPreview() && !custom.previewSafe()
                 ? new Span("Предпросмотр блока недоступен: не объявлена безопасная фабрика") : custom.createComponent());
-            case org.ipro.form.builder.layout.ExternalNode external -> target.add(externalFields.render(external));
+            case org.ipro.form.builder.layout.ExternalNode external -> {
+                Component editor = externalFields.render(external);
+                String label = registry.getBinding(external.field().key()).orElseThrow().getDescriptor().label();
+                Span marker = addAsFormItem(target, editor, label, true);
+                if (marker != null) externalFields.requiredIndicator(external, marker::setVisible);
+            }
             case RemainingFieldsNode remaining -> layoutFields.stream()
                 .filter(field -> !field.isHidden())
                 .filter(field -> !explicitlyPlacedFields.contains(field.getName()))
@@ -764,8 +772,29 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      * плоским (generic из метаданных), и кастомным (ItemFormLayout) режимом.
      */
     private void addAsFormItem(FormLayout target, Component component, String label) {
-        if (component instanceof HasLabel hasLabel) {
-            hasLabel.setLabel(null);
+        addAsFormItem(target, component, label, false);
+    }
+
+    private Span addAsFormItem(FormLayout target, Component component, String label, boolean external) {
+        if (external || component instanceof HasLabel) {
+            if (component instanceof HasLabel hasLabel) hasLabel.setLabel(null);
+            if (external && !(component instanceof HasLabel)) {
+                // FormItem links native Vaadin fields itself. A bare HasValue may not
+                // expose the client-side validation methods used to discover that field.
+                component.getElement().setAttribute("aria-label", label);
+                Span labelView = new Span(label);
+                Span marker = new Span(" *");
+                marker.getStyle().set("color", "var(--lumo-error-text-color)");
+                marker.getElement().setAttribute("aria-hidden", "true");
+                marker.setVisible(false);
+                labelView.add(marker);
+                target.addFormItem(component, labelView);
+                return marker;
+            }
+            if (external) {
+                target.addFormItem(component, label);
+                return null;
+            }
             if (component instanceof EntityField<?> entityField && entityField.isRequiredIndicatorVisible()) {
                 // EntityField — составной Div: FormItem ищет required у первого field-элемента
                 // и не видит внутренний input. Показываем ту же метку в подписи FormItem.
@@ -781,6 +810,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         } else {
             target.add(component);
         }
+        return null;
     }
 
     /**

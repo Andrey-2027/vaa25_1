@@ -64,6 +64,8 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
     private boolean saving, notifying, disposed;
     private boolean guardedAction;
     private java.util.function.BooleanSupplier transitionReady = () -> true;
+    private Consumer<Consumer<Outcome>> closeCommand = this::requestClose;
+    private Runnable afterSave = () -> { };
     private String title = "";
 
     EmbeddedItemHost(Class<T> type, String variant, Consumer<T> onSaved, ApplicationContext context,
@@ -109,6 +111,9 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
     }
 
     void requireTransitionReady(java.util.function.BooleanSupplier ready) { transitionReady = Objects.requireNonNull(ready); }
+    void compositionCommands(Consumer<Consumer<Outcome>> close, Runnable saved) {
+        closeCommand = Objects.requireNonNull(close); afterSave = Objects.requireNonNull(saved);
+    }
 
     /** Platform composition continuation: approve a list operation without destroying the editor. */
     void guarded(Runnable action, Consumer<Outcome> completed) {
@@ -190,8 +195,11 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
         if (busy()) return failure("Предыдущая операция ещё не завершена.");
         if (!transitionReady.getAsBoolean()) return failure("Данные записаны. Обновите список перед продолжением.");
         saving = true;
-        try { return controller.save(); }
+        FormSaveResult<T> result;
+        try { result = controller.save(); }
         finally { saving = false; }
+        if (result.success()) afterSave.run();
+        return result;
     }
     @Override public boolean doSave() { return save().success(); }
 
@@ -248,8 +256,8 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
                 refreshLink, () -> { if (form == target) title = ItemFormWrapperView.titleFor(context, target, variant); });
             target.setPadding(false);
             target.setOnWrite(this::save);
-            target.setOnSave(() -> { if (save().success()) requestClose(ignored -> { }); });
-            target.setOnCancel(() -> requestClose(ignored -> { }));
+            target.setOnSave(() -> { if (save().success()) closeCommand.accept(ignored -> { }); });
+            target.setOnCancel(() -> closeCommand.accept(ignored -> { }));
             target.withCloseCommand(); target.withDefaultCommands();
             FormStructureAffordance.attach(CommandBar.forForm(target), type, structure, false);
             String newTitle = ItemFormWrapperView.titleFor(context, target, variant);
@@ -310,7 +318,10 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
         deliver(completed, result);
     }
     private static Outcome outcome(Status status, String message) { return new Outcome(status, message); }
-    private FormSaveResult<T> failure(String message) { return new FormSaveResult.Failure<>(List.of(message), null); }
+    private FormSaveResult<T> failure(String message) {
+        notice.setText(message); notice.setVisible(true);
+        return new FormSaveResult.Failure<>(List.of(message), null);
+    }
     private void deliver(Consumer<Outcome> completed, Outcome result) { attempt(() -> completed.accept(result)); }
     private void attempt(Runnable callback) {
         try { callback.run(); }

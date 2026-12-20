@@ -1,0 +1,253 @@
+/* B: the existing form-1c theme plus ONLY the form geometry from Explorer. */
+.lg00-card {
+  padding: 8px 0 0;
+  gap: 8px;
+  min-width: 0;
+}
+.lg00-card h4 { margin: 4px 0; font-size: 13px; }
+.lg00-card .lg00-header {
+  --vaadin-form-layout-row-spacing: 4px;
+  --vaadin-form-item-label-width: 160px;
+  min-width: 0;
+}
+.lg00-card .lg00-header vaadin-form-item { min-width: 0; }
+.lg00-card .lg00-header vaadin-form-item > :not([slot="label"]),
+.lg00-card .lg00-header vaadin-form-item vaadin-horizontal-layout {
+  width: 100%; max-width: 100%; min-width: 0;
+}
+.lg00-card .lg00-header vaadin-form-item vaadin-horizontal-layout vaadin-text-field {
+  flex: 1 1 0; width: 100% !important; min-width: 0;
+}
+.lg00-card vaadin-grid { min-width: 0; }
+
+/* C: same data and controls. The base form-1c style pins sizes locally. */
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="lg00-narrow"] { --lg00-inset: 12px; }
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="lg00-C"]::part(header) {
+  padding: 9px var(--lg00-inset, 16px) 3px; border-bottom: none; background: white;
+}
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="lg00-C"]::part(title) {
+  font-size: 1.15rem; font-weight: 500;
+}
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="lg00-C"]::part(content) {
+  padding: 6px var(--lg00-inset, 16px) 12px; background: white;
+}
+.lg00-card.lg00-C {
+  background: white;
+  --lumo-base-color: white;
+  --vaadin-input-field-height: 26px;
+  --lumo-size-m: 26px;
+  --lumo-font-size-m: 13px;
+  --lumo-font-size-s: 13px;
+  padding: 0;
+  gap: 8px;
+  container-type: inline-size;
+}
+.lg00-card.lg00-C.lg00-compact {
+  --vaadin-input-field-height: 24px;
+  --lumo-size-m: 24px;
+  gap: 6px;
+}
+.lg00-C.lg00-compact .lg00-header { --vaadin-form-layout-row-spacing: 1px; }
+.lg00-C .lg00-header {
+  --vaadin-form-layout-row-spacing: 2px;
+  font-size: 13px;
+}
+.lg00-C .lg00-header vaadin-form-item::part(label) {
+  width: 116px;
+}
+.lg00-C .lg00-header vaadin-form-item > [data-lg-field] {
+  width: min(100%, 410px);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.lg00-C .lg00-header vaadin-form-item > :is([data-lg-field="code"], [data-lg-field="number"]) {
+  width: min(100%, 146px);
+}
+.lg00-C .lg00-header vaadin-form-item > :is([data-lg-field="date"], [data-lg-field="codeSpec"]) {
+  width: min(100%, 188px);
+}
+.lg00-C .lg00-reference > vaadin-vertical-layout,
+.lg00-C .lg00-reference vaadin-horizontal-layout {
+  width: 100%; min-width: 0; gap: 0;
+}
+.lg00-C .lg00-reference vaadin-horizontal-layout > vaadin-button[theme~="icon"] {
+  flex: none;
+  width: var(--vaadin-input-field-height);
+  min-width: var(--vaadin-input-field-height);
+  height: var(--vaadin-input-field-height);
+  min-height: var(--vaadin-input-field-height);
+  padding: 0;
+  margin: 0 0 0 -1px;
+  border: 1px solid #838c92 !important;
+  border-radius: 0 !important;
+  background: linear-gradient(white, #eff1f2) !important;
+}
+.lg00-C .lg00-reference vaadin-button > vaadin-icon {
+  width: 1em; height: 1em; padding: 0; margin: 0;
+}
+.lg00-C .lg00-reference vaadin-horizontal-layout > vaadin-button[theme~="icon"]:hover {
+  background: #e2eff7 !important;
+}
+.lg00-C .lg00-reference vaadin-button::part(label),
+.lg00-C .lg00-table > vaadin-horizontal-layout > vaadin-button::part(label) {
+  padding: 0;
+}
+.lg00-C .ipro-command-bar [data-cb-row] > vaadin-button[theme~="primary"] {
+  background: linear-gradient(#ccdfec, #94b5ca) !important;
+  border-color: #436784 !important;
+}
+.lg00-C .ipro-command-bar [data-cb-row] > vaadin-button[theme~="primary"]::part(label) {
+  font-weight: 600; color: #152938 !important;
+}
+.lg00-C .lg00-section-heading {
+  position: absolute; clip-path: inset(50%); height: 1px; width: 1px;
+  overflow: hidden; margin: 0 !important;
+}
+.lg00-C .lg00-table { gap: 6px; min-height: 0; flex: 1 1 auto; }
+.lg00-C .lg00-table > vaadin-horizontal-layout { gap: 4px; flex-wrap: wrap; }
+.lg00-C .lg00-table > vaadin-horizontal-layout > vaadin-button {
+  margin: 0; padding: 0 4px;
+  height: var(--lumo-size-m); min-height: var(--lumo-size-m); min-width: var(--lumo-size-m);
+}
+.lg00-C .lg00-table > .lg00-rows {
+  height: auto !important;
+  min-height: 155px;
+  flex: 1 1 0;
+  --vaadin-grid-row-height: 24px;
+  --vaadin-grid-header-row-height: 25px;
+}
+
+/* LG-00.4. The dock has no padding of its own. */
+.dock-host, .lg00-dock, .dock-slot {
+  min-width: 0;
+  min-height: 0;
+  box-sizing: border-box;
+}
+.lg00-dock, .dock-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.lg00-dock { flex: 1 1 0; }
+.lg00-dock.dock-auto { flex: none; max-height: 68vh; }
+.dock-slot { overflow: auto; flex: 0 1 auto; }
+.dock-slot > * { flex: none !important; }
+.dock-slot.dock-hidden, .dock-slot:not(:has(> :not([hidden]))) { display: none; }
+.dock-bottom { flex-shrink: 0; margin-top: auto; overflow: visible; }
+.dock-main { flex: 1 1 0; min-height: min(120px, 45%); }
+.dock-main > * { flex: 1 1 auto !important; min-height: 0; min-width: 0; }
+.dock-main > vaadin-form-layout { flex: none !important; }
+.dock-main .lg00-rows { min-height: 50px !important; }
+.dock-auto .dock-main { flex: 1 1 auto; min-height: 80px; }
+.dock-auto .dock-main:has(> vaadin-form-layout) { min-height: 0; }
+.dock-auto .dock-main:not(:has(> vaadin-form-layout)) {
+  height: 245px;
+}
+.dock-host { font-size: var(--lumo-font-size-m); }
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="lg00-small"] .dock-host {
+  --lumo-size-m: 24px;
+  --vaadin-input-field-height: 24px;
+}
+.dock-top > vaadin-form-layout { min-width: 0; }
+.dock-main > vaadin-split-layout { height: 100%; }
+.dock-tools, .dock-status {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.dock-tools { margin-right: 8px; }
+.dock-tools vaadin-checkbox { font-size: 13px; margin: 0; }
+.dock-status { justify-content: space-between; font-size: 13px; }
+.dock-status vaadin-button { margin: 0; padding: 0 5px; }
+.dock-status vaadin-button::part(label) { padding: 0; }
+.dock-marks .dock-slot { outline: 1px dashed #2476b9; outline-offset: -1px; }
+.dock-marks .dock-main { outline-color: #07805b; }
+.dock-marks .dock-bottom { outline-color: #a64b13; }
+
+/* The receipts tab is a read-only summary. Preserve the query, column titles and totals. */
+.dock-workshops #workshop-detail:has(#receipts:not([hidden]))::part(content) { padding: 0; }
+.dock-workshops #receipts, .dock-workshops #receipts-list {
+  height: 100%; min-height: 0;
+}
+.dock-workshops #receipts-list vaadin-vertical-layout { min-height: 0; }
+.dock-workshops #receipts-list > vaadin-vertical-layout > vaadin-vertical-layout > vaadin-horizontal-layout,
+.dock-workshops #receipts-list vaadin-vertical-layout:has(> div vaadin-grid) > div + vaadin-horizontal-layout,
+.dock-workshops #receipts-list vaadin-grid + vaadin-horizontal-layout,
+.dock-workshops #receipts-list vaadin-grid::part(last-header-row) {
+  display: none;
+}
+
+/* Grouped EF1 fields. Break on the actual available width, including inside Dock. */
+.lab-horizontal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  align-items: flex-start;
+}
+.lab-horizontal > .lab-vertical { flex: 1 1 310px; }
+.lab-vertical { min-width: 0; max-width: 100%; }
+.lg00-C .lab-groups vaadin-form-item::part(label) { width: 136px; }
+.lg00-C .lab-groups vaadin-form-item[label-position="top"]::part(label) { width: auto; }
+.lg00-C .lab-groups [data-lg-field] { min-width: 0; }
+/* The receipt's single-field cells form a compact pair. Multi-field groups still grow. */
+.lab-horizontal { container: field-row / inline-size; }
+@container field-row (min-width: 570px) {
+  .lab-horizontal > .lab-vertical:has(> vaadin-form-item:only-child > [data-lg-field="number"]) {
+    flex: 0 0 296px; /* 136 label + 13 spacing + 146 editor, rounded up */
+  }
+  .lab-horizontal > .lab-vertical:has(> vaadin-form-item:only-child > [data-lg-field="date"]) {
+    flex: 0 0 254px;
+  }
+  .lg00-C .lab-horizontal vaadin-form-item:only-child:has(> [data-lg-field="date"])::part(label) {
+    width: 46px;
+  }
+}
+.dock-marks .lab-vertical { outline: 1px dotted #815ac6; outline-offset: -1px; }
+.dock-main:has(> .lab-split) { container: splitbox / inline-size; }
+.dock-auto:has(.lab-split) { max-height: calc(95vh - 100px); }
+.dock-auto .dock-main:has(> .lab-split) {
+  /* Room for two toolbars, titles, grid headers and three data rows per pane. */
+  height: calc(12 * var(--lumo-size-m) + 52px);
+}
+.dock-main > .lab-split {
+  width: 100%; height: 100%; flex: 1 0 0 !important;
+}
+.dock-main > .lab-stack:not(.lab-single) { min-height: 250px; }
+.lab-split::part(splitter) {
+  min-width: 8px;
+  min-height: 8px;
+  background: #e6edf2;
+  border: 1px solid #cad5df;
+  box-sizing: border-box;
+}
+.lab-split::part(splitter):hover { background: #a7c7e4; }
+.lab-split::part(handle) { background: #547a99; }
+.lab-side::part(handle) { width: 3px; height: 34px; }
+.lab-stack::part(handle) { height: 3px; width: 34px; }
+.lab-pane {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  overflow: auto; gap: 4px; box-sizing: border-box;
+}
+.lab-pane > span { font-weight: 600; line-height: 20px; }
+.lab-side .lab-pane { min-width: 180px; padding-inline: 5px; }
+.lab-stack .lab-pane { min-height: 120px; padding-block: 3px; }
+.lg00-C .lab-pane .lg00-table { flex: 1 0 88px; min-height: 88px; }
+.lab-pane .lg00-table > vaadin-horizontal-layout { max-width: 100%; min-width: 0; }
+.lab-sides {
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap; font-size: 13px;
+}
+.lab-sides vaadin-button { margin: 0 0 0 auto; padding: 0 3px; }
+.lab-sides vaadin-checkbox { margin: 0; }
+.lab-single::part(splitter), .lab-pane.lab-off { display: none !important; }
+.lab-single > .lab-pane { flex: 1 1 100% !important; min-width: 0; }
+@container splitbox (width < 650px) {
+  .dock-main > .lab-side:not(.lab-single) {
+    flex-direction: column !important; min-height: 250px;
+  }
+  .lab-side::part(splitter) { display: none; }
+  .lab-side > .lab-pane {
+    flex: 1 1 0 !important; width: 100% !important;
+    min-width: 0; min-height: 120px; padding: 3px 0;
+  }
+  .lab-side > .lab-pane + .lab-pane { border-top: 1px solid #b2c4d2; }
+}

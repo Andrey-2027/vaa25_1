@@ -6,6 +6,7 @@
 
 | Документ | Назначение |
 |---|---|
+| [ADR-0030. Каркас форм](decisions/ADR-0030-form-dock.md) | Принято решение использовать универсальный контейнер `dock` для стандартных форм и вложенной компоновки. Внедрение предстоит |
 | [`entity-generation-g1-extension-contracts.md`](entity-generation-g1-extension-contracts.md) | E0 продолжения G1: recipe-specific API, dispatcher, версии JSON/owner, общий manifest C/D v2 и границы последующих срезов |
 | [`evidence/entity-generation-g1-extension-20261029/e1-ab/README.md`](evidence/entity-generation-g1-extension-20261029/e1-ab/README.md) | E1.A/B: документный scalar root, JSON/P8, 155 tests и actual Java для последующей C/D приёмки |
 | [`evidence/entity-generation-g1-extension-20261029/e1-acceptance/README.md`](evidence/entity-generation-g1-extension-20261029/e1-acceptance/README.md) | E1 принят: 156 tests, C/D regression, EmptyDocument/ScalarDocument applied runtime и legacy Matrix; browser/E5.B и M открыты |
