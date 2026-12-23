@@ -14,6 +14,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -64,6 +65,16 @@ class UserServiceTest {
     private UserService service() {
         return new UserService(canonical, encoder, roleAssignment, passwordChange, currentUser,
             persistedState);
+    }
+
+    @Test
+    void detailReadForwardsRoleDependencyToCanonicalService() {
+        var paths = List.of("roles");
+        var user = new User("ivan", null);
+        when(canonical.findById(7L, paths)).thenReturn(Optional.of(user));
+
+        assertThat(service().findById(7L, paths)).containsSame(user);
+        verify(canonical).findById(7L, paths);
     }
 
     @Test

@@ -21,6 +21,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 /** Addressed protocol only; legacy profiles never construct this store or execute its SQL. */
 final class AddressedTraceWindows {
+    private java.time.Duration targetStaleAfter = java.time.Duration.ofSeconds(60);
+    void setTargetStaleAfter(java.time.Duration value) { targetStaleAfter = value; }
     private final JdbcTemplate jdbc;
     private final DbClock clock;
     private final LocalPresenceRegistry presence;
@@ -53,7 +55,9 @@ final class AddressedTraceWindows {
                         UserContext.defaultInstance().currentUsername());
                 jdbc.execute((ConnectionCallback<Void>) connection -> {
                     var sql = clock.dialect(connection).requireTraceWindows();
-                    if (!sql.liveSession(connection, 2, scope)) throw new IllegalArgumentException("TRACE session is unavailable or unsupported");
+                    if (scope.type() == ScopeType.SESSION
+                            && !sql.freshSession(connection, 2, scope, window.createdAt().minus(targetStaleAfter)))
+                        throw new IllegalArgumentException("TRACE session is unavailable, stale or unsupported");
                     // An expired row is not an active request. Reclaim its exact generation by CAS.
                     var previous = expected == null ? sql.find(connection,2,scope) : null;
                     UUID generation = previous != null && !previous.traceUntil().isAfter(window.createdAt()) ? previous.windowId() : expected;
@@ -81,15 +85,6 @@ final class AddressedTraceWindows {
             return null;
         }));
         change(scope.key(), null);
-    }
-
-    void requireLiveTarget(Scope scope, Instant now, java.time.Duration staleAfter) {
-        if (scope.type() != ScopeType.SESSION) return;
-        jdbc.execute((ConnectionCallback<Void>) connection -> {
-            if (!clock.dialect(connection).requireTraceWindows().freshSession(connection,2,scope,now.minus(staleAfter)))
-                throw new IllegalArgumentException("TRACE session is unavailable, stale or unsupported");
-            return null;
-        });
     }
 
     // Old API can observe/modify USER/ALL only and still participates in generation checks.

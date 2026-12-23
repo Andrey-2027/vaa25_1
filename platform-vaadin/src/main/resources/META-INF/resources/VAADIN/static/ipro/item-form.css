@@ -1,0 +1,461 @@
+/* EF1.5 LG-01: Scoped "1C-style" appearance (Variant C) for standard item cards.
+ * Strictly scoped to .ipro-item-form, .ipro-item-host, and [theme~="ipro-item-dialog"].
+ * Never overrides unrelated dialogs, grids, or VerticalLayouts globally.
+ * Application themes may override --ipro-item-* variables. */
+
+/* --- Dialog host for item cards --- */
+
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="ipro-item-dialog"]::part(header) {
+    padding: 8px var(--ipro-item-inset, 12px) 4px;
+    border-bottom: 1px solid var(--lumo-contrast-10pct);
+    background: var(--ipro-item-surface, #ffffff);
+}
+
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="ipro-item-dialog"]::part(title) {
+    font-size: 1.05rem;
+    font-weight: 600;
+}
+
+:is(vaadin-dialog, vaadin-dialog-overlay)[theme~="ipro-item-dialog"]::part(content) {
+    padding: 8px var(--ipro-item-inset, 12px) var(--ipro-item-inset, 12px);
+    background: var(--ipro-item-surface, #ffffff);
+}
+
+/* --- Workspace tab and embedded host single padding owner --- */
+
+.ipro-item-host {
+    padding: 8px var(--ipro-item-inset, 12px) var(--ipro-item-inset, 12px);
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    background: var(--ipro-item-surface, #ffffff);
+}
+
+/* --- ItemForm root: density-reactive variables ---
+ * Standard Lumo medium has --lumo-size-m = 2.25rem (36px) -> control height 26px, row gap 6px, dock gap 8px.
+ * Compact DensityJs small sets --lumo-size-m = 1.65rem (26.4px) -> control height 24px, row gap 6px, dock gap 6px. */
+
+.ipro-item-form {
+    --ipro-item-control-height: clamp(24px, calc(var(--lumo-size-m, 36px) - 10px), 26px);
+    --ipro-item-row-gap: 6px;
+    --ipro-dock-gap: clamp(6px, calc(var(--lumo-size-m, 36px) - 28px), 8px);
+    --ipro-dock-slot-gap: var(--ipro-dock-gap);
+    --ipro-item-font-size: 13px;
+    padding: 0;
+    gap: 0;
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+    background: var(--ipro-item-surface, #ffffff);
+    container-type: inline-size;
+}
+
+.ipro-item-form > .ipro-dock {
+    --lumo-size-m: var(--ipro-item-control-height);
+    --vaadin-input-field-height: var(--ipro-item-control-height);
+    --lumo-font-size-m: var(--ipro-item-font-size);
+    --lumo-font-size-s: var(--ipro-item-font-size);
+    --lumo-base-color: var(--ipro-item-surface, #ffffff);
+    font-size: var(--ipro-item-font-size);
+}
+
+/* --- Field header area --- */
+
+.ipro-item-form .ipro-item-form-fields {
+    --vaadin-form-layout-row-spacing: var(--ipro-item-row-gap, 6px);
+    --vaadin-form-layout-label-width: var(--ipro-item-label-width, 136px);
+    --vaadin-form-layout-label-spacing: var(--ipro-item-label-spacing, 8px);
+    min-width: 0;
+    font-size: var(--ipro-item-font-size);
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item {
+    min-width: 0;
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item::part(label) {
+    color: var(--lumo-secondary-text-color);
+    font-size: var(--ipro-item-font-size);
+    padding-top: 0;
+    margin-top: 0;
+}
+
+/* Side labels fit two lines next to the editor. Longer labels and errors can grow. */
+.ipro-item-form :is(.ipro-item-form-fields, .ipro-group-vertical-fields, .ipro-group-cell, .ipro-dock-area-fields)
+    > vaadin-form-item:not([label-position="top"])::part(label) {
+    align-self: flex-start;
+    align-content: center;
+    min-height: calc(var(--ipro-item-control-height) + 2px);
+    line-height: max(1em, calc(var(--ipro-item-control-height) / 2 + 1px));
+    padding-block: 0;
+    margin-block: 0;
+}
+
+/* Natural widths by editor kind (never by field name). Explicit inline style="width: ..." always wins. */
+.ipro-item-form .ipro-item-form-fields vaadin-form-item > :not([slot="label"]) {
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item > :is(
+    vaadin-text-field,
+    vaadin-email-field,
+    vaadin-password-field,
+    vaadin-text-area,
+    vaadin-combo-box,
+    vaadin-multi-select-combo-box,
+    .ipro-entity-field
+) {
+    width: min(100%, var(--ipro-field-width-wide, 410px));
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item > :is(
+    vaadin-date-picker,
+    vaadin-integer-field,
+    vaadin-big-decimal-field,
+    vaadin-number-field
+) {
+    width: min(100%, var(--ipro-field-width-medium, 188px));
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item > vaadin-date-time-picker {
+    width: min(100%, var(--ipro-field-width-datetime, 260px));
+}
+
+.ipro-item-form .ipro-item-form-fields vaadin-form-item > vaadin-checkbox {
+    width: auto;
+}
+
+/* Consistent compact input padding while keeping room for validation errors. */
+.ipro-item-form vaadin-form-item :is(
+    vaadin-text-field,
+    vaadin-email-field,
+    vaadin-password-field,
+    vaadin-integer-field,
+    vaadin-big-decimal-field,
+    vaadin-number-field,
+    vaadin-date-picker,
+    vaadin-date-time-picker,
+    vaadin-combo-box,
+    vaadin-multi-select-combo-box
+) {
+    --vaadin-input-field-height: var(--ipro-item-control-height);
+    padding-block: 1px;
+}
+
+/* --- EntityField: attached ellipsis button (26x26 medium / 24x24 small, 13px icon) --- */
+
+.ipro-item-form .ipro-entity-field > vaadin-vertical-layout,
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row {
+    width: 100%;
+    min-width: 0;
+    gap: 0;
+}
+
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row > vaadin-text-field {
+    flex: 1 1 0;
+    width: 100% !important;
+    min-width: 0;
+    padding-block: 1px;
+}
+
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row > vaadin-button[data-entity-browse] {
+    flex: none;
+    width: var(--ipro-item-control-height);
+    min-width: var(--ipro-item-control-height);
+    height: var(--ipro-item-control-height);
+    min-height: var(--ipro-item-control-height);
+    padding: 0;
+    margin: 0 0 0 -1px;
+    border: 1px solid #838c92 !important;
+    border-radius: 0 !important;
+    background: linear-gradient(#ffffff, #eff1f2) !important;
+    box-shadow: none;
+}
+
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row > vaadin-button[data-entity-browse]:hover:not([disabled]) {
+    background: #e2eff7 !important;
+    border-color: #3c7fb1 !important;
+}
+
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row > vaadin-button[data-entity-browse] > vaadin-icon {
+    width: 13px;
+    height: 13px;
+    padding: 0;
+    margin: 0;
+}
+
+.ipro-item-form .ipro-entity-field .ipro-entity-field-row > vaadin-button[data-entity-browse]::part(label) {
+    padding: 0;
+}
+
+/* --- Command bar: highlighted primary action --- */
+
+.ipro-item-form .ipro-command-bar [data-cb-row] > vaadin-button[data-cb-command][theme~="primary"] {
+    background: linear-gradient(#ccdfec, #94b5ca) !important;
+    border-color: #436784 !important;
+}
+
+.ipro-item-form .ipro-command-bar [data-cb-row] > vaadin-button[data-cb-command][theme~="primary"]::part(label) {
+    font-weight: 600;
+    color: #152938 !important;
+}
+
+.ipro-item-form .ipro-command-bar [data-cb-row] > vaadin-button[data-cb-command] > vaadin-icon {
+    width: 16px;
+    height: 16px;
+}
+
+/* --- Table sections & ItemTable --- */
+
+.ipro-item-form .ipro-item-sections {
+    min-height: 0;
+    min-width: 0;
+    height: 100%;
+    gap: 0;
+}
+
+.ipro-item-form .ipro-section-heading-sr {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+    margin: 0 !important;
+    padding: 0 !important;
+    white-space: nowrap;
+}
+
+.ipro-item-form .ipro-item-sections-tabs {
+    min-height: 0;
+    min-width: 0;
+    height: 100%;
+    width: 100%;
+}
+
+.ipro-item-form .ipro-item-sections-tabs::part(content) {
+    /* The scroller offsets its indicators by these values, even with custom padding. */
+    --vaadin-scroller-padding-inline: 0px;
+    --vaadin-scroller-padding-block: 0px;
+    padding: 6px 0 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.ipro-item-form .ipro-item-table {
+    gap: 6px;
+    min-height: 0;
+    min-width: 0;
+    height: 100%;
+    flex: 1 1 auto;
+}
+
+.ipro-item-form .ipro-item-table > .ipro-item-table-toolbar {
+    gap: 4px;
+    flex-wrap: wrap;
+    flex: none;
+}
+
+.ipro-item-form .ipro-item-table > .ipro-item-table-toolbar > vaadin-button {
+    margin: 0;
+    padding: 0 6px;
+    height: var(--ipro-item-control-height);
+    min-height: var(--ipro-item-control-height);
+    min-width: var(--ipro-item-control-height);
+    font-size: var(--ipro-item-font-size);
+}
+
+.ipro-item-form .ipro-item-table > .ipro-item-table-toolbar > vaadin-button::part(label) {
+    padding: 0;
+}
+
+.ipro-item-form .ipro-item-table > .ipro-item-table-grid {
+    min-height: 120px;
+    min-width: 0;
+    --vaadin-grid-row-height: 24px;
+    --vaadin-grid-header-row-height: 25px;
+}
+
+/* Only a bounded dock can distribute remaining height. Auto-height cards
+   use the grid's own height, including the size supplied by a preview host. */
+.ipro-item-form .ipro-dock:not(.ipro-dock-auto) .ipro-item-table > .ipro-item-table-grid {
+    height: auto !important;
+    flex: 1 1 0;
+}
+
+.ipro-item-form .ipro-dock-main .ipro-item-table > .ipro-item-table-grid {
+    min-height: 80px;
+}
+
+/* --- Layout groups: horizontal (.compact / .fill) and vertical (EF1.5 LG-03) --- */
+
+.ipro-group,
+.ipro-group-row,
+.ipro-group-cell,
+.ipro-group-body {
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+}
+
+.ipro-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+}
+
+.ipro-group-title {
+    margin: 2px 0 2px;
+    padding: 0;
+    font-size: var(--ipro-item-font-size, 13px);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--lumo-body-text-color);
+}
+
+.ipro-group-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--ipro-item-row-gap, 6px) var(--ipro-group-column-gap, 16px);
+    width: 100%;
+    container: ipro-group-row / inline-size;
+}
+
+.ipro-group-vertical-fields,
+.ipro-group-cell,
+.ipro-dock-area-fields {
+    --vaadin-form-layout-row-spacing: var(--ipro-item-row-gap, 6px);
+    --vaadin-form-layout-label-width: var(--ipro-item-label-width, 136px);
+    --vaadin-form-layout-label-spacing: var(--ipro-item-label-spacing, 8px);
+    padding: 0;
+    margin: 0;
+    width: 100%;
+}
+
+/* Fill mode (default): stretchable items share remaining row width equally. */
+.ipro-group-fill > .ipro-group-cell {
+    flex: 1 1 16em;
+    max-width: 100%;
+}
+
+.ipro-group-fill > .ipro-group-item-container {
+    flex: 1 1 19em;
+    max-width: 100%;
+}
+
+/* Explicit width on a field or container overrides equal stretching. */
+.ipro-group-row > .ipro-group-item-fixed {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 100%;
+}
+
+/* Compact mode: items sit side-by-side from start; free space remains on the right. */
+.ipro-group-compact > .ipro-group-item {
+    flex: 0 1 auto;
+    width: auto;
+    max-width: 100%;
+}
+
+.ipro-group-compact > .ipro-group-cell-compact {
+    --vaadin-form-layout-label-width: auto;
+}
+
+.ipro-group-cell:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+.ipro-group-cell vaadin-form-item[label-position="top"]::part(label),
+.ipro-group-vertical-fields vaadin-form-item[label-position="top"]::part(label) {
+    width: auto;
+}
+
+.ipro-item-form .ipro-item-section-slot {
+    min-height: 0;
+    min-width: 0;
+    height: 100%;
+    flex: 1 1 auto;
+}
+
+/* --- Detail panel groups & gridOnly embedded lists --- */
+
+.ipro-detail-group,
+.ipro-detail-group-row,
+.ipro-detail-group-column,
+.ipro-detail-group-item {
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+}
+
+.ipro-detail-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    height: 100%;
+}
+
+.ipro-detail-group-column {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1 1 0;
+    width: 100%;
+}
+
+.ipro-detail-group-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    flex: 1 1 0;
+    width: 100%;
+}
+
+.ipro-detail-group-row.ipro-group-fill > .ipro-detail-group-item {
+    flex: 1 1 18em;
+    max-width: 100%;
+}
+
+.ipro-detail-group-row.ipro-group-compact > .ipro-detail-group-item {
+    flex: 0 1 auto;
+    max-width: 100%;
+}
+
+.ipro-detail-group-column > .ipro-detail-group-item {
+    flex: 1 1 0;
+    width: 100%;
+}
+
+.ipro-grid-only {
+    padding: 0 !important;
+    gap: 0 !important;
+    min-height: 0;
+    min-width: 0;
+}
+
+.ipro-grid-only vaadin-grid {
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
+}
+
+/* An auto-height card has no remaining height for a percentage-sized grid. */
+.ipro-item-form .ipro-dock-auto .ipro-embedded-list .ipro-grid-only vaadin-grid {
+    min-height: calc(7 * var(--ipro-item-control-height));
+}
+
+/* Narrow containers switch labels on top cleanly without clipping. */
+@container (max-width: 360px) {
+    .ipro-item-form .ipro-item-form-fields,
+    .ipro-item-form .ipro-group-vertical-fields,
+    .ipro-item-form .ipro-group-cell {
+        --vaadin-form-layout-label-width: auto;
+    }
+}

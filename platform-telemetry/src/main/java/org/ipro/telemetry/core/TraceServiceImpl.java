@@ -58,12 +58,11 @@ public final class TraceServiceImpl implements TraceService {
     private final AtomicReference<WindowCache> active = new AtomicReference<>(new WindowCache(Map.of(), 0));
     private volatile boolean restorePending;
     private TransactionTemplate transaction;
-    private java.time.Duration targetStaleAfter = java.time.Duration.ofSeconds(60);
 
     /** Uses the same freshness limit as registry display/publication. */
     public void setTargetStaleAfter(java.time.Duration value) {
         if (value == null || value.isNegative() || value.isZero()) throw new IllegalArgumentException("Invalid TRACE target freshness");
-        targetStaleAfter = value;
+        if (addressed != null) addressed.setTargetStaleAfter(value);
     }
 
     @Value("${ipro.telemetry.db-clock.enabled:false}")
@@ -125,7 +124,6 @@ public final class TraceServiceImpl implements TraceService {
         if (!requestConfirmed && minutes != null) throw new AuditUnavailableException();
         Window changed;
         try {
-            addressed().requireLiveTarget(scope,clock.reading().time(),targetStaleAfter);
             if (minutes == null) { stopWindow(scope,expected); changed=null; }
             else { requireRecording(); changed = addressed().start(scope,expected,minutes,audit.windowId()); }
         } catch (RuntimeException failure) {

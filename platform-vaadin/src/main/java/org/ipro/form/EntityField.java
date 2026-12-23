@@ -49,6 +49,7 @@ public class EntityField<T extends HasDisplayName> extends Div implements HasLab
     private final Icon statusIcon;
     private final Button browseButton;
     private final Span fieldLabel;
+    private final String initialPlaceholder;
     private T selectedValue;
     private final SearchFunction<T> searchFunction;
     private LookupSelectionFormFactory<T> selectionFormFactory;
@@ -77,6 +78,8 @@ public class EntityField<T extends HasDisplayName> extends Div implements HasLab
 
     public EntityField(String label, SearchFunction<T> searchFunction) {
         this.searchFunction = searchFunction;
+        this.initialPlaceholder = label;
+        addClassName("ipro-entity-field");
         getStyle().set("position", "relative");
 
         fieldLabel = new Span();
@@ -104,9 +107,11 @@ public class EntityField<T extends HasDisplayName> extends Div implements HasLab
         Button browseButton = new Button(VaadinIcon.ELLIPSIS_DOTS_H.create(), e -> openSelectionDialog());
         this.browseButton = browseButton;
         browseButton.getElement().setAttribute("aria-label", label == null ? "Выбрать значение" : "Выбрать: " + label);
+        browseButton.getElement().setAttribute("data-entity-browse", "");
         browseButton.addThemeVariants(ButtonVariant.LUMO_ICON);
 
         HorizontalLayout fieldRow = new HorizontalLayout(textField, statusIcon, browseButton);
+        fieldRow.addClassName("ipro-entity-field-row");
         fieldRow.setAlignItems(FlexComponent.Alignment.CENTER);
         fieldRow.setSpacing(false);
         fieldRow.setPadding(false);
@@ -379,6 +384,10 @@ public class EntityField<T extends HasDisplayName> extends Div implements HasLab
         boolean hasLabel = label != null && !label.isEmpty();
         fieldLabel.setText(hasLabel ? label : "");
         fieldLabel.setVisible(hasLabel);
+        if (!hasLabel && textField != null
+                && java.util.Objects.equals(textField.getPlaceholder(), initialPlaceholder)) {
+            textField.setPlaceholder("");
+        }
     }
 
     @Override

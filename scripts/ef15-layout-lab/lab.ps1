@@ -2,6 +2,7 @@
 param(
     [switch]$Run,
     [switch]$Check,
+    [switch]$Split,
     [string]$ClasspathFile,
     [string]$Jdk = 'C:\Program Files\Axiom\AxiomJDK-21'
 )
@@ -9,6 +10,7 @@ param(
 # Default action is offline compilation only. Never boot Spring during preparation.
 $ErrorActionPreference = 'Stop'
 if ($Run -and $Check) { throw 'Use -Check or -Run separately' }
+if ($Split -and $Check) { throw 'Use -Split -Run and check/lg05/check.py for the browser checks' }
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $build = Join-Path $root 'target/ef15-layout-lab'
 if (!$ClasspathFile) {
@@ -28,7 +30,7 @@ foreach ($path in @($javac,$java,"$app/org/ip/Application.class","$app/org/ip/vi
     "$app/META-INF/VAADIN/config/stats.json") + $cp) {
     if (!(Test-Path -LiteralPath $path)) { throw "Missing build input: $path" }
 }
-$classes = Join-Path $build 'classes'
+$classes = Join-Path $build $(if ($Split) { 'split-classes' } else { 'classes' })
 New-Item -ItemType Directory -Force -Path $classes | Out-Null
 $classpath = (@($app, $platform) + $cp | Select-Object -Unique) -join ';'
 function Write-LayoutLabArguments([string]$fileName, [string[]]$values) {
@@ -36,6 +38,12 @@ function Write-LayoutLabArguments([string]$fileName, [string[]]$values) {
     [IO.File]::WriteAllLines((Join-Path $build $fileName), $quoted, [Text.UTF8Encoding]::new($false))
 }
 $sources = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter '*.java' -File | ForEach-Object { $_.FullName })
+if ($Split) {
+    $sources = @('LayoutLab.java','LabData.java','LabDensity.java','check/lg05/SplitSample.java',
+        'check/lg05/SplitCheckView.java' | ForEach-Object { Join-Path $PSScriptRoot $_ })
+    $sources += Join-Path $root 'platform-vaadin/src/main/java/org/ipro/form/builtin/ResizableSplit.java'
+    $classpath = (Join-Path $root 'platform-vaadin/src/main/resources') + ';' + $classpath
+}
 Write-LayoutLabArguments 'compile.args' (@('--release','21','-encoding','UTF-8','-proc:none','-Xlint:unchecked',
     '-Werror','-cp',$classpath,'-d',$classes) + $sources)
 Push-Location $root
@@ -46,7 +54,8 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $asset) -Destination $classes -Force
     }
     Write-LayoutLabArguments 'run.args' @('-Dfile.encoding=UTF-8','-Xmx1500m','-cp',"$classes;$classpath",'org.ip.lg00.LayoutLab')
-    Write-Output "LG-00: compiled $($sources.Count) Java files into $classes"
+    Write-Output "Layout lab: compiled $($sources.Count) Java files into $classes"
+    if ($Split) { Write-Output 'LG-05: http://127.0.0.1:18185/test/lg05' }
     Write-Output "Dependencies: $ClasspathFile"
     Write-Output "Frontend stats.json SHA256: $((Get-FileHash -LiteralPath "$app/META-INF/VAADIN/config/stats.json").Hash)"
     if ($Check) {

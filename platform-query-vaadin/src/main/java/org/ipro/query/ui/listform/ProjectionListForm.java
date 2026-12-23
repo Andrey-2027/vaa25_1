@@ -62,14 +62,22 @@ public class ProjectionListForm extends VerticalLayout {
     public ProjectionListForm(QueryGridEnvironment env, QueryGridSpec spec, String listKey,
                               QueryListOptions options) {
         this.options = options == null ? QueryListOptions.DEFAULT : options;
-        this.panel = new QueryGridPanel(env, spec);
+        Span title = this.options.embedded() ? null : new Span(spec.title());
+        this.panel = new QueryGridPanel(env, spec) {
+            @Override
+            public void setGridOnly(boolean gridOnly) {
+                super.setGridOnly(gridOnly);
+                ProjectionListForm.this.setClassName("ipro-grid-only", gridOnly);
+                toolbar.setVisible(!gridOnly);
+                if (title != null) title.setVisible(!gridOnly);
+            }
+        };
         this.formKey = this.options.formKey(java.util.Objects.requireNonNull(listKey, "listKey"));
         setPadding(false);
         setSpacing(false);
         setSizeFull();
 
-        if (!this.options.embedded()) {
-            Span title = new Span(spec.title());
+        if (title != null) {
             title.getStyle().set("font-weight", "600").set("font-size", "var(--lumo-font-size-l)")
                     .set("padding", "var(--lumo-space-s) var(--lumo-space-m) 0");
             add(title);
@@ -77,6 +85,7 @@ public class ProjectionListForm extends VerticalLayout {
             panel.setParametersVisible(false);
         }
         buildToolbar();
+        panel.setGridOnly(this.options.gridOnly());
         add(toolbar, panel);
         setFlexGrow(1, panel);
 
@@ -104,6 +113,10 @@ public class ProjectionListForm extends VerticalLayout {
     /** Ядро просмотра: параметры, значения привязок, запуск. */
     public QueryGridPanel panel() {
         return panel;
+    }
+
+    public boolean isGridOnly() {
+        return panel.isGridOnly();
     }
 
     /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[:<вариант>]}. */

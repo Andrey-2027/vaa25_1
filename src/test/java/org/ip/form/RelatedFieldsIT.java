@@ -32,7 +32,9 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
 /** Dynamic parameters use actual lookup SQL, and startup discovers the declarative pilot alone. */
-@SpringBootTest(classes = Application.class)
+@SpringBootTest(classes = Application.class, properties =
+    "spring.datasource.url=jdbc:h2:mem:related-fields;DB_CLOSE_DELAY=-1")
+@org.springframework.test.annotation.DirtiesContext
 @Transactional
 class RelatedFieldsIT {
     @MockitoBean DataInitializer initializer;

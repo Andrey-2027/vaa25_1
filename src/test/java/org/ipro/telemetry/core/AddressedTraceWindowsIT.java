@@ -205,8 +205,8 @@ class AddressedTraceWindowsIT {
                     VALUES (?,'test','DEV','test',1,1,'SESSION_TRACE',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'UP',0,0,0,1)
                     """, run);
             for (UUID session : List.of(first, second)) jdbc.update("""
-                    INSERT INTO diag_session(session_key,run_id,user_id,running_count,state,state_changed_at,snapshot_version)
-                    VALUES (?,?,'alice',0,'ACTIVE',CURRENT_TIMESTAMP,1)
+                    INSERT INTO diag_session(session_key,run_id,user_id,running_count,state,state_changed_at,snapshot_version,published_at)
+                    VALUES (?,?,'alice',0,'ACTIVE',CURRENT_TIMESTAMP,1,CURRENT_TIMESTAMP)
                     """, session, run);
             sink = new AsyncEventSink(jdbc, new DataSourceTransactionManager(source), 64);
             trace = service(); authenticate(true); TelemetryGuard.setEnabled(true);

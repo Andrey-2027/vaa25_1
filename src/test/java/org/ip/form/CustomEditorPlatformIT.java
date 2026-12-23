@@ -28,7 +28,9 @@ import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 
 /** Test-only form variant: no application form or correction migration is required. */
-@SpringBootTest(classes = Application.class)
+@SpringBootTest(classes = Application.class, properties =
+    "spring.datasource.url=jdbc:h2:mem:custom-editor-platform;DB_CLOSE_DELAY=-1")
+@org.springframework.test.annotation.DirtiesContext
 @Import(CustomEditorPlatformIT.Configuration.class)
 @Transactional
 class CustomEditorPlatformIT {
@@ -99,7 +101,12 @@ class CustomEditorPlatformIT {
         assertThat(form.changes).isEqualTo(1); assertThat(form.lastSource).isEqualTo(ValueChangeSource.USER);
         assertThat(events).containsExactly(true); assertThat(form.isDirty()).isTrue();
         assertThat(form.validate()).isEmpty();
-        var result = form.save(); assertThat(result).isInstanceOf(FormSaveResult.Success.class);
+        // Publish the fixture, then let the form own its commit boundary.
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
+        var result = form.save();
+        org.springframework.test.context.transaction.TestTransaction.start();
+        assertThat(result).isInstanceOf(FormSaveResult.Success.class);
         var saved = ((FormSaveResult.Success<Workshop>) result).saved();
         assertThat(form.isDirty()).isFalse(); assertThat(form.changes).isEqualTo(1);
         var reopened = (EditorForm) forms.resolveItemForm(Workshop.class, "test-custom-editor", saved.getId(), null);

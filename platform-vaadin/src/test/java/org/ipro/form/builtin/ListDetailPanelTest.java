@@ -134,4 +134,60 @@ class ListDetailPanelTest {
             return l.of(l.list("children", Child.class).setFilter("parent", l.current()));
         }).placement()).isEqualTo(ListDetailLayout.Placement.RIGHT);
     }
+
+    @Test void nestedDetailsRecoverAfterDenialAndHiddenListsNeverOpen() {
+        var layout = ListDetailLayout.describe(metadata.resolve(Parent.class), d -> d.of(
+                d.tabs("tabs").add(
+                        d.tab("allowed").add(d.dock("nested").main(d.vertical("group",
+                                d.list("children", Child.class).setFilter("parent", d.current())).setTitle("Rows"))),
+                        d.tab("hidden").add(d.horizontal("disabled",
+                                d.queryList("query", "test.rows").setParameter("owner", d.current())).setVisible(false)))));
+        allowed = false;
+        var panel = new ListDetailPanel(layout, context());
+        ui.add(panel);
+        panel.select(parent(1));
+        flush();
+        var sheet = tabs(panel);
+        assertThat(sheet.isVisible()).isFalse();
+        assertThat(lists).isEmpty();
+        allowed = true;
+        panel.select(parent(2));
+        flush();
+        assertThat(sheet.isVisible()).isTrue();
+        assertThat(sheet.getTabAt(1).isVisible()).isFalse();
+        assertThat(lists).hasSize(1);
+        assertThat(queries).isEmpty();
+        panel.select(null);
+        assertThat(panel.getChildren().findFirst().orElseThrow().isVisible()).isTrue();
+        assertThat(lists.getFirst().getParent()).isEmpty();
+    }
+
+    @Test void detailRendersGroupsNestedDockAndGridOnlyAndActivatesBothVisibleLists() {
+        var layout = ListDetailLayout.describe(metadata.resolve(Parent.class), d -> d.of(
+                d.dock("detail-dock").main(
+                        d.horizontal(
+                                d.list("children", Child.class).setFilter("parent", d.current()).gridOnly(),
+                                d.queryList("rows", "test.rows").setParameter("owner", d.current()).gridOnly()
+                        ).fill()
+                )
+        ));
+        var panel = new ListDetailPanel(layout, context());
+        ui.add(panel);
+        flush();
+
+        assertThat(lists).isEmpty();
+        assertThat(queries).isEmpty();
+
+        var selected = parent(7);
+        panel.select(selected);
+        flush();
+
+        assertThat(lists).singleElement().satisfies(list -> {
+            assertThat(list.isGridOnly()).isTrue();
+            assertThat(list.getOpeningContextFilters()).containsEntry("parent", selected);
+        });
+        assertThat(queries).singleElement().satisfies(query ->
+                assertThat(query.bindings.getFirst()).containsEntry("owner", selected));
+        assertThat(tree(panel).filter(org.ipro.form.FormDock.class::isInstance)).hasSize(1);
+    }
 }

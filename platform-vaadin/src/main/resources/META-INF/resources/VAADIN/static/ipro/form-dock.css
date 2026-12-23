@@ -1,0 +1,126 @@
+/* ADR-0030: universal dock container.
+ * Owns area geometry only (top / main / bottom). No padding, borders, or commands. */
+
+.ipro-dock,
+.ipro-dock-slot {
+    min-width: 0;
+    min-height: 0;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+}
+
+.ipro-dock {
+    gap: var(--ipro-dock-gap, 8px);
+    flex: 1 1 0;
+    height: 100%;
+}
+
+.ipro-dock-slot {
+    gap: var(--ipro-dock-slot-gap, 8px);
+}
+
+.ipro-dock-top {
+    flex: 0 1 auto;
+    overflow: auto;
+    max-height: var(--ipro-dock-top-max-height, 60%);
+}
+
+.ipro-dock-top > * {
+    flex: none;
+}
+
+.ipro-dock-main {
+    flex: 1 1 0;
+    overflow: auto;
+    min-height: min(120px, 45%);
+}
+
+.ipro-dock-main > * {
+    flex: 1 1 auto;
+    min-height: 0;
+    min-width: 0;
+}
+
+.ipro-dock-main > vaadin-form-layout {
+    flex: 0 0 auto;
+}
+
+.ipro-dock-main > vaadin-form-layout:has(.ipro-dock-nested, .ipro-item-section-slot, .ipro-embedded-list) {
+    flex: 1 1 0;
+    height: 100%;
+    min-height: 0;
+}
+
+.ipro-dock-main:has(> .ipro-item-sections),
+.ipro-dock-main:has(> .ipro-dock-nested),
+.ipro-dock-main:has(> .ipro-item-section-slot) {
+    overflow: hidden;
+}
+
+.ipro-dock-nested {
+    padding: 0;
+    border: none;
+    height: 100%;
+    flex: 1 1 0;
+}
+
+.ipro-dock.ipro-dock-auto .ipro-dock-nested {
+    height: auto;
+    flex: 0 0 auto;
+}
+
+.ipro-dock-bottom {
+    flex: 0 0 auto;
+    margin-top: auto;
+    overflow: visible;
+}
+
+.ipro-dock-bottom > * {
+    flex: none;
+}
+
+/* Empty or hidden areas release both their height and the dock gap. */
+.ipro-dock-slot.ipro-dock-hidden,
+.ipro-dock-slot:not(:has(> :not([hidden]))) {
+    display: none;
+}
+
+/* When main is hidden, top and bottom keep their natural height and never stretch. */
+.ipro-dock:has(> .ipro-dock-main.ipro-dock-hidden) > .ipro-dock-top,
+.ipro-dock:has(> .ipro-dock-main:not(:has(> :not([hidden])))) > .ipro-dock-top {
+    flex: 0 0 auto;
+}
+
+/* Hide the whole dock when all areas are empty or hidden. */
+.ipro-dock:not(:has(> .ipro-dock-slot:not(.ipro-dock-hidden) > :not([hidden]))) {
+    display: none;
+}
+
+/* Auto-height mode: compact height follows content without artificial empty space. */
+.ipro-dock.ipro-dock-auto {
+    flex: 0 0 auto;
+    height: auto;
+}
+
+.ipro-dock.ipro-dock-auto > .ipro-dock-top {
+    max-height: none;
+    overflow: visible;
+}
+
+.ipro-dock.ipro-dock-auto > .ipro-dock-main {
+    flex: 0 1 auto;
+    min-height: 0;
+    overflow: visible;
+}
+
+/* A zero flex basis collapses the fields when the host has no definite height. */
+.ipro-dock.ipro-dock-auto > .ipro-dock-main > vaadin-form-layout {
+    flex: 0 0 auto;
+    height: auto;
+}
+
+.ipro-dock.ipro-dock-auto > .ipro-dock-bottom {
+    margin-top: 0;
+}

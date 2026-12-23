@@ -7,7 +7,12 @@ import java.util.Map;
 import java.util.Objects;
 
 /** A declared query list addressed by key. No query text or persistence types in the form API. */
-public record QueryListNode(String key, String variant, Map<String, SelectionValue> parameters) implements LayoutNode {
+public record QueryListNode(String key, String variant, Map<String, SelectionValue> parameters,
+                            boolean gridOnly) implements LayoutNode {
+    public QueryListNode(String key, String variant, Map<String, SelectionValue> parameters) {
+        this(key, variant, parameters, false);
+    }
+
     public QueryListNode {
         if (key == null || !key.matches("[a-z0-9]+(?:[.-][a-z0-9]+)*")) throw new IllegalArgumentException("Invalid query list key: " + key);
         if (variant != null && !variant.matches("[a-z0-9][a-z0-9-]*")) throw new IllegalArgumentException("Invalid query list variant: " + variant);

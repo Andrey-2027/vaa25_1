@@ -84,7 +84,8 @@ class ItemFormLayoutNodesTest {
         var row = new ItemForm<>(Document.class, info.getFormFields(), fields);
         for (var candidate : List.of(automatic, emptySelection, selected, custom, row)) {
             assertThat(candidate.getFormLayout()).isNotNull();
-            assertThat(candidate.getFormLayout().getParent()).contains(candidate);
+            assertThat(tree(candidate)).contains(candidate.getFormLayout());
+            assertThat(org.ipro.form.FormDock.forForm(candidate).getMain()).isSameAs(candidate.getFormLayout());
         }
         assertThat(labels(automatic)).containsExactly("First", "Middle", "Last");
         assertThat(labels(emptySelection)).isEqualTo(labels(automatic));
@@ -112,7 +113,7 @@ class ItemFormLayoutNodesTest {
         assertThat(row.getMetadata()).isNull();
         assertThat(row.getBindingRegistry().getAll()).extracting(binding -> binding.getFieldName())
             .containsExactly("last", "first", "hidden");
-        assertThat(row.getFormLayout().getParent()).contains(row);
+        assertThat(tree(row)).contains(row.getFormLayout());
     }
 
     @SuppressWarnings("unchecked")
@@ -184,6 +185,49 @@ class ItemFormLayoutNodesTest {
     }
 
     @Test
+    void emptyBatchAndLateEmptyTableRecomputeTheWholeBranchWithoutStealingSelection() {
+        var group = new GroupNode("rows-group", "Rows", GroupOrientation.VERTICAL, null,
+                List.of(new SectionNode(Row.class)));
+        var form = form(new TabSheetNode(List.of(
+                new TabDefinition("rows", "Rows", List.of(group)),
+                new TabDefinition("header", "Header", List.of(new FieldNode("first"))))));
+        TabSheet tabs = (TabSheet) form.getFormLayout().getChildren().findFirst().orElseThrow();
+        var root = tree(form).filter(c -> "rows-group".equals(c.getId().orElse(null))).findFirst().orElseThrow();
+        assertThat(root.isVisible()).isFalse();
+        assertThat(tabs.getTabAt(0).isVisible()).isFalse();
+        assertThat(tabs.getSelectedIndex()).isEqualTo(1);
+        form.setSectionFilter(List.of());
+        factory().attachTableSections(form, Document.class);
+        assertThat(form.getTableSections()).isEmpty();
+        assertThat(tabs.getTabAt(0).isVisible()).isFalse();
+
+        var source = form(new FieldNode("first"));
+        factory().attachTableSections(source, Document.class, List.of(Row.class));
+        form.setSectionFilter(List.of(Row.class));
+        form.addTableSection("Rows", source.tableSection(Row.class));
+        assertThat(root.isVisible()).isTrue();
+        assertThat(tabs.getTabAt(0).isVisible()).isTrue();
+        assertThat(tabs.getSelectedIndex()).isEqualTo(1);
+        tabs.setSelectedIndex(0);
+        form.layoutVisibility.refresh();
+        assertThat(tabs.getSelectedIndex()).isZero();
+    }
+
+    @Test
+    void hiddenSectionAndHiddenGroupStayHiddenWhenTablesAreAttached() {
+        var section = new ElementNode("hidden-section", new SectionNode(Row.class), false, false, null, null);
+        var group = new ElementNode("hidden-group", new GroupNode(GroupOrientation.VERTICAL,
+                List.of(new SectionNode(OtherRow.class))), false, false, null, null);
+        var form = form(new TabSheetNode(List.of(new TabDefinition("hidden-tab", "Rows", List.of(section, group)))));
+        factory().attachTableSections(form, Document.class, List.of(Row.class, OtherRow.class));
+        form.layoutVisibility.refresh();
+        assertThat(form.getTableSections()).hasSize(2);
+        assertThat(tree(form).filter(c -> c.getId().orElse("").startsWith("hidden-")))
+                .hasSize(3).noneMatch(Component::isVisible);
+        assertThat(form.getFormLayout().getChildren().findFirst().orElseThrow().isVisible()).isFalse();
+    }
+
+    @Test
     void filteredOutSectionPositionStaysHiddenWithoutAttachingRows() {
         var form = form(new SectionNode(Row.class));
         Component position = tree(form).filter(c -> !c.isVisible()).filter(c -> c.getParent()
@@ -223,9 +267,7 @@ class ItemFormLayoutNodesTest {
         factory().attachTableSections(form, Document.class);
         assertThat(form.getTableSections()).hasSize(3);
         assertThat(tree(form).filter(TabSheet.class::isInstance)).isEmpty();
-        var bottom = form.getChildren().filter(com.vaadin.flow.component.orderedlayout.VerticalLayout.class::isInstance)
-            .findFirst().orElseThrow();
-        assertThat(bottom.isVisible()).isFalse();
+        assertThat(org.ipro.form.FormDock.forForm(form).getMain()).isSameAs(form.getFormLayout());
         assertThat(form.getTableSections()).allSatisfy(table -> assertThat(table.getParent().orElseThrow().isVisible()).isTrue());
     }
 

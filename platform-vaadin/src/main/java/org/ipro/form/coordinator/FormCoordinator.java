@@ -762,8 +762,8 @@ public class FormCoordinator implements FormNavigator {
         try {
             DialogForm<T> dialog = new DialogForm<T>(
                 ItemFormWrapperView.titleFor(applicationContext, form, variant)).withoutFooter();
-            dialog.setWidth("800px");
-            dialog.setHeight(form.isDescriptionForm() ? null : "600px");
+            dialog.getElement().getThemeList().add("ipro-item-dialog");
+            applyItemDialogGeometry(dialog, form);
             // Поля формы отделены от рамки окна отступом самого окна, а не второго слоя padding.
             form.setPadding(false);
             dialog.add(form);
@@ -792,6 +792,55 @@ public class FormCoordinator implements FormNavigator {
                 notifyOpened(FormOpenEvent.Kind.ITEM, entityClass, variant, id, parameters);
             }
         } finally { if (!opened) form.disposeOpening(); }
+    }
+
+    /**
+     * Предсказуемый начальный размер диалога карточки по структуре описания и подключённым секциям (LG-01).
+     * Не зависит от имени сущности, числа записей и запросов к БД.
+     */
+    private static void applyItemDialogGeometry(DialogForm<?> dialog, ItemForm<?> form) {
+        boolean hasSections = !form.getTableSections().isEmpty();
+        boolean hasEmbeddedLists = hasStructure(form.getFormLayout(),
+                c -> c.getElement().getClassList().contains("ipro-embedded-list"));
+        boolean hasTabs = hasStructure(form.getFormLayout(),
+                com.vaadin.flow.component.tabs.TabSheet.class::isInstance);
+        if (hasSections || hasEmbeddedLists) {
+            dialog.setWidth("800px");
+            dialog.setHeight("600px");
+            form.setHeightFull();
+            org.ipro.form.FormDock.findOn(form).ifPresent(
+                    dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.FILL));
+        } else if (hasTabs) {
+            dialog.setWidth("800px");
+            dialog.setHeight(null);
+            form.setHeight("auto");
+            org.ipro.form.FormDock.findOn(form).ifPresent(
+                    dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.AUTO));
+        } else {
+            dialog.setWidth("540px");
+            dialog.setHeight(null);
+            form.setHeight("auto");
+            org.ipro.form.FormDock.findOn(form).ifPresent(
+                    dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.AUTO));
+        }
+    }
+
+    private static boolean hasStructure(com.vaadin.flow.component.Component root,
+                                        java.util.function.Predicate<com.vaadin.flow.component.Component> predicate) {
+        if (root == null) {
+            return false;
+        }
+        if (predicate.test(root)) {
+            return true;
+        }
+        if (root instanceof com.vaadin.flow.component.tabs.TabSheet sheet) {
+            for (int i = 0; i < sheet.getTabCount(); i++) {
+                if (hasStructure(sheet.getComponent(sheet.getTabAt(i)), predicate)) {
+                    return true;
+                }
+            }
+        }
+        return root.getChildren().anyMatch(child -> hasStructure(child, predicate));
     }
 
     /**

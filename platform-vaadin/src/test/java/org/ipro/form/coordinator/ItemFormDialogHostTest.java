@@ -143,9 +143,31 @@ class ItemFormDialogHostTest {
         assertThat(dialog.isOpened()).isTrue();
         assertThat(dialog.isCloseOnOutsideClick()).isFalse();
         assertThat(dialog.getFooter().getElement().getChildren().count()).isZero();
+        assertThat(dialog.getElement().getThemeList()).contains("ipro-item-dialog");
+        assertThat(dialog.getWidth()).isEqualTo("540px");
+        assertThat(dialog.getHeight()).isNull();
+        assertThat(dialog.getHeaderTitle()).isEqualTo("Entity (создание)");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void documentWithAttachedSectionOpensAtDocumentSizeInFillMode() {
+        var form = new ItemForm<>(Entity.class, List.of(), mock(FieldFactory.class));
+        org.ipro.form.builtin.ItemTable<Entity, Entity> section = mock(org.ipro.form.builtin.ItemTable.class);
+        when(section.getElement()).thenReturn(new com.vaadin.flow.dom.Element("div"));
+        when(section.getRowClass()).thenReturn(Entity.class);
+        form.addTableSection("Строки", section);
+        org.mockito.Mockito.doReturn(form).when(resolver).resolveItemForm(Entity.class, null, null, null);
+
+        coordinator().openItemForm(Entity.class, null, (Long) null, saved::add);
+        var dialog = dialogOf(form);
+
+        assertThat(dialog.getElement().getThemeList()).contains("ipro-item-dialog");
         assertThat(dialog.getWidth()).isEqualTo("800px");
         assertThat(dialog.getHeight()).isEqualTo("600px");
-        assertThat(dialog.getHeaderTitle()).isEqualTo("Entity (создание)");
+        var dock = FormDock.forForm(form);
+        assertThat(dock.getHeightMode()).isEqualTo(FormDock.HeightMode.FILL);
+        assertThat(dock.topSlot().getChildren().toList()).contains(form.getFormLayout());
     }
 
     // 2 ------------------------------------------------------------------------------------

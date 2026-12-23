@@ -40,6 +40,7 @@ final class EmbeddedListHost extends Div {
                 () -> factory.get().canRead(definition.entityClass()), bindings -> {
                     var created = factory.get().create(definition, bindings);
                     created.configureCommandLayout(definition.commands());
+                if (definition.gridOnly()) created.setGridOnly(true);
                     boolean initiallyReadOnly = created.isReadOnly();
                     return new EmbeddedListContent() {
                         @Override public com.vaadin.flow.component.Component component() { return created; }
@@ -90,8 +91,11 @@ final class EmbeddedListHost extends Div {
         if ((!retainOnParentChange && !Objects.equals(parentId, id)) || id == null) discard();
         parent = value;
         parentId = id;
-        updateAccess();
-        if (isVisible() && id == null) showMessage("Запишите объект, чтобы увидеть список.");
+        refreshAccess();
+    }
+
+    void refreshAccess() {
+        if (updateAccess() && parentId == null) showMessage("Запишите объект, чтобы увидеть список.");
     }
 
     void activate() {

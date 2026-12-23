@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.sql.DataSource;
 import org.slf4j.LoggerFactory;
@@ -30,6 +31,8 @@ public final class SessionCommandExecutor implements SmartLifecycle, DisposableB
     private final TransactionTemplate transaction;
     private final int querySeconds,lockMillis,transactionSeconds,batchSize,maximumUnconfirmed;
     private final long intervalMillis;
+    private final long maxBackoffMillis;
+    private volatile long generation;
     private final AtomicBoolean cycling = new AtomicBoolean();
     private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor(task -> {
         var thread = new Thread(task,"telemetry-session-commands"); thread.setDaemon(true); return thread;
@@ -48,10 +51,19 @@ public final class SessionCommandExecutor implements SmartLifecycle, DisposableB
     public SessionCommandExecutor(DataSource source, DbClock clock, LocalPresenceRegistry presence, TelemetryRunIdentity identity,
                                   Duration interval, int batchSize, int maximumUnconfirmed,
                                   int querySeconds, int lockMillis, int transactionSeconds, org.ipro.telemetry.api.EventSink auditSink) {
+        this(source, clock, presence, identity, interval, batchSize, maximumUnconfirmed,
+                querySeconds, lockMillis, transactionSeconds, auditSink,
+                interval.compareTo(Duration.ofSeconds(60)) > 0 ? interval : Duration.ofSeconds(60));
+    }
+    public SessionCommandExecutor(DataSource source, DbClock clock, LocalPresenceRegistry presence, TelemetryRunIdentity identity,
+                                  Duration interval, int batchSize, int maximumUnconfirmed,
+                                  int querySeconds, int lockMillis, int transactionSeconds,
+                                  org.ipro.telemetry.api.EventSink auditSink, Duration maxBackoff) {
         this.clock=Objects.requireNonNull(clock); this.presence=Objects.requireNonNull(presence);
         this.auditSink = auditSink;
         owner=UUID.fromString(identity.origin().runId()); intervalMillis=interval.toMillis();
-        if (intervalMillis<1 || batchSize<1 || batchSize>256 || maximumUnconfirmed<batchSize || maximumUnconfirmed>4096
+        maxBackoffMillis = maxBackoff.toMillis();
+        if (intervalMillis<1 || maxBackoffMillis<intervalMillis || batchSize<1 || batchSize>256 || maximumUnconfirmed<batchSize || maximumUnconfirmed>4096
                 || querySeconds<1 || lockMillis<1 || lockMillis>=querySeconds*1000L || transactionSeconds<querySeconds)
             throw new IllegalArgumentException("Invalid command executor bounds");
         this.batchSize=batchSize; this.maximumUnconfirmed=maximumUnconfirmed;
@@ -62,22 +74,33 @@ public final class SessionCommandExecutor implements SmartLifecycle, DisposableB
     }
     @Override public synchronized void start() {
         if (running) return; running=true;
-        pending=worker.scheduleWithFixedDelay(() -> {
-            if (!running) return;
-            try { executeCycle(() -> running && !Thread.currentThread().isInterrupted()); }
-            catch (RuntimeException failure) {
-                var kind=SessionCommandFailures.classify(failure, databaseProduct);
-                String label=kind == SessionCommandFailures.Kind.OTHER ? failure.getClass().getSimpleName() : kind.name();
-                if (!label.equals(lastError)) {
-                    var logger=LoggerFactory.getLogger("ipro.telemetry.commands");
-                    if(kind == SessionCommandFailures.Kind.PROTOCOL) logger.error("Session command protocol conflict; local receipts retained ({})",failure.getMessage());
-                    else logger.warn("Session command exchange failed ({})",label);
-                }
-                lastError=label;
-            }
-        },0,intervalMillis,TimeUnit.MILLISECONDS);
+        schedule(++generation, ThreadLocalRandom.current().nextLong(intervalMillis), intervalMillis);
     }
-    @Override public synchronized void stop() { running=false; if (pending!=null) { pending.cancel(true); pending=null; } }
+    private void schedule(long cycle, long waitMillis, long previousDelay) {
+        pending = worker.schedule(() -> runCycle(cycle, previousDelay), waitMillis, TimeUnit.MILLISECONDS);
+    }
+    private void runCycle(long cycle, long previousDelay) {
+        synchronized (this) { if (!running || cycle != generation) return; }
+        long delay = intervalMillis;
+        try {
+            executeCycle(() -> running && cycle == generation && !Thread.currentThread().isInterrupted());
+            lastError = null;
+        } catch (RuntimeException failure) {
+            var kind = SessionCommandFailures.classify(failure, databaseProduct);
+            String label = kind == SessionCommandFailures.Kind.OTHER ? failure.getClass().getSimpleName() : kind.name();
+            if (!label.equals(lastError)) {
+                var logger = LoggerFactory.getLogger("ipro.telemetry.commands");
+                if (kind == SessionCommandFailures.Kind.PROTOCOL) logger.error("Session command protocol conflict; local receipts retained ({})", failure.getMessage());
+                else logger.warn("Session command exchange failed ({})", label);
+            }
+            lastError = label;
+            delay = previousDelay + Math.min(previousDelay, maxBackoffMillis - previousDelay);
+        }
+        synchronized (this) {
+            if (running && cycle == generation) schedule(cycle, delay, delay);
+        }
+    }
+    @Override public synchronized void stop() { running=false; generation++; if (pending!=null) { pending.cancel(true); pending=null; } }
     @Override public boolean isRunning() { return running; }
     @Override public void destroy() { stop(); worker.shutdownNow(); }
 
@@ -89,8 +112,8 @@ public final class SessionCommandExecutor implements SmartLifecycle, DisposableB
         try {
             acknowledge(); // Never apply more while an earlier outcome is unconfirmed.
             if (!accepting.getAsBoolean()) return;
-            if (!clock.refresh()) throw new IllegalStateException("Command execution requires fresh database time");
             var commands=execute((connection,sql) -> sql.pendingForOwner(connection,querySeconds,owner,batchSize));
+            if (!commands.isEmpty() && !clock.refresh()) throw new IllegalStateException("Command execution requires fresh database time");
             for (var command:commands) {
                 if (!accepting.getAsBoolean() || Thread.currentThread().isInterrupted()) break;
                 if (presence.terminate(command,owner,clock,maximumUnconfirmed,accepting)==null) break;

@@ -38,14 +38,69 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 class SessionCommandExecutionIT {
     @AfterEach void cleanup() { SecurityContextHolder.clearContext(); }
-    @ParameterizedTest @ValueSource(strings={"selected","expiry","recovery","commit","migration","saving","inspect"})
+    @ParameterizedTest @ValueSource(strings={"selected","expiry","recovery","commit","migration","saving","inspect","empty","stopAck","stopAudit"})
     void h2(String scenario) throws Exception { try(var db=new Fixture(false)){verify(db,scenario);} }
-    @ParameterizedTest @ValueSource(strings={"selected","expiry","recovery","commit","migration","saving","inspect"})
+    @ParameterizedTest @ValueSource(strings={"selected","expiry","recovery","commit","migration","saving","inspect","empty","stopAck","stopAudit"})
     @EnabledIfEnvironmentVariable(named="DIAGNOSTICS_TEST_DATABASE_URL",matches="jdbc:postgresql://.*")
     void postgresql(String scenario) throws Exception { try(var db=new Fixture(true)){verify(db,scenario);} }
     private void verify(Fixture db,String scenario) throws Exception {
         authenticate();
-        switch(scenario){case "selected"->selected(db);case "expiry"->expiry(db);case "recovery"->recovery(db);case "commit"->commit(db);case "migration"->migration(db);case "saving"->saving(db);case "inspect"->inspect(db);default->throw new AssertionError(scenario);}
+        switch(scenario){case "selected"->selected(db);case "expiry"->expiry(db);case "recovery"->recovery(db);case "commit"->commit(db);case "migration"->migration(db);case "saving"->saving(db);case "inspect"->inspect(db);case "empty"->empty(db);case "stopAck"->stopConfirmation(db,false);case "stopAudit"->stopConfirmation(db,true);default->throw new AssertionError(scenario);}
+    }
+    private void empty(Fixture db) {
+        var connections = new java.util.concurrent.atomic.AtomicInteger();
+        var source = new DelegatingDataSource(db.source) {
+            @Override public Connection getConnection() throws SQLException { connections.incrementAndGet(); return super.getConnection(); }
+        };
+        var clock = org.mockito.Mockito.spy(db.clock);
+        try (var wrapped = new ExecutorCloser(new SessionCommandExecutor(source, clock, db.presence, db.identity,
+                Duration.ofSeconds(15), 32, 256, 2, 500, 5, CommandAuditStub.INSTANCE))) {
+            wrapped.value.executeCycle();
+            assertThat(connections.get()).isEqualTo(1);
+            org.mockito.Mockito.verify(clock, org.mockito.Mockito.never()).refresh();
+        }
+    }
+
+    private void stopConfirmation(Fixture db, boolean audit) throws Exception {
+        var first = db.request(db.first); db.request(db.second);
+        var entered = new CountDownLatch(1); var released = new CountDownLatch(1);
+        var intercept = new AtomicBoolean(true);
+        var source = new DelegatingDataSource(db.source) {
+            @Override public Connection getConnection() throws SQLException {
+                var target = super.getConnection();
+                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[]{Connection.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("prepareStatement") && args[0] instanceof String sql
+                            && sql.startsWith(audit ? "UPDATE diag_command SET result_message=NULL" : "UPDATE diag_command SET state=")
+                            && intercept.compareAndSet(true, false)) {
+                        entered.countDown();
+                        try { if (!released.await(5, TimeUnit.SECONDS)) throw new SQLException("Confirmation not released"); }
+                        catch (InterruptedException stopped) { Thread.currentThread().interrupt(); throw new SQLException("Stopped during confirmation", "57014", stopped); }
+                    }
+                    try { return method.invoke(target, args); }
+                    catch (InvocationTargetException failure) { throw failure.getCause(); }
+                });
+            }
+        };
+        var executor = new SessionCommandExecutor(source, db.clock, db.presence, db.identity,
+                Duration.ofMillis(10), 1, 1, 2, 500, 5, CommandAuditStub.INSTANCE);
+        try {
+            executor.start(); assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue();
+            long start = System.nanoTime(); executor.stop(); executor.destroy();
+            var cycling = (AtomicBoolean) org.springframework.test.util.ReflectionTestUtils.getField(executor, "cycling");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (cycling.get() && System.nanoTime() < deadline) Thread.sleep(10);
+            assertThat(cycling.get()).isFalse(); assertThat(System.nanoTime() - start).isLessThan(TimeUnit.SECONDS.toNanos(5));
+            assertThat(db.presence.admit(db.first.sessionKey())).isFalse();
+            assertThat(db.presence.admit(db.second.sessionKey())).isTrue();
+            assertThat(db.presence.unconfirmedTerminations()).hasSize(1);
+            var pending = db.commands.find(first.commandId()).orElseThrow();
+            assertThat(pending.state()).isEqualTo(audit ? State.DONE : State.PENDING);
+            if (audit) assertThat(pending.resultMessage()).isEqualTo(org.ipro.telemetry.api.SessionTerminationService.RESULT_AUDIT_UNCONFIRMED);
+            db.executor.executeCycle();
+            assertThat(db.commands.find(first.commandId()).orElseThrow().resultMessage()).isNull();
+            assertThat(db.commands.find(first.commandId()).orElseThrow().state()).isEqualTo(State.DONE);
+            assertThat(db.presence.unconfirmedTerminations()).isEmpty();
+        } finally { released.countDown(); executor.destroy(); }
     }
     private void inspect(Fixture db) {
         var command = db.request(db.first);

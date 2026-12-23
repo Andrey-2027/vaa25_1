@@ -95,7 +95,7 @@ public final class QueryLists {
         private final String key;
         private final Map<String, Object> values = new LinkedHashMap<>();
         private String variant;
-        private boolean embedded, readOnly;
+        private boolean embedded, gridOnly, readOnly;
         private ProjectionListForm form;
         private Instance(String key) { this.key = key; setPadding(false); setSpacing(false); setSizeFull(); }
         public Instance setVariant(String variant) {
@@ -105,6 +105,10 @@ public final class QueryLists {
         public Instance embedded() {
             if (form != null) throw new IllegalStateException("Configure embedding before opening");
             embedded = true; return this;
+        }
+        public Instance gridOnly() {
+            if (form != null) throw new IllegalStateException("Configure gridOnly before opening");
+            embedded = true; gridOnly = true; return this;
         }
         public Instance setParameter(String name, Object value) {
             var next = new LinkedHashMap<>(values); next.put(name, value); return setParameters(next);
@@ -130,7 +134,7 @@ public final class QueryLists {
                         .withCommandColumn(definition.commandObject() == null ? null : definition.commandObject().column());
                 var guarded = new QueryGridEnvironment(environment.projections().withReadAccess(() -> requireOpen(key)),
                         environment.labels(), environment.selection(), environment.tasks(), environment.history(), environment.user());
-                var options = new QueryListOptions(variant, embedded, views, null);
+                var options = new QueryListOptions(variant, embedded, views, null, gridOnly);
                 form = new ProjectionListForm(guarded, spec, key, options);
                 form.panel().setBoundValues(values);
                 form.panel().setReferenceOpener(references);

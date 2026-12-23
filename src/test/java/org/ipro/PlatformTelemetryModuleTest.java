@@ -63,6 +63,8 @@ class PlatformTelemetryModuleTest {
         "org.ipro.telemetry.api.FieldHistoryDetails",
         "org.ipro.telemetry.api.FieldHistoryDetailsReader",
         "org.ipro.telemetry.api.Measured",
+            "org.ipro.telemetry.api.MaintenanceAdmissionGate",
+            "org.ipro.telemetry.api.MaintenanceGateSupport",
         "org.ipro.telemetry.api.MaintenancePolicy",
         "org.ipro.telemetry.api.MaintenancePolicyService",
         "org.ipro.telemetry.api.ErrorDetails",

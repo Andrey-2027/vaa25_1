@@ -32,6 +32,7 @@ import java.util.function.Consumer;
 public class SelectionForm<T> extends DialogForm<T> {
 
     private final FilterGrid<T> filterGrid;
+    private final FormDock dock;
 
     private final Map<String, Object> fixedFilters = new LinkedHashMap<>();
     private java.util.function.Supplier<Map<String, Object>> fixedFilterProvider;
@@ -79,15 +80,18 @@ public class SelectionForm<T> extends DialogForm<T> {
 
         grid.asSingleSelect().addValueChangeListener(e -> updateSelectButton());
 
-        // «Ещё» справа над гридом (как в 1С): общий поиск, условное форматирование. Это командная
-        // панель оболочки; рендерер menu-only, настройки грида наполняют то же «Ещё», что и в ListForm.
+        // Переносим штатное «Ещё» вместе с командами в левую группу футера.
         FilterGridMoreMenu.populate(commandBar(), filterGrid);
+        commandBar().setWidth("auto");
         commandBar().setVisible(true);
+        getFooterStart().add(commandBar());
 
         catalogOwnerNotice.setVisible(false);
-        add(catalogOwnerNotice);
-        add(filterGrid);
-        getBody().setFlexGrow(1, filterGrid);
+        dock = new FormDock(filterGrid);
+        dock.addTop(catalogOwnerNotice);
+        FormDock.installOn(this, dock);
+        add(dock);
+        getBody().setFlexGrow(1, dock);
     }
 
     public FilterGrid<T> getFilterGrid() {
@@ -112,9 +116,7 @@ public class SelectionForm<T> extends DialogForm<T> {
             if (headerRow instanceof org.ipro.form.builder.ContextFilterPanel panel) {
                 contextPanel = panel; panel.setValues(contextValues, fixedFilters);
             }
-            // Между строкой «Ещё» и гридом, чтобы «Ещё» оставалась на самом верху.
-            int gridIndex = indexOf(filterGrid);
-            addComponentAtIndex(gridIndex < 0 ? 0 : gridIndex, headerRow);
+            dock.addTop(headerRow);
         }
     }
 

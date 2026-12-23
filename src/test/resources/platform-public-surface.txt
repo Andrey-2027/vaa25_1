@@ -590,3 +590,15 @@ API org.ipro.telemetry.api.FieldAuditPolicy
 
 # EF1-07: Nomenclature master-detail pilot uses the public composition.
 API org.ipro.form.coordinator.MasterDetailForm
+
+# DG2-17-6A.3: narrow login-admission contract consumed by SecurityConfig and post-auth checks.
+API org.ipro.telemetry.api.MaintenanceAdmissionGate
+
+# DG2-17-6A.5: application confirms active admission wiring in both security chains.
+SPI org.ipro.telemetry.api.MaintenanceGateSupport
+API org.ipro.telemetry.api.MaintenancePolicy
+API org.ipro.telemetry.api.MaintenancePolicy.Mode
+API org.ipro.telemetry.api.MaintenancePolicyService
+API org.ipro.telemetry.api.MaintenancePolicyService.AuditUnavailableException
+API org.ipro.telemetry.api.MaintenancePolicyService.OutcomeUnknownException
+API org.ipro.telemetry.api.MaintenancePolicyService.VersionConflictException

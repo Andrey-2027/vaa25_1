@@ -104,7 +104,7 @@ class SelectionFormContextTest {
 
         form.setHeaderRow(panel);
 
-        assertThat(form.getBody().getChildren().toList()).contains(panel);
+        assertThat(FormDock.forForm(form).topSlot().getChildren().toList()).contains(panel);
     }
 
     @Test
@@ -154,10 +154,53 @@ class SelectionFormContextTest {
     }
 
     @Test
-    void commandBarIsShownAndGridIsInBody() {
+    void ownerNoticeAppearsAboveTheGridAndClearsWithTheFilter() {
+        form.configureCatalogOwner(CatalogOwnerFormsTest.Contract.class);
+        var notice = FormDock.forForm(form).topSlot().getChildren().findFirst().orElseThrow();
+        form.setFixedFilters(Map.of("counterparty", CatalogOwnerFormsTest.party(7)));
+        assertThat(notice.isVisible()).isTrue();
+        assertThat(notice.getElement().getText()).contains("Владелец 7");
+        form.setFixedFilters(Map.of());
+        assertThat(notice.isVisible()).isFalse();
+    }
+
+    @Test
+    void gridConfirmationUsesTheSelectedValueOnlyWhenEnabled() {
+        var received = new java.util.ArrayList<String>();
+        var realGrid = new JpaFilterGrid<String>(String.class, (spec, page) -> org.springframework.data.domain.Page.empty(page));
+        var selection = new SelectionForm<>("Выбор", realGrid, received::add);
+        selection.ctrlEnter();
+        assertThat(received).isEmpty();
+        realGrid.getGrid().select("row");
+        selection.ctrlEnter();
+        assertThat(received).containsExactly("row");
+    }
+
+    @Test
+    void doubleClickStillReturnsTheClickedItem() {
+        var received = new java.util.ArrayList<String>();
+        var realGrid = new JpaFilterGrid<String>(String.class, (spec, page) -> org.springframework.data.domain.Page.empty(page));
+        var selection = new SelectionForm<>("Выбор", realGrid, received::add);
+        var table = selection.getFilterGrid().getGrid();
+        var key = table.getDataCommunicator().getKeyMapper().key("row");
+        com.vaadin.flow.component.ComponentUtil.fireEvent(table,
+                new com.vaadin.flow.component.grid.ItemDoubleClickEvent<>(table, true, key, null,
+                        0, 0, 0, 0, 0, 0, false, false, false, false));
+        assertThat(received).containsExactly("row");
+    }
+
+    @Test
+    void menuAndActionsStayInTheDialogFooterWhenDockBottomIsHidden() {
+        var dock = FormDock.forForm(form);
+        dock.setAreaVisible(FormDock.Area.BOTTOM, false);
+        assertThat(form.getBody().getChildren()).containsExactly(dock);
+        assertThat(form.getFooterStart().getChildren()).containsExactly(form.getCommandBar());
+        assertThat(form.getFooterStart().isVisible()).isTrue();
+        assertThat(form.getSelectButton().isVisible()).isTrue();
+        assertThat(dock.topSlot().getChildren()).noneMatch(Component::isVisible);
         assertThat(form.getCommandBar().isVisible()).isTrue();
         // Грид — мок, не привязанный к элементу, поэтому проверяем по элементу, а не по компоненту.
-        assertThat(form.getBody().getElement().indexOfChild(filterGrid.getElement())).isGreaterThanOrEqualTo(0);
+        assertThat(dock.mainSlot().getElement().indexOfChild(filterGrid.getElement())).isGreaterThanOrEqualTo(0);
     }
 
     private Button selectButton() {

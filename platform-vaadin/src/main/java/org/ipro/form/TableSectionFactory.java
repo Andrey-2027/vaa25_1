@@ -148,16 +148,18 @@ public class TableSectionFactory implements ApplicationRunner {
                                                                    Collection<Class<?>> rowClasses) {
         List<TableSectionMetadataInfo> sections = metadataResolver.resolveTableSections(entityClass);
         form.validateSectionLayout(sections.stream().map(TableSectionMetadataInfo::getRowClass).toList());
-        for (TableSectionMetadataInfo section : sections) {
-            if (rowClasses != null && !rowClasses.contains(section.getRowClass())) {
-                continue;
+        org.ipro.form.builtin.LayoutVisibility.attachSections(form, () -> {
+            for (TableSectionMetadataInfo section : sections) {
+                if (rowClasses != null && !rowClasses.contains(section.getRowClass())) {
+                    continue;
+                }
+                ItemTable<?, T> table = createItemTable(section);
+                if (form.isSectionReadOnly(section.getRowClass())) {
+                    table.setReadOnly(true);
+                }
+                form.addTableSection(section.getTitle(), table);
             }
-            ItemTable<?, T> table = createItemTable(section);
-            if (form.isSectionReadOnly(section.getRowClass())) {
-                table.setReadOnly(true);
-            }
-            form.addTableSection(section.getTitle(), table);
-        }
+        });
     }
 
     /**

@@ -106,7 +106,7 @@ public class ItemFormCustomizationRegistrar implements InitializingBean, org.spr
     }
 
     private void validateNodes(List<org.ipro.form.builder.layout.LayoutNode> nodes, Class<?> entity) {
-        for (var node : nodes) {
+        org.ipro.form.builder.layout.LayoutTree.traverse(nodes, (node, context, descend) -> {
             switch (node) {
                 case org.ipro.form.builder.layout.ElementNode element -> {
                     if (element.selectionVariant() != null && element.content() instanceof org.ipro.form.builder.layout.FieldNode field) {
@@ -114,7 +114,7 @@ public class ItemFormCustomizationRegistrar implements InitializingBean, org.spr
                         if (SelectionColumnResolver.resolve(metadataResolver, formRegistry, info.getLookupEntity(), element.selectionVariant()) == null)
                             throw new IllegalArgumentException("Unknown selection variant '" + element.selectionVariant() + "' for " + field.fieldName());
                     }
-                    try { validateNodes(List.of(element.content()), entity); }
+                    try { descend.run(); }
                     catch (RuntimeException failure) {
                         throw new IllegalArgumentException("Element '" + element.id() + "': " + failure.getMessage(), failure);
                     }
@@ -129,11 +129,22 @@ public class ItemFormCustomizationRegistrar implements InitializingBean, org.spr
                     if (metadataResolver.resolveTableSections(entity).stream().noneMatch(value -> value.getRowClass() == section.rowClass()))
                         throw new IllegalArgumentException("Unknown section " + section.rowClass().getName());
                 }
-                case org.ipro.form.builder.layout.PanelNode panel -> validateNodes(panel.children(), entity);
-                case org.ipro.form.builder.layout.TabSheetNode tabs -> tabs.tabs().forEach(tab -> validateNodes(tab.children(), entity));
-                default -> { }
+                case org.ipro.form.builder.layout.SplitNode split -> {
+                    if (split.orientation() == org.ipro.form.builder.layout.GroupOrientation.VERTICAL)
+                        throw new IllegalArgumentException("Vertical split is not available in ItemForm layout");
+                    descend.run();
+                }
+                case org.ipro.form.builder.layout.PanelNode ignored -> descend.run();
+                case org.ipro.form.builder.layout.GroupNode ignored -> descend.run();
+                case org.ipro.form.builder.layout.DockNode ignored -> descend.run();
+                case org.ipro.form.builder.layout.TabSheetNode ignored -> descend.run();
+                case org.ipro.form.builder.layout.FieldNode ignored -> { }
+                case org.ipro.form.builder.layout.DisplayNode ignored -> { }
+                case org.ipro.form.builder.layout.CustomNode ignored -> { }
+                case org.ipro.form.builder.layout.ExternalNode ignored -> { }
+                case org.ipro.form.builder.layout.RemainingFieldsNode ignored -> { }
             }
-        }
+        });
     }
 
     private void validateEmbeddedList(org.ipro.form.builder.layout.EmbeddedListNode list, Class<?> parentType) {

@@ -99,6 +99,8 @@ public class QueryGridPanel extends VerticalLayout {
     private boolean opened;
     private boolean groupingOpen;
     private boolean viewerMode;
+    private boolean gridOnly;
+    private boolean parametersVisible;
     private int token;
     private ReportContext context;
     private CompletableFuture<Built> pending;
@@ -127,7 +129,7 @@ public class QueryGridPanel extends VerticalLayout {
                 .set("background", "var(--lumo-contrast-5pct)");
         if (!parameterFields.isEmpty()) parameterBar.add(parameterFields.component());
         parameterBar.add(runButton);
-        parameterBar.setVisible(!parameterFields.isEmpty() || spec.mode() != ProjectionExecutionMode.LAZY);
+        setParametersVisible(true);
 
         dataArea.setWidthFull();
         dataArea.getStyle().set("flex", "1 1 auto").set("min-height", "0").set("display", "flex")
@@ -228,14 +230,42 @@ public class QueryGridPanel extends VerticalLayout {
 
     /** Панель параметров привязана к форме во встроенном виде и там скрывается (UX-10). */
     public void setParametersVisible(boolean visible) {
-        parameterBar.setVisible(visible && (!parameterFields.isEmpty() || spec.mode() != ProjectionExecutionMode.LAZY));
+        parametersVisible = visible && (viewerMode || !parameterFields.isEmpty() || spec.mode() != ProjectionExecutionMode.LAZY);
+        parameterBar.setVisible(!gridOnly && parametersVisible);
+    }
+
+    /**
+     * Режим «только таблица» (EF1.5 §3.1.2): скрывает панель параметров, строку состояния,
+     * колоночные фильтры и «+ Условия», сохраняя заголовки столбцов, строки, итоги, сортировку
+     * и сообщения об ошибках/пустом результате.
+     */
+    public void setGridOnly(boolean gridOnly) {
+        if (this.gridOnly == gridOnly) return;
+        this.gridOnly = gridOnly;
+        setClassName("ipro-grid-only", gridOnly);
+        parameterBar.setVisible(!gridOnly && parametersVisible);
+        if (grid != null) {
+            if (gridOnly) groupingOpen = grid.isGroupingPanelOpen();
+            grid.setFilterControlsVisible(!gridOnly);
+            grid.setGroupingPanelOpen(!gridOnly && groupingOpen);
+        }
+        updateStatusVisibility();
+    }
+
+    private void updateStatusVisibility() {
+        statusBar.setVisible(!gridOnly && phase == Phase.READY);
+        refreshLink.setVisible(!gridOnly && !viewerMode && spec.mode() != ProjectionExecutionMode.LAZY);
+    }
+
+    public boolean isGridOnly() {
+        return gridOnly;
     }
 
     /** Attach execution commands to the parameter bar before opening a report for viewing. */
     public void configureReportViewer(Component actions) {
         if (opened) throw new IllegalStateException("Configure the viewer before opening the report");
         viewerMode = true;
-        parameterBar.setVisible(true);
+        setParametersVisible(true);
         parameterBar.add(actions);
         actions.getStyle().set("margin-inline-start", "auto");
         showNotRun();
@@ -424,7 +454,7 @@ public class QueryGridPanel extends VerticalLayout {
     public void setGroupingOpen(boolean open) {
         if (viewerMode) return;
         groupingOpen = open;
-        if (grid != null) grid.setGroupingPanelOpen(open);
+        if (grid != null) grid.setGroupingPanelOpen(!gridOnly && open);
     }
 
     public boolean isGroupingOpen() {
@@ -486,6 +516,7 @@ public class QueryGridPanel extends VerticalLayout {
                     ? new PanelGrid(prepared.definition(), prepared.strategy())
                     : new PanelGrid(prepared.definition(), prepared.strategy(), prepared.entityManager());
             created.inMemoryLimit = prepared.inMemoryLimit();
+            created.setFilterControlsVisible(!gridOnly);
             created.enableGrouping();
             created.setGroupingButtonVisible(false);
             created.setGroupingMaxLevels(QueryGridState.MAX_GROUP_LEVELS);
@@ -537,9 +568,13 @@ public class QueryGridPanel extends VerticalLayout {
         dataArea.removeAll();
         dataArea.add(grid, emptyHint);
         emptyHint.setVisible(false);
-        if (groupingOpen && grid.groupingLevels().isEmpty()) grid.setGroupingPanelOpen(true);
-        statusBar.setVisible(true);
-        refreshLink.setVisible(!viewerMode && spec.mode() != ProjectionExecutionMode.LAZY);
+        if (gridOnly) {
+            groupingOpen = groupingOpen || grid.isGroupingPanelOpen();
+            grid.setGroupingPanelOpen(false);
+        } else if (groupingOpen && grid.groupingLevels().isEmpty()) {
+            grid.setGroupingPanelOpen(true);
+        }
+        updateStatusVisibility();
         updateStatus(result.initialRows());
         notifyGrid();
     }

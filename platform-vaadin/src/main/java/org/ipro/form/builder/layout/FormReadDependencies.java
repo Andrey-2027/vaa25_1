@@ -25,7 +25,7 @@ public final class FormReadDependencies {
     }
 
     private static void collect(Class<?> type, List<LayoutNode> nodes, LinkedHashSet<String> result) {
-        for (LayoutNode node : nodes) {
+        LayoutTree.walk(nodes, node -> {
             switch (node) {
                 case ElementNode element -> {
                     result.addAll(fetchPaths(type, element.readPaths()));
@@ -37,16 +37,23 @@ public final class FormReadDependencies {
                             .map(path -> field.fieldName() + "." + path).toList()));
                         fetchPaths(target, element.lookupPaths());
                     }
-                    collect(type, List.of(element.content()), result);
                 }
                 case FieldNode field -> {
                     if (field.fieldName().contains(".")) result.addAll(fetchPaths(type, List.of(field.fieldName())));
                 }
                 case ExternalNode external -> result.addAll(fetchPaths(type, external.field().readPaths()));
-                case PanelNode panel -> collect(type, panel.children(), result);
-                case TabSheetNode tabs -> tabs.tabs().forEach(tab -> collect(type, tab.children(), result));
-                default -> { }
+                case PanelNode ignored -> { }
+                case GroupNode ignored -> { }
+                case DockNode ignored -> { }
+                case SplitNode ignored -> { }
+                case TabSheetNode ignored -> { }
+                case CustomNode ignored -> { }
+                case DisplayNode ignored -> { }
+                case RemainingFieldsNode ignored -> { }
+                case SectionNode ignored -> { }
+                case EmbeddedListNode ignored -> { }
+                case QueryListNode ignored -> { }
             }
-        }
+        });
     }
 }

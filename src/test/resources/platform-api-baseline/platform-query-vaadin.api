@@ -210,6 +210,7 @@ class public final org.ipro.query.ui.listform.QueryLists$Instance
   method protected void onAttach(com.vaadin.flow.component.AttachEvent)
   method public org.ipro.query.ui.listform.ProjectionListForm form()
   method public org.ipro.query.ui.listform.QueryLists$Instance embedded()
+  method public org.ipro.query.ui.listform.QueryLists$Instance gridOnly()
   method public org.ipro.query.ui.listform.QueryLists$Instance setParameter(java.lang.String, java.lang.Object)
   method public org.ipro.query.ui.listform.QueryLists$Instance setParameters(java.util.Map<java.lang.String, java.lang.Object>)
   method public org.ipro.query.ui.listform.QueryLists$Instance setVariant(java.lang.String)
@@ -303,6 +304,7 @@ class public org.ipro.query.ui.grid.QueryGridPanel
   ctor public(org.ipro.query.ui.grid.QueryGridEnvironment, org.ipro.query.ui.grid.QueryGridSpec)
   method protected void onAttach(com.vaadin.flow.component.AttachEvent)
   method protected void onDetach(com.vaadin.flow.component.DetachEvent)
+  method public boolean isGridOnly()
   method public boolean isGroupingOpen()
   method public java.lang.String statusText()
   method public java.util.List<java.lang.String> queryColumnOrder()
@@ -331,6 +333,7 @@ class public org.ipro.query.ui.grid.QueryGridPanel
   method public void setBoundValues(java.util.Map<java.lang.String, java.lang.Object>)
   method public void setContext(org.ipro.query.ReportContext)
   method public void setDetailsVisible(boolean)
+  method public void setGridOnly(boolean)
   method public void setGroupingOpen(boolean)
   method public void setParametersVisible(boolean)
   method public void setReferenceOpener(org.ipro.query.ui.grid.QueryReferenceOpener)
@@ -338,6 +341,7 @@ class public org.ipro.query.ui.grid.QueryGridPanel
 class public org.ipro.query.ui.listform.ProjectionListForm
   extends com.vaadin.flow.component.orderedlayout.VerticalLayout
   ctor public(org.ipro.query.ui.grid.QueryGridEnvironment, org.ipro.query.ui.grid.QueryGridSpec, java.lang.String, org.ipro.query.ui.listform.QueryListOptions)
+  method public boolean isGridOnly()
   method public java.lang.String formKey()
   method public java.util.List<java.lang.String> moreItems()
   method public java.util.List<java.lang.String> toolbarLabels()
@@ -660,8 +664,10 @@ record public final org.ipro.query.ui.list.ConstructorList
 record public final org.ipro.query.ui.listform.QueryListOptions
   extends java.lang.Record
   ctor public(java.lang.String, boolean, org.ipro.query.ui.listform.QueryListViews, java.util.function.Supplier<java.lang.String>)
+  ctor public(java.lang.String, boolean, org.ipro.query.ui.listform.QueryListViews, java.util.function.Supplier<java.lang.String>, boolean)
   field public static final org.ipro.query.ui.listform.QueryListOptions DEFAULT
   method public boolean embedded()
+  method public boolean gridOnly()
   method public final boolean equals(java.lang.Object)
   method public final int hashCode()
   method public final java.lang.String toString()
@@ -669,6 +675,7 @@ record public final org.ipro.query.ui.listform.QueryListOptions
   method public java.lang.String variant()
   method public java.util.function.Supplier<java.lang.String> link()
   method public org.ipro.query.ui.listform.QueryListOptions asEmbedded()
+  method public org.ipro.query.ui.listform.QueryListOptions asGridOnly()
   method public org.ipro.query.ui.listform.QueryListOptions withLink(java.util.function.Supplier<java.lang.String>)
   method public org.ipro.query.ui.listform.QueryListOptions withVariant(java.lang.String)
   method public org.ipro.query.ui.listform.QueryListOptions withViews(org.ipro.query.ui.listform.QueryListViews)

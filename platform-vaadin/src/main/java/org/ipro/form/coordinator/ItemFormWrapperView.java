@@ -86,6 +86,7 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
         this.actionContextProvider = actionContextProvider;
         this.actionHandlerRegistry = actionHandlerRegistry;
         this.formLinkService = formLinkService;
+        addClassName("ipro-item-host");
         setSizeFull();
         setPadding(false);
         setSpacing(false);
@@ -190,6 +191,10 @@ public class ItemFormWrapperView extends VerticalLayout implements Dirtyable, Sa
             this.copyLinkRefresh = ItemFormLinkAffordance.attach(form, formLinkService,
                 itemActionResolver(entityClass, variant), entityClass, variant);
             FormStructureAffordance.attach(org.ipro.form.CommandBar.forForm(form), entityClass, structureNavigation, false);
+            form.setPadding(false);
+            form.setHeightFull();
+            org.ipro.form.FormDock.findOn(form).ifPresent(
+                dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.FILL));
             add(form);
             setFlexGrow(1, form);
             this.itemForm = form;

@@ -320,4 +320,41 @@ class ProjectionListFormTest {
 
         assertThat(form.panel().phase()).isEqualTo(org.ipro.query.ui.grid.QueryGridPanel.Phase.READY);
     }
+
+    @Test
+    void gridOnlyHidesToolbarParametersFiltersAndStatusWhileKeepingRowsAndFooterTotals() {
+        var standard = new QueryGridState(List.of(), Set.of(), List.of(), null, List.of(), List.of(),
+                Map.of("name", FooterAggregateKind.COUNT), Map.of());
+        var form = new ProjectionListForm(environment(), spec(standard), "k",
+                QueryListOptions.DEFAULT.asGridOnly().withViews(new MemoryViews()));
+
+        assertThat(form.isGridOnly()).isTrue();
+        assertThat(form.panel().isGridOnly()).isTrue();
+        // Toolbar is hidden, parameterBar is hidden, title is omitted.
+        assertThat(form.getComponentAt(0).isVisible()).isFalse();
+        assertThat(form.panel().getComponentAt(0).isVisible()).isFalse();
+
+        form.panel().run();
+
+        assertThat(form.panel().phase()).isEqualTo(org.ipro.query.ui.grid.QueryGridPanel.Phase.READY);
+        // Status bar stays hidden in gridOnly mode.
+        assertThat(form.panel().getComponentAt(2).isVisible()).isFalse();
+        var grid = form.panel().grid().orElseThrow();
+        // Column titles, rows, and footer totals are preserved; inline filter row is not created.
+        assertThat(grid.getGrid().getColumns()).hasSize(2);
+        assertThat(grid.getGrid().getHeaderRows()).hasSize(1);
+        assertThat(grid.footerTotals()).containsEntry("name", FooterAggregateKind.COUNT);
+
+        form.panel().setGridOnly(false);
+        assertThat(form.isGridOnly()).isFalse();
+        assertThat(form.getComponentAt(0).isVisible()).isTrue();
+        assertThat(grid.getGrid().getHeaderRows()).hasSize(2);
+        assertThat(form.panel().getComponentAt(0).isVisible()).isFalse(); // embedded
+        assertThat(form.panel().getComponentAt(2).isVisible()).isTrue();
+        form.panel().setGridOnly(true);
+        assertThat(form.getComponentAt(0).isVisible()).isFalse();
+        assertThat(form.panel().grid().orElseThrow()).isSameAs(grid);
+        assertThat(grid.getGrid().getHeaderRows()).hasSize(1);
+        assertThat(grid.footerTotals()).containsEntry("name", FooterAggregateKind.COUNT);
+    }
 }

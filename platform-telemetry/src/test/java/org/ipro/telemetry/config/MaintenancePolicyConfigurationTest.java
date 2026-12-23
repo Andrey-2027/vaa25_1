@@ -73,6 +73,30 @@ class MaintenancePolicyConfigurationTest {
         verifyNoInteractions(source, sink);
     }
 
+    @Test void admissionGateSkipsDatabaseWhenDisabledOrAdmin() {
+        var disabledService = config.maintenancePolicyService(jdbc, clock, sink, false, 2, 500, 5);
+        var disabledGate = config.maintenanceAdmissionGate(disabledService);
+        assertThat(disabledGate.enabled()).isFalse();
+        assertThat(disabledGate.check(false).outcome()).isEqualTo(org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.ALLOW);
+        assertThat(disabledGate.check(true).outcome()).isEqualTo(org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.ALLOW);
+
+        var enabledService = config.maintenancePolicyService(jdbc, clock, sink, true, 2, 500, 5);
+        var enabledGate = config.maintenanceAdmissionGate(enabledService);
+        assertThat(enabledGate.enabled()).isTrue();
+        assertThat(enabledGate.check(true).outcome()).isEqualTo(org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.ALLOW);
+        assertThat(enabledGate).isNotInstanceOf(org.ipro.telemetry.api.MaintenancePolicyService.class);
+        verifyNoInteractions(source, sink);
+    }
+
+    @Test void admissionGateFailsClosedOnDatabaseError() throws Exception {
+        when(source.getConnection()).thenThrow(new java.sql.SQLException("database offline"));
+        var service = config.maintenancePolicyService(jdbc, clock, sink, true, 2, 500, 5);
+        var gate = config.maintenanceAdmissionGate(service);
+        var decision = gate.check(false);
+        assertThat(decision.outcome()).isEqualTo(org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.UNAVAILABLE);
+        assertThat(decision.reason()).isNull();
+    }
+
     private static void admin() {
         SecurityContextHolder.getContext().setAuthentication(UsernamePasswordAuthenticationToken.authenticated(
                 "admin", null, List.of(new SimpleGrantedAuthority("ROLE_ADMIN"))));

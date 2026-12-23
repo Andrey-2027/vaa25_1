@@ -165,7 +165,7 @@ class ItemFormExternalFixTest {
             }
             @Override protected void adjust(FormAdjust a) { adjusted.incrementAndGet(); a.element("second").remove(); }
         };
-        assertThatThrownBy(() -> describe(form)).hasMessageContaining("secret").hasMessageContaining("twice");
+        assertThatThrownBy(() -> describe(form)).hasMessageContaining("secret").hasMessageContaining("Duplicate element id");
         assertThat(adjusted).hasValue(0); assertThat(form.factories).isZero();
     }
 

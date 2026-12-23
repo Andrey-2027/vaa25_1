@@ -1,6 +1,7 @@
 package org.ip.views.forms;
 
 import com.vaadin.flow.component.UI;
+import com.vaadin.flow.dom.Element;
 import com.vaadin.flow.server.VaadinSession;
 import com.vaadin.flow.server.VaadinSessionState;
 import org.ip.Application;
@@ -96,10 +97,14 @@ class WorkshopItemFormTest {
         UI.setCurrent(previousUi); VaadinSession.setCurrent(previousSession); SecurityContextHolder.clearContext(); lastBuilt.set(null);
     }
     private ItemForm<Workshop> open(String variant, Long id, Map<String,Object> parameters) {
-        try(var dialogs=mockConstruction(DialogForm.class, withSettings().defaultAnswer(RETURNS_SELF))) {
+        try(var dialogs=mockConstruction(DialogForm.class, withSettings().defaultAnswer(RETURNS_SELF),
+                (dialog, context) -> doReturn(new Element("vaadin-dialog")).when(dialog).getElement())) {
             coordinators.getObject().openItemForm(Workshop.class,variant,id,saved -> {},parameters);
             assertThat(dialogs.constructed()).hasSize(1);
-            verify(dialogs.constructed().getFirst()).setHeight(null);
+            var dialog = dialogs.constructed().getFirst();
+            assertThat(dialog.getElement().getThemeList()).contains("ipro-item-dialog");
+            verify(dialog).setWidth("800px");
+            verify(dialog).setHeight("600px");
             return Objects.requireNonNull(lastBuilt.get());
         }
     }

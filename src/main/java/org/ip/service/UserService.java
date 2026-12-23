@@ -170,6 +170,11 @@ public class UserService implements BaseService<User, Long> {
     }
 
     @Override
+    public Optional<User> findById(Long id, Collection<String> additionalPaths) {
+        return canonical.findById(id, additionalPaths);
+    }
+
+    @Override
     public List<User> findAll() {
         return canonical.findAll();
     }

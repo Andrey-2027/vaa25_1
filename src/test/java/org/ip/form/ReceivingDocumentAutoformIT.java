@@ -1,6 +1,5 @@
 package org.ip.form;
 
-import jakarta.persistence.EntityManager;
 import org.ip.Application;
 import org.ip.config.DataInitializer;
 import org.ip.model.*;
@@ -18,6 +17,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -35,7 +35,6 @@ class ReceivingDocumentAutoformIT {
     @Autowired MetadataResolver metadata;
     @Autowired ServiceLocator services;
     @Autowired FormSaveHandler saveHandler;
-    @Autowired EntityManager em;
     @Autowired AccessGrantRepository grants;
     private Journal journal;
     private Workshop receiving, transferring;
@@ -55,7 +54,6 @@ class ReceivingDocumentAutoformIT {
             .save(new UnitOfMeasurement(suffix.substring(0, 4), "Unit " + suffix, "U" + suffix));
         nomenclature = services.<Nomenclature, Long>findService(Nomenclature.class)
             .save(new Nomenclature("N" + suffix, "Item " + suffix, unit));
-        em.flush();
     }
 
     @AfterEach void logout() { SecurityContextHolder.clearContext(); }
@@ -79,6 +77,7 @@ class ReceivingDocumentAutoformIT {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // The form owns the commit boundary.
     void createSaveAndReopenKeepHeaderRowsAndCleanBaseline() {
         var form = forms.resolveItemForm(ReceivingDocument.class, null, null, null);
         form.setSaveHandler(saveHandler);
@@ -107,7 +106,6 @@ class ReceivingDocumentAutoformIT {
         assertThat(positions.getRows()).singleElement().satisfies(value -> {
             assertThat(value.getId()).isNotNull(); assertThat(value.getLineNumber()).isEqualTo(1);
         });
-        em.flush(); em.clear();
         var reopened = forms.resolveItemForm(ReceivingDocument.class, null, saved.getId(), null);
         reopened.setEntity(services.<ReceivingDocument, Long>findService(ReceivingDocument.class)
             .findById(saved.getId(), reopened.getReadPaths()).orElseThrow());

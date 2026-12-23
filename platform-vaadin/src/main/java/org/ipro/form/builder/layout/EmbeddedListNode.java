@@ -14,8 +14,14 @@ import java.util.Objects;
 
 /** Data-only description of an independent list, never part of the parent's aggregate. */
 public record EmbeddedListNode(Class<? extends IdentifiableEntity<Long>> entityClass, String variant,
-                               Map<String, SelectionValue> filters, ListCommandLayout commands)
+                               Map<String, SelectionValue> filters, ListCommandLayout commands,
+                               boolean gridOnly)
         implements LayoutNode {
+    public EmbeddedListNode(Class<? extends IdentifiableEntity<Long>> entityClass, String variant,
+                            Map<String, SelectionValue> filters, ListCommandLayout commands) {
+        this(entityClass, variant, filters, commands, false);
+    }
+
     public EmbeddedListNode {
         Objects.requireNonNull(entityClass, "Embedded list entity");
         if (!IdentifiableEntity.class.isAssignableFrom(entityClass) || !MetadataResolver.isApplicable(entityClass)

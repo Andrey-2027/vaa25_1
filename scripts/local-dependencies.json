@@ -294,8 +294,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-            "sha256": "0d1749ec32fb8dfb8ad8899ef7efff33caf6aac474ded1cb2d3abf4211488bd4",
-            "fileCount": 178,
+            "sha256": "8d7ce719f763441f7995da1ca58083c899be7602237f8397d7b6dc27de616f6a",
+            "fileCount": 188,
         "inputs": [
           "pom.xml",
           "src"
@@ -355,7 +355,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "87b30b20a9e7562cf84620433c3d38e428594150572fa45cb7e5e24eff32307a",
+        "sha256": "c683f9385e181296223e8c298717b4d2891a4ec094a7e949754e05cd63fac484",
         "fileCount": 186,
         "inputs": [
           "pom.xml",
@@ -534,7 +534,7 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "341963e81216763982a689f871d7478e3128804a2dc3158cde0ce2b332de93bf",
+        "sha256": "ce9cae26444fbe2d2736d42382c295676004f6476f3fe86273bb9df23b8a11c6",
         "fileCount": 103,
         "inputs": ["pom.xml", "src"]
       },
@@ -598,8 +598,8 @@
       },
       "fingerprint": {
         "algorithm": "gitvaa-source-tree-sha256-v2",
-        "sha256": "3cc4edbd7f8891dd761be9888620ac5be6448f989cc566b8810c0f2cf62f4e25",
-        "fileCount": 344,
+        "sha256": "7137524d63fbafb9a2811f3304ca521058b9c433fa70c6faaf6a704a8249909f",
+        "fileCount": 376,
         "inputs": [
           "pom.xml",
           "src"

@@ -196,12 +196,14 @@ vaadin-dialog-overlay[theme~="explorer-preview"]::part(footer) {
 }
 .explorer-preview-form h4 { margin: 4px 0; font-size: 13px; }
 .explorer-preview-form > vaadin-horizontal-layout,
+.explorer-preview-form .ipro-command-bar,
 .explorer-preview-table > vaadin-horizontal-layout { display: none; }
 .explorer-preview-form vaadin-form-layout {
   --vaadin-form-layout-row-spacing: 4px;
   --vaadin-form-item-label-width: 160px;
 }
-.explorer-preview-form vaadin-grid { height: 172px !important; min-width: 0; }
+.explorer-preview-form vaadin-grid,
+.explorer-preview-form .ipro-item-table > .ipro-item-table-grid { height: 172px !important; min-height: 0 !important; min-width: 0; }
 .explorer-preview-form vaadin-form-item { min-width: 0; }
 .explorer-preview-form vaadin-form-item > :not([slot="label"]) { width: 100%; max-width: 100%; min-width: 0; }
 .explorer-preview-form vaadin-form-item vaadin-horizontal-layout { width: 100%; min-width: 0; }

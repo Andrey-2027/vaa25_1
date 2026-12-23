@@ -7,9 +7,12 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.MaintenanceAdmissionGate;
 import org.ipro.telemetry.api.MaintenancePolicy;
 import org.ipro.telemetry.api.MaintenancePolicyService;
 import org.ipro.telemetry.api.SessionKeys;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.JdbcTransactionManager;
@@ -19,8 +22,9 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-/** Policy and SECURITY share one database transaction/connection; no registry or login gate dependency. */
+/** Policy and SECURITY share one database transaction/connection; also backs login admission reads. */
 public final class MaintenancePolicyServiceImpl implements MaintenancePolicyService {
+    private static final Logger LOG = LoggerFactory.getLogger("ipro.telemetry.maintenance");
     private final JdbcTemplate jdbc;
     private final DbClock clock;
     private final EventSink auditSink;
@@ -52,6 +56,27 @@ public final class MaintenancePolicyServiceImpl implements MaintenancePolicyServ
     @Override public MaintenancePolicy read() {
         requireAdmin();
         return execute((connection, sql) -> sql.readRequired(connection, querySeconds));
+    }
+
+    public MaintenanceAdmissionGate.Decision check(boolean admin) {
+        if (!enabled || admin) {
+            return MaintenanceAdmissionGate.Decision.allow();
+        }
+        try {
+            var policy = execute((connection, sql) -> sql.readRequired(connection, querySeconds));
+            if (policy == null || policy.mode() == null) {
+                LOG.warn("Maintenance policy admission unavailable: empty policy result");
+                return MaintenanceAdmissionGate.Decision.unavailable();
+            }
+            return switch (policy.mode()) {
+                case OPEN -> MaintenanceAdmissionGate.Decision.allow();
+                case LOGIN_BLOCKED -> MaintenanceAdmissionGate.Decision.blocked(policy.reason());
+            };
+        } catch (RuntimeException failure) {
+            LOG.warn("Maintenance policy admission check failed; rejecting non-admin login ({})",
+                    failure.getClass().getSimpleName(), failure);
+            return MaintenanceAdmissionGate.Decision.unavailable();
+        }
     }
 
     @Override public MaintenancePolicy change(long expectedVersion, MaintenancePolicy.Mode mode, String reason) {

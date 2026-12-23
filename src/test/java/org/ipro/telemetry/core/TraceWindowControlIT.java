@@ -9,6 +9,43 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.security.access.AccessDeniedException;
 
 class TraceWindowControlIT {
+    @Test void h2StopsExactStaleSessionWindow() throws Exception { staleStop(false); }
+    @Test @EnabledIfEnvironmentVariable(named="DIAGNOSTICS_TEST_DATABASE_URL",matches="jdbc:postgresql://.*")
+    void postgresqlStopsExactStaleSessionWindow() throws Exception { staleStop(true); }
+
+    private void staleStop(boolean postgres) throws Exception {
+        try (var db = AddressedTraceWindowsIT.fixture(postgres)) {
+            db.jdbc.update("UPDATE diag_session SET published_at=CURRENT_TIMESTAMP");
+            var scope = Scope.session(db.run, db.first, "alice");
+            var user = db.trace.changeWindow(Scope.user("alice"), null, 5, "Широкая область");
+            var first = db.trace.changeWindow(scope, null, 5, "Первое окно");
+            var next = db.trace.changeWindow(scope, first.window().windowId(), 5, "Новое поколение");
+            db.jdbc.update("UPDATE diag_session SET published_at=CURRENT_TIMESTAMP - INTERVAL '2' MINUTE");
+            db.jdbc.update("UPDATE diag_instance SET heartbeat_at=CURRENT_TIMESTAMP - INTERVAL '2' MINUTE");
+            assertThatThrownBy(() -> db.trace.changeWindow(scope, next.window().windowId(), 5, "Продление"))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> db.trace.startWindow(Scope.session(db.run, db.second, "alice"), 5))
+                    .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> db.trace.replaceWindow(scope, next.window().windowId(), 5))
+                    .isInstanceOf(IllegalArgumentException.class);
+            db.trace.setTargetStaleAfter(java.time.Duration.ofMinutes(3));
+            var otherScope = Scope.session(db.run, db.second, "alice");
+            var extended = db.trace.startWindow(otherScope, 5);
+            db.trace.stopWindow(otherScope, extended.windowId());
+            db.trace.setTargetStaleAfter(java.time.Duration.ofSeconds(60));
+            assertThatThrownBy(() -> db.trace.changeWindow(scope, first.window().windowId(), null, "Старая карточка"))
+                    .isInstanceOf(TraceService.WindowConflictException.class);
+            assertThatThrownBy(() -> db.trace.changeWindow(Scope.session(db.run, db.first, "other"), next.window().windowId(), null, "Чужой пользователь"))
+                    .isInstanceOf(TraceService.WindowConflictException.class);
+            var context = org.springframework.security.core.context.SecurityContextHolder.getContext();
+            var auth = context.getAuthentication(); context.setAuthentication(null);
+            assertThatThrownBy(() -> db.trace.changeWindow(scope, next.window().windowId(), null, "Без прав"))
+                    .isInstanceOf(AccessDeniedException.class);
+            context.setAuthentication(auth);
+            assertThat(db.trace.changeWindow(scope, next.window().windowId(), null, "Остановить спящую JVM").auditConfirmed()).isTrue();
+            assertThat(db.trace.effectiveWindow("alice", db.run, db.first).windowId()).isEqualTo(user.window().windowId());
+        }
+    }
     @Test void h2AuditedControlsAndLimits() throws Exception { controls(false); }
     @Test @EnabledIfEnvironmentVariable(named="DIAGNOSTICS_TEST_DATABASE_URL",matches="jdbc:postgresql://.*")
     void postgresqlAuditedControlsAndLimits() throws Exception { controls(true); }

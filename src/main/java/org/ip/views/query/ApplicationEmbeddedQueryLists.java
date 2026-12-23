@@ -77,7 +77,9 @@ public class ApplicationEmbeddedQueryLists implements EmbeddedQueryListFactory {
     @Override public Set<String> requiredParameters(String key) { return lists.requiredParameters(key); }
     @Override public EmbeddedListContent create(QueryListNode definition, Map<String, Object> parameters) {
         if (!canRead(definition.key())) throw new org.springframework.security.access.AccessDeniedException("Список недоступен");
-        var instance = lists.create(definition.key()).setVariant(definition.variant()).embedded().setParameters(parameters);
+        var instance = lists.create(definition.key()).setVariant(definition.variant()).embedded();
+        if (definition.gridOnly()) instance.gridOnly();
+        instance.setParameters(parameters);
         instance.form();
         return new EmbeddedListContent() {
             @Override public Component component() { return instance; }

@@ -449,6 +449,8 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     private final Map<String, String> requiredContextLabels = new LinkedHashMap<>();
     /** Режим только просмотра, запрошенный извне: при нём generic-действия не показываются. */
     private boolean readOnly;
+    /** Режим «только таблица» (EF1.5 §3.1.2): скрывает команды, фильтры и служебные панели. */
+    private boolean gridOnly;
     private final Map<String, Object> openingParameters = new LinkedHashMap<>();
     private final Map<String, Object> openingContextFilterValues = new LinkedHashMap<>();
     private final Map<String, Object> contextFilterValues = new LinkedHashMap<>();
@@ -719,7 +721,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     private void rebuildContextSpecification() {
         Object owner = org.ipro.form.CatalogOwnerForms.openingOwner(metadata.getEntityClass(), openingContextFilterValues);
         catalogOwnerNotice.setText(owner == null ? "" : org.ipro.form.CatalogOwnerForms.caption(owner));
-        catalogOwnerNotice.setVisible(owner != null);
+        catalogOwnerNotice.setVisible(!gridOnly && owner != null);
         Specification<T> combined = combine(
             specificationForValues(openingContextFilterValues),
             ContextFilterConditions.specificationFor(metadata.getEntityClass(),
@@ -882,6 +884,9 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
             command.setTooltip(tooltipFor(decision));
         }
         commandBar.refresh();
+        if (gridOnly) {
+            commandBar.setVisible(false);
+        }
     }
 
     // === Объявленные действия (E1.6a) ===
@@ -1170,6 +1175,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         if (filterPanel == null) {
             filterPanel = new VerticalLayout(); filterPanel.setPadding(false); filterPanel.setSpacing(false);
             filterPanel.setWidthFull(); filterPanel.getStyle().set("flex-shrink", "0");
+            if (gridOnly) filterPanel.setVisible(false);
             int gridIndex = indexOf(detailSplit == null ? filterGrid : detailSplit);
             if (gridIndex < 0) add(filterPanel); else addComponentAtIndex(gridIndex, filterPanel);
         }
@@ -2094,7 +2100,7 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
         }
 
         private void syncVisibility() {
-            setVisible(getComponentCount() > 0);
+            setVisible(!gridOnly && getComponentCount() > 0);
         }
     }
 
@@ -2118,4 +2124,53 @@ public class ListForm<T extends IdentifiableEntity<Long>, ID> extends VerticalLa
     public boolean isReadOnly() {
         return readOnly;
     }
+
+    /**
+     * Включить или отключить режим «только таблица» (EF1.5 §3.1.2).
+     *
+     * <p>Показывает заголовки столбцов, строки данных и итоги. Убирает панель команд
+     * (включая «Обновить» и «Ещё»), панель фильтров, «+ Условия», колоночные фильтры
+     * и служебные панели. Сохраняет права доступа, ограничения открытия, сортировку и
+     * сообщения об ошибках.</p>
+     */
+    public void setGridOnly(boolean gridOnly) {
+        if (this.gridOnly == gridOnly) return;
+        this.gridOnly = gridOnly;
+        setClassName("ipro-grid-only", gridOnly);
+        // Keep columns, filter values, sort order and selection intact.
+        filterGrid.setFilterControlsVisible(!gridOnly);
+        if (gridOnly) {
+            beforeGridOnly = new ListControls(isPadding(), isSpacing(), commandBar.isVisible(),
+                    toolbar.isVisible(), toolbar.getComponentCount(), filterPanel == null || filterPanel.isVisible(),
+                    filterGrid instanceof GroupableJpaFilterGrid<?> grouped && grouped.isGroupingButtonVisible());
+            setPadding(false);
+            setSpacing(false);
+            commandBar.setVisible(false);
+            toolbar.setVisible(false);
+            catalogOwnerNotice.setVisible(false);
+            if (filterPanel != null) filterPanel.setVisible(false);
+        } else {
+            setPadding(beforeGridOnly.padding());
+            setSpacing(beforeGridOnly.spacing());
+            commandBar.setVisible(beforeGridOnly.commands());
+            toolbar.setVisible(toolbar.getComponentCount() == beforeGridOnly.toolbarSize()
+                    ? beforeGridOnly.toolbar() : toolbar.getComponentCount() > 0);
+            if (filterPanel != null) filterPanel.setVisible(beforeGridOnly.filters());
+            catalogOwnerNotice.setVisible(!catalogOwnerNotice.getText().isEmpty());
+        }
+        if (filterGrid instanceof GroupableJpaFilterGrid<?> grouped) {
+            grouped.setGroupingButtonVisible(!gridOnly && beforeGridOnly.grouping());
+        }
+        if (!gridOnly) beforeGridOnly = null;
+    }
+
+    public boolean isGridOnly() {
+        return gridOnly;
+    }
+
+    private ListControls beforeGridOnly;
+
+    private record ListControls(boolean padding, boolean spacing, boolean commands,
+                                boolean toolbar, int toolbarSize, boolean filters,
+                                boolean grouping) implements java.io.Serializable { }
 }

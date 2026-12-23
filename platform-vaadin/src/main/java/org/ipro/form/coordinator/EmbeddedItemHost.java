@@ -81,6 +81,7 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
         this.actions = actions;
         this.links = links;
         this.structure = structure;
+        getContent().addClassName("ipro-item-host");
         getContent().setPadding(false); getContent().setSpacing(false); getContent().setSizeFull();
         notice.setVisible(false); getContent().add(notice);
     }
@@ -255,6 +256,9 @@ public final class EmbeddedItemHost<T extends IdentifiableEntity<Long>> extends 
             candidateController = new ItemFormController<>(target, context, services, this::saved,
                 refreshLink, () -> { if (form == target) title = ItemFormWrapperView.titleFor(context, target, variant); });
             target.setPadding(false);
+            target.setHeightFull();
+            org.ipro.form.FormDock.findOn(target).ifPresent(
+                dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.FILL));
             target.setOnWrite(this::save);
             target.setOnSave(() -> { if (save().success()) closeCommand.accept(ignored -> { }); });
             target.setOnCancel(() -> closeCommand.accept(ignored -> { }));

@@ -141,7 +141,7 @@ class ItemFormReadOnlyReasonTest {
 
     /** Текст видимого бейджа, если бейдж показан (режим редактирования — пусто). */
     private static Optional<String> visibleNotice(ItemForm<TestDocument> form) {
-        return form.getChildren()
+        return org.ipro.form.FormDock.forForm(form).topSlot().getChildren()
             .filter(component -> component instanceof Span)
             .filter(Component::isVisible)
             .map(component -> ((Span) component).getText())

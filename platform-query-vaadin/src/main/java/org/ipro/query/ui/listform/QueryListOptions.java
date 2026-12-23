@@ -13,8 +13,13 @@ import java.util.function.Supplier;
  * @param views    хранилище видов; {@code null} — «Видов» нет
  * @param link     адрес списка для «Скопировать ссылку»; {@code null} — пункта нет
  */
-public record QueryListOptions(String variant, boolean embedded, QueryListViews views, Supplier<String> link) {
-    public static final QueryListOptions DEFAULT = new QueryListOptions(null, false, null, null);
+public record QueryListOptions(String variant, boolean embedded, QueryListViews views,
+                               Supplier<String> link, boolean gridOnly) {
+    public static final QueryListOptions DEFAULT = new QueryListOptions(null, false, null, null, false);
+
+    public QueryListOptions(String variant, boolean embedded, QueryListViews views, Supplier<String> link) {
+        this(variant, embedded, views, link, false);
+    }
 
     public QueryListOptions {
         if (variant != null && !variant.matches("[a-z0-9][a-z0-9-]*")) {
@@ -23,19 +28,24 @@ public record QueryListOptions(String variant, boolean embedded, QueryListViews 
     }
 
     public QueryListOptions withVariant(String value) {
-        return new QueryListOptions(value, embedded, views, link);
+        return new QueryListOptions(value, embedded, views, link, gridOnly);
     }
 
     public QueryListOptions asEmbedded() {
-        return new QueryListOptions(variant, true, views, link);
+        return new QueryListOptions(variant, true, views, link, gridOnly);
+    }
+
+    /** Режим «только таблица» (EF1.5 §3.1.2): скрывает заголовок, команды, параметры, фильтры и счётчик. */
+    public QueryListOptions asGridOnly() {
+        return new QueryListOptions(variant, true, views, link, true);
     }
 
     public QueryListOptions withViews(QueryListViews value) {
-        return new QueryListOptions(variant, embedded, value, link);
+        return new QueryListOptions(variant, embedded, value, link, gridOnly);
     }
 
     public QueryListOptions withLink(Supplier<String> value) {
-        return new QueryListOptions(variant, embedded, views, value);
+        return new QueryListOptions(variant, embedded, views, value, gridOnly);
     }
 
     /** Ключ формы для «Видов»: {@code querylist.<ключ списка>[:<вариант>]}. */

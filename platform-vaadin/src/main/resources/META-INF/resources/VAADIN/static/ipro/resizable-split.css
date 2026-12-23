@@ -1,0 +1,108 @@
+/* Query the host, not the viewport. Only bounded hosts can use size containment. */
+.ipro-split {
+    container: ipro-split / size;
+    /* In fallback mode leave room for a toolbar and rows, scrolling the pair if needed. */
+    --ipro-stacked-basis: max(120px, 13rem);
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+}
+
+.ipro-split-auto {
+    container-type: inline-size;
+    --ipro-stacked-basis: auto;
+}
+
+.ipro-split > vaadin-split-layout {
+    width: 100%;
+    height: 100%;
+    /* The 368px and 248px boundaries below include the 8px handle. */
+    --vaadin-split-layout-splitter-size: 8px;
+}
+
+.ipro-split-auto > vaadin-split-layout {
+    height: auto;
+}
+
+.ipro-split-pane {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    box-sizing: border-box;
+}
+
+.ipro-split-pane[hidden] {
+    display: none;
+}
+
+.ipro-split-pane > * {
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+
+.ipro-split > vaadin-split-layout:not([orientation="vertical"]) > .ipro-split-pane {
+    min-width: var(--ipro-pane-min-width, 180px);
+}
+
+.ipro-split > vaadin-split-layout[orientation="vertical"] > .ipro-split-pane {
+    min-height: var(--ipro-pane-min-height, 120px);
+}
+
+.ipro-split > .ipro-split-single {
+    --ipro-pane-min-width: 0;
+    --ipro-pane-min-height: 0;
+}
+
+.ipro-split > .ipro-split-single::part(splitter) {
+    display: none;
+}
+
+.ipro-split > .ipro-split-single > .ipro-split-pane {
+    flex: 1 1 auto !important;
+}
+
+/* Preserve the native inline position while the handle is unavailable. */
+@container ipro-split (width < 650px) {
+    .ipro-split-card > vaadin-split-layout:not(.ipro-split-single) {
+        --ipro-pane-min-width: 0;
+        flex-direction: column;
+        overflow: auto;
+    }
+    .ipro-split-card > vaadin-split-layout::part(splitter) {
+        display: none;
+    }
+    .ipro-split-card > vaadin-split-layout:not(.ipro-split-single) > .ipro-split-pane {
+        flex: 1 0 var(--ipro-stacked-basis) !important;
+    }
+}
+
+@container ipro-split (width < 368px) {
+    .ipro-split > vaadin-split-layout:not([orientation="vertical"]):not(.ipro-split-single) {
+        --ipro-pane-min-width: 0;
+        flex-direction: column;
+        overflow: auto;
+    }
+    .ipro-split > vaadin-split-layout:not([orientation="vertical"])::part(splitter) {
+        display: none;
+    }
+    .ipro-split > vaadin-split-layout:not([orientation="vertical"]):not(.ipro-split-single) > .ipro-split-pane {
+        flex: 1 0 var(--ipro-stacked-basis) !important;
+    }
+}
+
+@container ipro-split (height < 248px) {
+    .ipro-split > vaadin-split-layout[orientation="vertical"]:not(.ipro-split-single) {
+        --ipro-pane-min-width: 0;
+        flex-direction: column;
+        overflow: auto;
+    }
+    .ipro-split > vaadin-split-layout[orientation="vertical"]::part(splitter) {
+        display: none;
+    }
+    .ipro-split > vaadin-split-layout[orientation="vertical"]:not(.ipro-split-single) > .ipro-split-pane {
+        flex: 1 0 var(--ipro-stacked-basis) !important;
+    }
+}

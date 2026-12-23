@@ -390,7 +390,18 @@ MODULE_API org.ipro.form.config.FormColumnDeclarationsCollector
 MODULE_API org.ipro.form.registry.FormResolver
 MODULE_API org.ipro.vaadin.search.GlobalSearchNavigationAdapter
 
-# ---- INTERNAL (75)
+# ---- INTERNAL (84)
+# LG-01: internal universal form dock container (ADR-0030); not exposed to application code.
+INTERNAL org.ipro.form.FormDock
+INTERNAL org.ipro.form.builtin.ItemLayoutRenderer
+INTERNAL org.ipro.form.builtin.LayoutVisibility
+INTERNAL org.ipro.form.builtin.ResizableSplit
+# LG-02: internal compiled layout nodes and exhaustive tree traversal.
+INTERNAL org.ipro.form.builder.layout.DockNode
+INTERNAL org.ipro.form.builder.layout.GroupNode
+INTERNAL org.ipro.form.builder.layout.GroupOrientation
+INTERNAL org.ipro.form.builder.layout.LayoutTree
+INTERNAL org.ipro.form.builder.layout.SplitNode
 INTERNAL org.ipro.form.builder.ExternalFormSupport
 INTERNAL org.ipro.form.builtin.ListDetailPanel
 INTERNAL org.ipro.vaadin.explorer.ui.ExplorerCardAnchor

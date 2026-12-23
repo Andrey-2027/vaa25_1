@@ -24,15 +24,11 @@ public final class RelatedFields {
     }
 
     private void collect(List<LayoutNode> nodes) {
-        for (var node : nodes) switch (node) {
-            case ElementNode element -> {
-                if (element.content() instanceof FieldNode) elements.add(element);
-                collect(List.of(element.content()));
+        LayoutTree.walk(nodes, node -> {
+            if (node instanceof ElementNode element && element.content() instanceof FieldNode) {
+                elements.add(element);
             }
-            case PanelNode panel -> collect(panel.children());
-            case TabSheetNode tabs -> tabs.tabs().forEach(tab -> collect(tab.children()));
-            default -> { }
-        }
+        });
     }
 
     public void changed(ItemForm.FieldChange change) {

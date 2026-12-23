@@ -294,11 +294,32 @@ public class TelemetryAutoConfiguration {
     }
 
     @Bean
+    @ConditionalOnMissingBean(org.ipro.telemetry.api.MaintenanceAdmissionGate.class)
+    org.ipro.telemetry.api.MaintenanceAdmissionGate maintenanceAdmissionGate(
+            org.ipro.telemetry.api.MaintenancePolicyService service) {
+        if (service instanceof org.ipro.telemetry.core.MaintenancePolicyServiceImpl gate) {
+            return new org.ipro.telemetry.api.MaintenanceAdmissionGate() {
+                @Override public boolean enabled() { return gate.enabled(); }
+                @Override public Decision check(boolean admin) { return gate.check(admin); }
+            };
+        }
+        return new org.ipro.telemetry.api.MaintenanceAdmissionGate() {
+            @Override public boolean enabled() { return service.enabled(); }
+            @Override public Decision check(boolean admin) {
+                return !service.enabled() || admin
+                        ? Decision.allow()
+                        : Decision.unavailable();
+            }
+        };
+    }
+
+    @Bean
     @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
     org.ipro.telemetry.core.SessionCommandExecutor sessionCommandExecutor(JdbcTemplate jdbc,DbClock clock,
             LocalPresenceRegistry presence,TelemetryRunIdentity identity, EventSink auditSink,
             @Value("${server.servlet.session.persistent:false}") boolean persistentSessions,
             @Value("${ipro.telemetry.registry.poll-interval:15s}") String interval,
+            @Value("${ipro.telemetry.registry.max-backoff:60s}") String commandMaxBackoff,
             @Value("${ipro.telemetry.registry.session-termination.batch-size:32}") int batchSize,
             @Value("${ipro.telemetry.registry.session-termination.max-unconfirmed:256}") int maximumUnconfirmed,
             @Value("${ipro.telemetry.registry.query-timeout-seconds:2}") int querySeconds,
@@ -306,7 +327,8 @@ public class TelemetryAutoConfiguration {
             @Value("${ipro.telemetry.registry.transaction-timeout-seconds:5}") int transactionSeconds) {
         if (persistentSessions) throw new IllegalArgumentException("Session termination requires disabled HTTP session persistence");
         return new org.ipro.telemetry.core.SessionCommandExecutor(jdbc.getDataSource(),clock,presence,identity,
-                DurationStyle.detectAndParse(interval),batchSize,maximumUnconfirmed,querySeconds,lockMillis,transactionSeconds,auditSink);
+                DurationStyle.detectAndParse(interval),batchSize,maximumUnconfirmed,querySeconds,lockMillis,transactionSeconds,auditSink,
+                DurationStyle.detectAndParse(commandMaxBackoff));
     }
     @Bean
     @ConditionalOnProperty(prefix="ipro.telemetry.registry.session-termination",name="enabled",havingValue="true")
@@ -328,6 +350,19 @@ public class TelemetryAutoConfiguration {
     org.springframework.beans.factory.SmartInitializingSingleton sessionCommandSupport(RegistryPublication publication,
             org.ipro.telemetry.core.SessionCommandExecutor executor) {
         return () -> publication.setSessionCommands(executor);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ipro.telemetry.registry", name = "enabled", havingValue = "true")
+    org.springframework.beans.factory.SmartInitializingSingleton maintenanceGatePublicationSupport(
+            RegistryPublication publication,
+            ObjectProvider<org.ipro.telemetry.api.MaintenanceGateSupport> supportProvider,
+            ObjectProvider<org.ipro.telemetry.api.MaintenanceAdmissionGate> gateProvider) {
+        return () -> publication.setMaintenanceGate(() -> {
+            var support = supportProvider.getIfAvailable();
+            var gate = gateProvider.getIfAvailable();
+            return support != null && support.isActive() && gate != null && gate.enabled();
+        });
     }
 
     @Bean

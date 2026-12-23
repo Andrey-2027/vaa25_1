@@ -28,6 +28,7 @@ import org.ipro.telemetry.api.RegistryReader;
 import org.ipro.telemetry.api.RegistryOperations;
 import org.ipro.telemetry.api.OperationJournal;
 import org.ipro.telemetry.api.TraceService;
+import org.ipro.telemetry.api.MaintenancePolicyService;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -87,6 +88,7 @@ final class PresencePanel extends VerticalLayout {
     private final PresenceDetails details;
     private final java.time.Duration staleAfter;
     private TraceService traceService;
+    private MaintenanceControlBar maintenance;
     private java.util.function.Consumer<SessionTraceTarget> traceListNavigation;
     private PresenceTracePanel tracePanel;
     private SessionTerminationPanel terminationPanel;
@@ -162,11 +164,17 @@ final class PresencePanel extends VerticalLayout {
     void onShow() {
         if (!isAdmin()) { deny(); return; }
         if (!attempted) refresh();
-        else { saveDivider(); showList(); }
+        else { if (maintenance != null) maintenance.refresh(); saveDivider(); showList(); }
+    }
+
+    void configureMaintenance(MaintenancePolicyService service) {
+        maintenance = new MaintenanceControlBar(service, staleAfter);
+        addComponentAtIndex(0, maintenance);
     }
 
     void refresh() {
         if (!isAdmin()) { deny(); return; }
+        if (maintenance != null) maintenance.refresh();
         saveDivider();
         attempted = true;
         if (reader == null) {
@@ -177,6 +185,7 @@ final class PresencePanel extends VerticalLayout {
         try { request = requestedScope(); }
         catch (RuntimeException invalid) { failed("Укажите корректные даты периода: «С» и «По»."); return; }
         try {
+            long readStartedNanos = System.nanoTime();
             var next = reader.read(request);
             if (next.availability() == RegistryReader.Availability.DISABLED) {
                 clear("Реестр отключён.");
@@ -197,8 +206,9 @@ final class PresencePanel extends VerticalLayout {
                             : PresenceTraceState.resolve(value, owners.get(value.runId()), next.readAt(), staleAfter, requestedWindows, traceSettingsAvailable))).toList();
             var instanceRows = next.instances().stream().map(value -> new InstanceRow(value, next.readAt())).toList();
             snapshot = next;
-            snapshotNanos = System.nanoTime();
+            snapshotNanos = readStartedNanos;
             snapshotCurrent = true;
+            if (maintenance != null) maintenance.snapshot(next, snapshotNanos);
             replaceRows(sessionRows, instanceRows);
             readTime.setText("Снимок: " + TelemetryUi.formatTime(next.readAt()) + " · " + scopeLabel(request));
             totals.setText("Пользователи: " + next.userCount() + " · сеансы: " + next.sessions().size()
@@ -402,12 +412,21 @@ final class PresencePanel extends VerticalLayout {
         if (traceListNavigation != null) tracePanel.onSessionTraces(this::openSessionTraces);
     }
     private boolean canManageTrace() {
+        var selected = sessionTarget();
+        if (selected == null || !traceSettingsAvailable) return false;
+        var scope = TraceService.Scope.session(selected.runId(), selected.sessionKey(), selected.userId());
+        var window = requestedWindows.get(scope.key());
+        return canStartTrace() || window != null && window.scope().equals(scope);
+    }
+    private boolean canStartTrace() {
         var selected=sessionTarget(); if (selected == null || !traceSettingsAvailable) return false;
         var owner=snapshot.instances().stream().filter(value -> value.runId().equals(selected.runId())).findFirst().orElseThrow();
         var published=PresenceDetails.ageMillis(selected.publishedAt(),snapshot.readAt());
         var heartbeat=PresenceDetails.ageMillis(owner.heartbeatAt(),snapshot.readAt());
         if (!"ACTIVE".equals(selected.state()) || !"UP".equals(owner.state()) || !owner.capabilities().contains("SESSION_TRACE")
-                || published == null || heartbeat == null || published > staleAfter.toMillis() || heartbeat > staleAfter.toMillis()) return false;
+                || published == null || heartbeat == null) return false;
+        long elapsed = Math.max(0, System.nanoTime() - snapshotNanos) / 1_000_000;
+        if (published > staleAfter.toMillis() - elapsed || heartbeat > staleAfter.toMillis() - elapsed) return false;
         return true;
     }
     private void manageTrace() {
@@ -417,7 +436,8 @@ final class PresencePanel extends VerticalLayout {
         var dialog=new TraceCommandDialog(traceService,selected,requestedWindows,
                 (int)live.stream().filter(value -> selected.userId().equals(value.userId())).count(),live.size(),
                 () -> generation == snapshotGeneration && sessionTarget() != null
-                        && selected.sessionKey().equals(sessionTarget().sessionKey()) && canManageTrace(),this::refresh);
+                        && selected.sessionKey().equals(sessionTarget().sessionKey()) && traceSettingsAvailable,
+                this::canStartTrace,this::refresh);
         if (traceListNavigation != null) dialog.onSessionTraces(
                 () -> sessionTarget() != null && selected.sessionKey().equals(sessionTarget().sessionKey()),
                 () -> openSessionTraces(selected.sessionKey()));
@@ -517,11 +537,13 @@ final class PresencePanel extends VerticalLayout {
     }
 
     private void failed(String message) {
+        if (maintenance != null) maintenance.snapshot(null);
         snapshotCurrent = false; synchronizeSelection();
         notice.setText(message + (snapshot == null ? " Снимок не загружен." : " Показан предыдущий снимок."));
     }
 
     private void clear(String message) {
+        if (maintenance != null) { maintenance.snapshot(null); if (!isAdmin()) maintenance.refresh(); }
         snapshot = null; snapshotCurrent = false; clearSelection(sessionPosition, false); clearSelection(instancePosition, false);
         readTime.setText(""); totals.setText(""); pendingScope.setText("");
         replaceRows(List.of(), List.of()); notice.setText(message);

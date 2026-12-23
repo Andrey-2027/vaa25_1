@@ -181,8 +181,8 @@ class EmbeddedListDescriptionTest {
         l.of(l.list("first", Document.class), l.list("second", Document.class)); l.expandRemaining();
         assertThat(l.compile().nodes()).hasSize(2);
         var duplicate = new Layout(metadata.resolve(Parent.class));
-        duplicate.of(duplicate.list(Document.class), duplicate.list(Document.class)); duplicate.expandRemaining();
-        assertThatThrownBy(duplicate::compile).hasMessageContaining("Duplicate element id");
+        duplicate.of(duplicate.list(Document.class), duplicate.list(Document.class));
+        assertThatThrownBy(duplicate::expandRemaining).hasMessageContaining("Duplicate element id");
     }
 
     @Test void fieldValueFiltersRequireBoundParentInputAndDoNotReadChildColumns() {

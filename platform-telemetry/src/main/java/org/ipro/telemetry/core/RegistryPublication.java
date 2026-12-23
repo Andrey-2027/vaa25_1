@@ -15,9 +15,11 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 
 import javax.sql.DataSource;
 import org.ipro.telemetry.api.EventSink;
+import org.ipro.telemetry.api.MaintenanceGateSupport;
 import org.ipro.telemetry.api.RegistryHealth;
 import org.ipro.telemetry.api.RegistryHealth.State;
 import org.ipro.telemetry.api.TraceService.TraceWindow;
@@ -58,6 +60,7 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
     private final TraceServiceImpl traceSync;
     private final LocalPresenceRegistry presence;
     private volatile SessionCommandExecutor sessionCommands;
+    private volatile BooleanSupplier maintenanceGate;
     private final RetentionJobLease cleanupLease;
     private final Duration deleteAfter;
     private final AtomicBoolean cleaning = new AtomicBoolean();
@@ -148,6 +151,9 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
 
     /** Wired only with the enabled request gate and owner executor; no extra SQL on disabled profiles. */
     public void setSessionCommands(SessionCommandExecutor executor) { sessionCommands = executor; }
+
+    /** Wired only when application security confirms active login admission; publisher never reads diag_maintenance. */
+    public void setMaintenanceGate(BooleanSupplier active) { maintenanceGate = active; }
 
     @Override
     public synchronized void stop() {
@@ -436,11 +442,12 @@ public final class RegistryPublication implements SmartLifecycle, DisposableBean
         return Math.min(querySeconds, holder.getTimeToLiveInSeconds());
     }
 
-    private String capabilities(AsyncEventSink.SinkState sink) {
+    String capabilities(AsyncEventSink.SinkState sink) {
         return "INSTANCE_HEARTBEAT" + (sink == null ? "" : ",WRITER_COUNTERS")
                 + (traceSync == null ? "" : ",TRACE_SYNC" + (traceSync.addressedTracingEnabled() ? ",SESSION_TRACE" : ""))
                 + (presence == null ? "" : ",SESSION_PRESENCE,INSTANCE_OPERATIONS")
-                + (sessionCommands != null && sessionCommands.isRunning() ? "," + SessionCommandsJdbc.CAPABILITY : "");
+                + (sessionCommands != null && sessionCommands.isRunning() ? "," + SessionCommandsJdbc.CAPABILITY : "")
+                + (maintenanceGate != null && maintenanceGate.getAsBoolean() ? "," + MaintenanceGateSupport.CAPABILITY : "");
     }
 
     private static String boundedLabel(String label) {

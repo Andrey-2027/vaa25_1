@@ -32,6 +32,35 @@ class TraceCommandDialogTest {
     private final Runnable refresh=mock(Runnable.class);
     @BeforeEach void setup() { UI.setCurrent(new UI()); when(service.startAvailability()).thenReturn(TraceService.StartAvailability.AVAILABLE); }
     @AfterEach void cleanup() { UI.setCurrent(null); }
+    @Test void agedDialogCannotStartOrStopBroaderScopeButCanStopItsExactSessionWindow() {
+        var target = Scope.session(run, key, "alice");
+        var previous = new TraceService.Window(target, UUID.randomUUID(), Instant.now().plusSeconds(120), Instant.now(), "operator");
+        var user = new TraceService.Window(Scope.user("alice"), UUID.randomUUID(), Instant.now().plusSeconds(120), Instant.now(), "operator");
+        var fresh = new AtomicBoolean(true);
+        var view = new TraceCommandDialog(service, session, Map.of(target.key(), previous, user.scope().key(), user),
+                2, 3, current::get, fresh::get, refresh);
+        reason(view).setValue("Остановка после сна"); fresh.set(false);
+        button(view, "Заменить окно TRACE").click();
+        verify(service, never()).changeWindow(any(), any(), any(), any());
+        assertThat(button(view, "Заменить окно TRACE").isEnabled()).isFalse();
+        assertThat(button(view, "Остановить окно").isEnabled()).isTrue();
+        scope(view).setValue(ScopeType.USER); button(view, "Остановить окно").click();
+        verify(service, never()).changeWindow(any(), any(), any(), any());
+        scope(view).setValue(ScopeType.SESSION);
+        when(service.changeWindow(target, previous.windowId(), null, "Остановка после сна"))
+                .thenReturn(new TraceService.WindowChange(UUID.randomUUID(), null, true));
+        button(view, "Остановить окно").click();
+        verify(service).changeWindow(target, previous.windowId(), null, "Остановка после сна");
+        assertThat(text(view)).contains("после синхронизации JVM", "другие области могут продолжать TRACE");
+    }
+
+    @Test void changedSelectionBlocksEvenStaleSessionStop() {
+        var target = Scope.session(run, key, "alice");
+        var previous = new TraceService.Window(target, UUID.randomUUID(), Instant.now().plusSeconds(120), Instant.now(), "operator");
+        var view = new TraceCommandDialog(service, session, Map.of(target.key(), previous), 2, 3, current::get, () -> false, refresh);
+        reason(view).setValue("Остановка"); current.set(false); button(view, "Остановить окно").click();
+        verify(service, never()).changeWindow(any(), any(), any(), any());
+    }
     @Test void allScopeRequiresExplicitConfirmationAndShowsAffectedCount() {
         var view=view(Map.of()); scope(view).setValue(ScopeType.ALL);
         assertThat(text(view)).contains("вся общая БД","сеансов в снимке: 3","последующие входы");

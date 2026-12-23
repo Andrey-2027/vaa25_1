@@ -30,6 +30,48 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 class PresenceTraceTest {
+    @Test void snapshotAgeDisablesStartingButKeepsExactSessionStopAndNeverKeepsHiddenOrFailedTarget() {
+        var session = session(null, null);
+        var scope = Scope.session(session.runId(), session.sessionKey(), session.userId());
+        var window = new Window(scope, UUID.randomUUID(), NOW.plusSeconds(600), NOW, "operator");
+        when(reader.read(any())).thenReturn(snapshot(session)); when(trace.requestedWindows()).thenReturn(List.of(window));
+        var panel = new PresencePanel(reader); panel.configureTrace(trace, journal, target -> {}); panel.onShow(); select(panel, session.sessionKey());
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canStartTrace")).isTrue();
+        org.springframework.test.util.ReflectionTestUtils.setField(panel, "snapshotNanos", System.nanoTime() - Duration.ofMinutes(2).toNanos());
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canStartTrace")).isFalse();
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canManageTrace")).isTrue();
+        panel.sessionFilter("userId").getTextField().setValue("hidden");
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canManageTrace")).isFalse();
+        panel.sessionFilter("userId").getTextField().clear();
+        when(reader.read(any())).thenThrow(new IllegalStateException("offline")); panel.refresh();
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canManageTrace")).isFalse();
+    }
+
+    @Test void staleCardWithoutSessionWindowCannotManageTraceEvenWhenUserWindowExists() {
+        var session = session(null, null);
+        when(reader.read(any())).thenReturn(snapshot(session)); when(trace.requestedWindows()).thenReturn(List.of(window()));
+        var panel = new PresencePanel(reader); panel.configureTrace(trace, journal, target -> {}); panel.onShow(); select(panel, session.sessionKey());
+        org.springframework.test.util.ReflectionTestUtils.setField(panel, "snapshotNanos", System.nanoTime() - Duration.ofMinutes(2).toNanos());
+        assertThat((Boolean) org.springframework.test.util.ReflectionTestUtils.invokeMethod(panel, "canManageTrace")).isFalse();
+    }
+    @Test void snapshotClockIncludesRegistryAndTraceReadTime() {
+        var session = session(null, null);
+        var started = new java.util.concurrent.atomic.AtomicLong();
+        when(reader.read(any())).thenAnswer(call -> {
+            started.set(System.nanoTime());
+            return snapshot(session);
+        });
+        when(trace.requestedWindows()).thenAnswer(call -> {
+            assertThat(System.nanoTime()).isGreaterThan(started.get());
+            return List.of();
+        });
+        var panel = new PresencePanel(reader);
+        panel.configureTrace(trace, journal, target -> {});
+        panel.onShow();
+        long anchor = (Long) org.springframework.test.util.ReflectionTestUtils.getField(panel, "snapshotNanos");
+        assertThat(anchor).isLessThanOrEqualTo(started.get());
+    }
+
     private static final Instant NOW = Instant.parse("2026-12-12T10:00:00Z");
     private final RegistryReader reader = mock(RegistryReader.class);
     private final TraceService trace = mock(TraceService.class);

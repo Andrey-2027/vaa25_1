@@ -36,7 +36,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.*;
 
 /** Real forms and canonical readers: dependencies are usable on detached objects in both channels. */
-@SpringBootTest(classes = Application.class)
+@SpringBootTest(classes = Application.class, properties =
+    "spring.datasource.url=jdbc:h2:mem:form-read-dependencies;DB_CLOSE_DELAY=-1")
 @Transactional
 class FormReadDependenciesIT {
     @MockitoBean DataInitializer initializer;
@@ -161,6 +162,7 @@ class FormReadDependenciesIT {
 
     @Test
     @SuppressWarnings({"unchecked", "rawtypes"})
+    @org.springframework.test.annotation.DirtiesContext
     void specificationHeaderSavesAndReopensWithItsRows() {
         var operation = new PrdSpecOper();
         operation.setPrdSpec(em.getReference(PrdSpec.class, spec.getId()));
@@ -177,7 +179,11 @@ class FormReadDependenciesIT {
         form.getEntityField("codeSpec", String.class).setValue(prefix);
         form.getEntityField("draft", String.class).setValue("AF5.6 updated");
         assertThat(form.isDirty()).isTrue();
+        // Commit the fixture before entering the form's own save transaction.
+        org.springframework.test.context.transaction.TestTransaction.flagForCommit();
+        org.springframework.test.context.transaction.TestTransaction.end();
         var result = form.save();
+        org.springframework.test.context.transaction.TestTransaction.start();
         assertThat(result).isInstanceOf(org.ipro.form.FormSaveResult.Success.class);
         assertThat(form.isDirty()).isFalse();
         em.flush(); em.clear();

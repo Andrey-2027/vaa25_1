@@ -11,6 +11,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -26,6 +27,7 @@ import java.util.function.Supplier;
 final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
 
     private final Supplier<T> currentEntity;
+    private final Runnable onBottomSectionsPresent;
     private final VerticalLayout sectionsContainer = new VerticalLayout();
     private final List<ItemTable<?, T>> tableSections = new ArrayList<>();
     private final java.util.Map<Class<?>, VerticalLayout> sectionPositions = new java.util.LinkedHashMap<>();
@@ -36,10 +38,17 @@ final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
     private List<Class<?>> readOnlySections = List.of();
 
     ItemSectionHost(Supplier<T> currentEntity) {
+        this(currentEntity, () -> { });
+    }
+
+    ItemSectionHost(Supplier<T> currentEntity, Runnable onBottomSectionsPresent) {
         this.currentEntity = currentEntity;
-        sectionsContainer.setWidthFull();
+        this.onBottomSectionsPresent = Objects.requireNonNull(onBottomSectionsPresent);
+        sectionsContainer.addClassName("ipro-item-sections");
+        sectionsContainer.setSizeFull();
         sectionsContainer.setPadding(false);
-        sectionsContainer.setSpacing(true);
+        sectionsContainer.setSpacing(false);
+        sectionsContainer.setVisible(false);
     }
 
     VerticalLayout getContainer() {
@@ -49,8 +58,10 @@ final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
     VerticalLayout placeSection(Class<?> rowClass) {
         if (bottomSections.isEmpty()) sectionsContainer.setVisible(false);
         VerticalLayout position = new VerticalLayout();
-        position.setWidthFull();
+        position.addClassName("ipro-item-section-slot");
+        position.setSizeFull();
         position.setPadding(false);
+        position.setSpacing(false);
         position.setVisible(false);
         if (sectionPositions.putIfAbsent(rowClass, position) != null)
             throw new IllegalArgumentException("Duplicate section position: " + rowClass.getName());
@@ -105,11 +116,15 @@ final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
 
         if (position != null) {
             renderSingleSection(position, title, table);
-            position.setVisible(true);
+            // LayoutVisibility combines attachment with the declaration after the batch.
         } else {
+            boolean firstBottom = bottomSections.isEmpty();
             sectionsContainer.setVisible(true);
             bottomSections.add(table);
             bottomTitles.add(title);
+            if (firstBottom) {
+                onBottomSectionsPresent.run();
+            }
             if (bottomSections.size() == 1) {
                 renderSingleSection(sectionsContainer, title, table);
             } else if (bottomSections.size() == 2) {
@@ -129,8 +144,9 @@ final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
         container.removeAll();
         if (title != null && !title.isBlank()) {
             H4 heading = new H4(title);
-            heading.getStyle().set("margin-top", "0.5em").set("margin-bottom", "0.25em");
+            heading.addClassName("ipro-section-heading-sr");
             container.add(heading);
+            table.getElement().setAttribute("aria-label", title);
         }
         container.add(table);
         container.setFlexGrow(1, table);
@@ -139,6 +155,7 @@ final class ItemSectionHost<T extends IdentifiableEntity<Long>> {
     private void switchToTabbedSections() {
         sectionsContainer.removeAll();
         tabSheet = new TabSheet();
+        tabSheet.addClassName("ipro-item-sections-tabs");
         tabSheet.setSizeFull();
         for (int i = 0; i < bottomSections.size(); i++) {
             tabSheet.add(bottomTitles.get(i), bottomSections.get(i));

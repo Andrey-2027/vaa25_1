@@ -44,7 +44,7 @@ class ItemFormCommandPanelTest {
         var form = form();
         CommandBar bar = CommandBar.forForm(form);
 
-        assertThat(form.getChildren().findFirst().orElseThrow()).isSameAs(bar);
+        assertThat(org.ipro.form.FormDock.forForm(form).topSlot().getChildren().findFirst().orElseThrow()).isSameAs(bar);
         // Команда «История» зарегистрирована, но скрыта (нет записи/не админ) — панель не нужна.
         assertThat(bar.hasCommand(ActionId.of("item.history"))).isTrue();
         assertThat(bar.isVisible()).isFalse();

@@ -310,8 +310,8 @@ class ItemFormWorkspaceOpenGuardTest {
         }
 
         void openExplorer() {
-            // «Разработка» лежит в «Ещё» › «Сервис» командной панели карточки (первый потомок формы).
-            MenuBar more = form.getChildren().findFirst().orElseThrow().getChildren()
+            // «Разработка» лежит в «Ещё» › «Сервис» штатной командной панели.
+            MenuBar more = org.ipro.form.CommandBar.forForm(form).getChildren()
                 .filter(MenuBar.class::isInstance).map(MenuBar.class::cast).findFirst().orElseThrow();
             MenuItem item = findItem(more.getItems(), "entity-structure-menu").getSubMenu().getItems().get(0);
             ComponentUtil.fireEvent(item, new ClickEvent<>(item, true, 0, 0, 0, 0, 1, 0,

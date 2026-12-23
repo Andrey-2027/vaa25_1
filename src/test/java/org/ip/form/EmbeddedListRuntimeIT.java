@@ -50,6 +50,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
@@ -169,6 +170,7 @@ class EmbeddedListRuntimeIT {
     }
     private TabSheet tabs(Probe form) { return (TabSheet)form.getFormLayout().getChildren().findFirst().orElseThrow(); }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // The form owns the commit boundary.
     @Test void firstRealSaveActivatesOnlyTheVisibleListAndKeepsParentClean() {
         var form=card(); form.initializeNewEntity(Map.of("code","AF6-"+suffix,"name","AF6 Workshop"));
         ui.add(form); tabs(form).setSelectedIndex(1); assertThat(created).isZero();
@@ -302,12 +304,13 @@ class EmbeddedListRuntimeIT {
         return (ListForm<ReceivingDocument,Long>)components(form).filter(ListForm.class::isInstance).findFirst().orElseThrow();
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // The form owns the commit boundary.
     @Test void workshopPilotCreatesAndReadsBackAnIncomingDocumentWithoutDirtyingTheCard() {
         var parent=data.save(Workshop.class,new Workshop("P"+suffix,"Pilot receiving"));
         var sender=data.save(Workshop.class,new Workshop("Q"+suffix,"Pilot sender"));
         var journal=new Journal(); journal.setCode("P"+suffix); journal.setName("Pilot journal");
         journal=data.save(Journal.class,journal);
-        var outgoing=document(sender,parent,journal); em.flush();
+        var outgoing=document(sender,parent,journal);
         var form=workshop(parent);
         assertThat(components(form).filter(ListForm.class::isInstance)).isEmpty();
         var tabs=workshopTabs(form);
@@ -341,7 +344,7 @@ class EmbeddedListRuntimeIT {
             assertThat(positions.getRows()).singleElement().satisfies(value->assertThat(value.getId()).isNotNull());
             childId=((FormSaveResult.Success<ReceivingDocument>)result).saved().getId();
         }
-        em.flush(); list.refresh();
+        list.refresh();
         assertThat(list.getGrid().getDataProvider().fetch(new Query<>()).toList())
             .extracting(ReceivingDocument::getId).containsExactly(childId).doesNotContain(outgoing.getId());
         list.clearContextFilter();
@@ -358,6 +361,7 @@ class EmbeddedListRuntimeIT {
         assertThat(form.isDirty()).isFalse();
     }
 
+    @Transactional(propagation = Propagation.NOT_SUPPORTED) // The form owns the commit boundary.
     @Test void workshopPilotWaitsForFirstSaveAndReusesTheLazyList() {
         var form=workshop(null); var tabs=workshopTabs(form); tabs.setSelectedIndex(1);
         assertThat(components(form).filter(ListForm.class::isInstance)).isEmpty();

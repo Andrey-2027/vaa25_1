@@ -93,6 +93,8 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.builtin.ListFormJpaFilterGrid",
         "org.ipro.form.link.ListViewStateToken",
         "org.ipro.form.CommandPanel",
+        // LG-01: internal universal form dock container (ADR-0030).
+        "org.ipro.form.FormDock",
         "org.ipro.form.FormKeyboard",
         "org.ipro.form.DialogForm",
         "org.ipro.form.FormCommand",
@@ -178,9 +180,15 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.builder.layout.Layout",
         "org.ipro.form.builder.layout.FormAdjust",
         "org.ipro.form.builder.layout.DisplayNode",
+        // LG-02: layout groups, dock, splits and exhaustive tree traversal.
+        "org.ipro.form.builder.layout.DockNode",
         "org.ipro.form.builder.layout.FieldNode",
+        "org.ipro.form.builder.layout.GroupNode",
+        "org.ipro.form.builder.layout.GroupOrientation",
         "org.ipro.form.builder.layout.ItemFormLayout",
         "org.ipro.form.builder.layout.LayoutNode",
+        "org.ipro.form.builder.layout.LayoutTree",
+        "org.ipro.form.builder.layout.SplitNode",
         "org.ipro.form.builder.layout.EmbeddedListNode",
         "org.ipro.form.builtin.EmbeddedListHost",
         "org.ipro.form.builder.layout.PanelNode",
@@ -191,6 +199,10 @@ class VaadinModuleCompositionTest {
         "org.ipro.form.builtin.GridViewEditorDialog",
         "org.ipro.form.builtin.ItemForm",
         "org.ipro.form.builtin.ItemHistory",
+        // LG-03: internal layout renderer for groups and nested dock.
+        "org.ipro.form.builtin.ItemLayoutRenderer",
+        "org.ipro.form.builtin.LayoutVisibility",
+        "org.ipro.form.builtin.ResizableSplit",
         "org.ipro.form.builtin.ItemSectionHost",
         "org.ipro.form.builtin.ItemTable",
         "org.ipro.form.builtin.ListForm",
@@ -399,7 +411,7 @@ class VaadinModuleCompositionTest {
                 + " ДФ-6 и исправления ревью довели список до 200; FQ-9 добавила узел queryList"
                 + " и два порта встроенного содержимого — итого 203; FQ-10 добавила ListDetailLayout"
                 + " и внутренний ListDetailPanel; ДГ2-17-3.5 добавил VaadinPresence — итого 206; ДГ2-14.2 добавил RecordHistoryOpener — итого 207.")
-            .hasSize(216); // EF1-07: MasterDetailForm added to the reviewed public API.
+            .hasSize(225); // LG-05 adds internal ResizableSplit.
     }
 
     @Test

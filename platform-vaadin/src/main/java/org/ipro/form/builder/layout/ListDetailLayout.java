@@ -15,16 +15,29 @@ public record ListDetailLayout(Placement placement, List<LayoutNode> nodes) {
         validateNodes(nodes);
     }
     private static void validateNodes(List<LayoutNode> nodes) {
-        for (var node : nodes) {
+        LayoutTree.walk(nodes, node -> {
             switch (node) {
-                case ElementNode element -> validateNodes(List.of(element.content()));
-                case PanelNode panel -> validateNodes(panel.children());
-                case TabSheetNode tabs -> tabs.tabs().forEach(tab -> validateNodes(tab.children()));
+                case ElementNode ignored -> { }
+                case PanelNode ignored -> { }
+                case GroupNode ignored -> { }
+                case DockNode ignored -> { }
+                case SplitNode ignored -> { }
+                case TabSheetNode ignored -> { }
                 case EmbeddedListNode list -> validateBindings(list.filters());
                 case QueryListNode list -> validateBindings(list.parameters());
-                default -> throw new IllegalArgumentException("List detail accepts only lists, panels and tabs");
+                case FieldNode ignored -> throw unsupportedDetailNode(node);
+                case DisplayNode ignored -> throw unsupportedDetailNode(node);
+                case CustomNode ignored -> throw unsupportedDetailNode(node);
+                case ExternalNode ignored -> throw unsupportedDetailNode(node);
+                case SectionNode ignored -> throw unsupportedDetailNode(node);
+                case RemainingFieldsNode ignored -> throw unsupportedDetailNode(node);
             }
-        }
+        });
+    }
+
+    private static IllegalArgumentException unsupportedDetailNode(LayoutNode node) {
+        return new IllegalArgumentException("List detail accepts only lists, groups, dock, splits, panels and tabs; got "
+                + node.getClass().getSimpleName());
     }
     private static void validateBindings(java.util.Map<String, SelectionValue> values) {
         if (values.values().stream().anyMatch(value -> value instanceof SelectionValue.FieldValue))
@@ -45,7 +58,18 @@ public record ListDetailLayout(Placement placement, List<LayoutNode> nodes) {
         public Layout.Element queryList(String id, String key) { return layout.queryList(id, key); }
         public Layout.Element tabs(String id) { return layout.tabs(id); }
         public Layout.Element tab(String id) { return layout.tab(id); }
+        @Deprecated
         public Layout.Element panel(String id) { return layout.panel(id); }
+        public Layout.Element horizontal(Layout.Element... elements) { return layout.horizontal(elements); }
+        public Layout.Element horizontal(String id, Layout.Element... elements) { return layout.horizontal(id, elements); }
+        public Layout.Element vertical(Layout.Element... elements) { return layout.vertical(elements); }
+        public Layout.Element vertical(String id, Layout.Element... elements) { return layout.vertical(id, elements); }
+        public Layout.Element dock() { return layout.dock(); }
+        public Layout.Element dock(String id) { return layout.dock(id); }
+        public Layout.Element horizontalSplit(int percent) { return layout.horizontalSplit(percent); }
+        public Layout.Element horizontalSplit(String id, int percent) { return layout.horizontalSplit(id, percent); }
+        public Layout.Element verticalSplit(int percent) { return layout.verticalSplit(percent); }
+        public Layout.Element verticalSplit(String id, int percent) { return layout.verticalSplit(id, percent); }
         public ItemFormLayout of(Layout.Element... elements) { return layout.of(elements); }
     }
 }

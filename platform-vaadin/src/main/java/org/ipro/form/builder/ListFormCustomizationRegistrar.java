@@ -114,12 +114,20 @@ public class ListFormCustomizationRegistrar implements InitializingBean,
     @Override public void afterSingletonsInstantiated() {
         details.forEach((entity, variants) -> variants.values().forEach(detail -> validateDetail(detail.nodes(), entity)));
     }
+
+    private static IllegalArgumentException unsupportedDetailNode(org.ipro.form.builder.layout.LayoutNode node) {
+        return new IllegalArgumentException("List detail accepts only lists, groups, dock, splits, panels and tabs; got "
+                + node.getClass().getSimpleName());
+    }
     private void validateDetail(java.util.List<org.ipro.form.builder.layout.LayoutNode> nodes, Class<?> entity) {
-        for (var node : nodes) {
+        org.ipro.form.builder.layout.LayoutTree.walk(nodes, node -> {
             switch (node) {
-                case org.ipro.form.builder.layout.ElementNode element -> validateDetail(java.util.List.of(element.content()), entity);
-                case org.ipro.form.builder.layout.PanelNode panel -> validateDetail(panel.children(), entity);
-                case org.ipro.form.builder.layout.TabSheetNode tabs -> tabs.tabs().forEach(tab -> validateDetail(tab.children(), entity));
+                case org.ipro.form.builder.layout.ElementNode ignored -> { }
+                case org.ipro.form.builder.layout.PanelNode ignored -> { }
+                case org.ipro.form.builder.layout.GroupNode ignored -> { }
+                case org.ipro.form.builder.layout.DockNode ignored -> { }
+                case org.ipro.form.builder.layout.SplitNode ignored -> { }
+                case org.ipro.form.builder.layout.TabSheetNode ignored -> { }
                 case org.ipro.form.builder.layout.EmbeddedListNode list -> list.filtersFor(entity);
                 case org.ipro.form.builder.layout.QueryListNode list -> {
                     var factory = beanFactory == null ? null : beanFactory.getBeanProvider(
@@ -127,8 +135,13 @@ public class ListFormCustomizationRegistrar implements InitializingBean,
                     if (factory == null) throw new IllegalArgumentException("Query list factory is not installed: " + list.key());
                     factory.validate(list, entity);
                 }
-                default -> throw new IllegalArgumentException("Unsupported list detail node: " + node);
+                case org.ipro.form.builder.layout.FieldNode ignored -> throw unsupportedDetailNode(node);
+                case org.ipro.form.builder.layout.DisplayNode ignored -> throw unsupportedDetailNode(node);
+                case org.ipro.form.builder.layout.CustomNode ignored -> throw unsupportedDetailNode(node);
+                case org.ipro.form.builder.layout.ExternalNode ignored -> throw unsupportedDetailNode(node);
+                case org.ipro.form.builder.layout.SectionNode ignored -> throw unsupportedDetailNode(node);
+                case org.ipro.form.builder.layout.RemainingFieldsNode ignored -> throw unsupportedDetailNode(node);
             }
-        }
+        });
     }
 }

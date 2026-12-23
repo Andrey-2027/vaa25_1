@@ -20,6 +20,7 @@ import com.vaadin.flow.component.textfield.TextField;
 import org.ipro.form.CommandBar;
 import org.ipro.form.CommandPanel;
 import org.ipro.form.FormCommand;
+import org.ipro.form.FormDock;
 import org.ipro.form.FormKeyboard;
 import org.ipro.form.FormSaveHandler;
 import org.ipro.form.FormSaveResult;
@@ -34,10 +35,15 @@ import org.ipro.form.action.CrudAction;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.ipro.form.builder.layout.CustomNode;
 import org.ipro.form.builder.layout.DisplayNode;
+import org.ipro.form.builder.layout.DockNode;
 import org.ipro.form.builder.layout.FieldNode;
+import org.ipro.form.builder.layout.GroupNode;
+import org.ipro.form.builder.layout.GroupOrientation;
 import org.ipro.form.builder.layout.ItemFormLayout;
 import org.ipro.form.builder.layout.LayoutNode;
+import org.ipro.form.builder.layout.LayoutTree;
 import org.ipro.form.builder.layout.PanelNode;
+import org.ipro.form.builder.layout.SplitNode;
 import org.ipro.form.builder.layout.RemainingFieldsNode;
 import org.ipro.form.builder.layout.SectionNode;
 import org.ipro.form.builder.layout.ElementNode;
@@ -161,6 +167,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     public final List<String> getReadPaths() { return readPaths; }
     private final java.util.Set<String> explicitlyPlacedFields = new java.util.HashSet<>();
     private FormLayout formLayout;
+    private FormDock dock;
     private HorizontalLayout footer;
     /** Командная панель карточки (над бейджем режима); по ней же тесты и хосты: {@code CommandBar.forForm}. */
     private final CommandPanel commands = new CommandPanel();
@@ -192,7 +199,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         if (initialized) throw new IllegalStateException("Preview mode must be selected before build");
         externalFields.preview();
     }
-    public final void refreshExternalAccess() { externalFields.refreshAccess(); }
+    public final void refreshExternalAccess() {
+        externalFields.refreshAccess();
+        layoutVisibility.batch(() -> embeddedLists.forEach(EmbeddedListHost::refreshAccess));
+    }
     /** Actual destruction, distinct from temporary detach/reattach. */
     public final void disposeOpening() { externalFields.dispose(); }
 
@@ -286,10 +296,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     private final java.util.Set<String> embeddedChangedFields = new java.util.LinkedHashSet<>();
     private int embeddedFieldChangeDepth;
     private boolean deliveringLoadedHandlers;
-    private final List<Runnable> embeddedTabVisibility = new ArrayList<>();
-    private final java.util.Set<Component> hiddenLayoutElements = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-    private boolean synchronizingEmbeddedLists;
-
+    final LayoutVisibility layoutVisibility = new LayoutVisibility(this::activateEmbeddedLists);
+    private final ItemLayoutRenderer layoutRenderer = new ItemLayoutRenderer(layoutVisibility);
     /** Infrastructure is installed by the resolver before evaluating a new-API description. */
     public final void setEmbeddedListFactory(org.ipro.form.registry.EmbeddedListFactory factory) {
         if (initialized) throw new IllegalStateException("Embedded list factory must be supplied before form assembly");
@@ -365,6 +373,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         buildLayout(definition);
         if (externalFields.isPreview()) setReadOnly(ReadOnlyReason.requested());
         setHeight("auto");
+        syncDockHeightMode();
         behavior(externalFields.isPreview()
             ? FormBehavior.forDescription(explicitlyPlacedFields, openingParameters) : new FormBehavior(this));
         addAttachListener(event -> event.getUI().beforeClientResponse(this, context -> {
@@ -506,6 +515,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         initCommon();
 
         this.formLayout = new FormLayout();
+        formLayout.addClassName("ipro-item-form-fields");
         formLayout.setWidthFull();
         formLayout.setResponsiveSteps(
             new FormLayout.ResponsiveStep("0", 1, FormLayout.ResponsiveStep.LabelsPosition.ASIDE)
@@ -517,10 +527,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         registry.getAll().forEach(this::observe);
         relatedFields = new org.ipro.form.RelatedFields(this, layout);
 
-        add(formLayout, sections.getContainer(), footer);
-        setFlexGrow(1, formLayout);
-        setFlexGrow(1, sections.getContainer());
+        dock = new FormDock(formLayout);
+        dock.addTop(commands.bar(), readOnlyNotice);
+        dock.addBottom(footer);
+        FormDock.installOn(this, dock);
+
+        add(dock);
+        setFlexGrow(1, dock);
+        syncDockHeightMode();
         initialized = true;
+        layoutVisibility.container(formLayout, formLayout);
+        layoutVisibility.refresh();
     }
 
     /** Compatibility constructors translate their field lists into the same layout tree. */
@@ -530,13 +547,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
 
     /** Общая инициализация для всех входов построения дерева. */
     private void initCommon() {
-        addAttachListener(event -> synchronizeEmbeddedLists());
+        addClassName("ipro-item-form");
+        addAttachListener(event -> {
+            synchronizeEmbeddedLists();
+            syncDockHeightMode();
+        });
         footer = new AutoHideFooter();
         readOnlyNotice = new Span();
-        sections = new ItemSectionHost<>(() -> entity);
+        sections = new ItemSectionHost<>(() -> entity, this::onBottomSectionAttached);
         setSizeFull();
-        setPadding(true);
-        setSpacing(true);
+        setPadding(false);
+        setSpacing(false);
 
         footer.setWidthFull();
         footer.setJustifyContentMode(FlexComponent.JustifyContentMode.END);
@@ -547,13 +568,25 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         readOnlyNotice.getStyle().set("font-size", "var(--lumo-font-size-s)");
         readOnlyNotice.setVisible(false);
         ComponentUtil.setData(this, CommandBar.class, commands.bar());
-        add(commands.bar());
-        add(readOnlyNotice);
 
         history = new ItemHistory<>(entityClass, () -> entity, commands,
             () -> recordHistoryOpener.get(), message -> Notification.show(message));
         history.update();
         addAttachListener(event -> history.update());
+    }
+
+    private void onBottomSectionAttached() {
+        if (dock == null) {
+            return;
+        }
+        dock.addTop(formLayout);
+        dock.setMain(sections.getContainer());
+    }
+
+    private void syncDockHeightMode() {
+        if (dock != null) {
+            dock.syncHeightModeFrom(getHeight());
+        }
     }
 
     private static List<FieldMetadataInfo> filterFields(List<FieldMetadataInfo> allFields, List<String> fieldNames) {
@@ -580,7 +613,11 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             case FieldNode(String fieldName, String labelOverride) -> renderField(fieldName, labelOverride, target);
             case DisplayNode(String key, String label, Function<Object, String> formatter) ->
                 renderDisplayNode(key, label, formatter, target);
-            case PanelNode panel -> target.add(renderPanel(panel));
+            case PanelNode panel -> target.add(layoutRenderer.renderPanel(panel, this::renderNode));
+            case GroupNode group -> target.add(layoutRenderer.renderGroup(group, this::renderNode));
+            case DockNode dockNode -> target.add(layoutRenderer.renderDock(dockNode, this::renderNode));
+            case SplitNode split -> throw new UnsupportedOperationException(
+                "SplitNode rendering is not yet implemented (LG-06): " + split.orientation());
             case TabSheetNode(List<TabDefinition> tabs) -> target.add(renderTabSheet(tabs));
             case CustomNode custom -> target.add(externalFields.isPreview() && !custom.previewSafe()
                 ? new Span("Предпросмотр блока недоступен: не объявлена безопасная фабрика") : custom.createComponent());
@@ -596,8 +633,15 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                 .filter(field -> !remaining.excludedFields().contains(field.getName()))
                 .sorted(java.util.Comparator.comparingInt(FieldMetadataInfo::getOrder))
                 .forEach(field -> renderField(field.getName(), null, target));
-            case SectionNode section -> target.add(externalFields.isPreview()
-                ? new Span("Данные раздела недоступны в предпросмотре") : sections.placeSection(section.rowClass()));
+            case SectionNode section -> {
+                if (externalFields.isPreview()) {
+                    target.add(new Span("Данные раздела недоступны в предпросмотре"));
+                } else {
+                    var slot = sections.placeSection(section.rowClass());
+                    layoutVisibility.section(slot, () -> sections.hasAttachedSection(section.rowClass()));
+                    target.add(slot);
+                }
+            }
             case org.ipro.form.builder.layout.EmbeddedListNode list -> target.add(
                 externalFields.isPreview() ? new Span("Список недоступен в предпросмотре") : renderEmbeddedList(list, true, false));
             case org.ipro.form.builder.layout.QueryListNode list -> target.add(externalFields.isPreview()
@@ -619,8 +663,8 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
             renderField(field.fieldName(), field.labelOverride(), target, element.selectionVariant(), element.editorFactory());
         else renderNode(element.content(), target);
         Component root = target.getChildren().skip(count).findFirst().orElseThrow();
-        root.setId(element.id());
-        if (!element.visible()) { root.setVisible(false); hiddenLayoutElements.add(root); }
+        if (!element.syntheticId()) root.setId(element.id());
+        if (!element.visible()) layoutVisibility.hide(root);
         if (element.width() != null && !(element.content() instanceof FieldNode))
             root.getElement().getStyle().set("width", element.width()).set("max-width", "100%");
         if (element.content() instanceof FieldNode field) {
@@ -649,7 +693,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
     /** Resolve declarations before creating any components, including fields on later tabs. */
     private void validateLayout(List<LayoutNode> nodes, java.util.Set<String> ids,
                                 java.util.Set<Class<?>> rowClasses, int[] remainingCount) {
-        for (LayoutNode node : nodes) {
+        LayoutTree.walk(nodes, (node, context) -> {
             switch (node) {
                 case FieldNode field -> explicitlyPlacedFields.add(field.fieldName());
                 case org.ipro.form.builder.layout.ExternalNode external -> {
@@ -657,6 +701,10 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                     explicitlyPlacedFields.add(external.field().key());
                 }
                 case RemainingFieldsNode remaining -> {
+                    if (context.parent() instanceof GroupNode group && group.orientation() == GroupOrientation.HORIZONTAL)
+                        throw new IllegalArgumentException("RemainingFieldsNode is not allowed directly inside horizontal group in " + entityClass.getSimpleName());
+                    if (context.dockArea() == LayoutTree.DockArea.MAIN)
+                        throw new IllegalArgumentException("RemainingFieldsNode is not allowed directly inside dock.main in " + entityClass.getSimpleName());
                     if (++remainingCount[0] > 1)
                         throw new IllegalArgumentException("Only one RemainingFieldsNode is allowed in " + entityClass.getSimpleName());
                     for (String name : remaining.excludedFields()) {
@@ -664,14 +712,17 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                             throw new IllegalArgumentException("Unknown remaining-fields exclusion '" + name + "' in " + entityClass.getSimpleName());
                     }
                 }
-                case PanelNode panel -> {
-                    validateLayoutId(panel.id(), ids);
-                    validateLayout(panel.children(), ids, rowClasses, remainingCount);
+                case PanelNode panel -> validateLayoutId(panel.id(), ids);
+                case GroupNode group -> validateLayoutId(group.id(), ids);
+                case DockNode dockNode -> validateLayoutId(dockNode.id(), ids);
+                case SplitNode split -> {
+                    if (split.orientation() == GroupOrientation.VERTICAL)
+                        throw new IllegalArgumentException("Vertical split is not available in ItemForm layout in " + entityClass.getSimpleName());
+                    validateLayoutId(split.id(), ids);
                 }
                 case TabSheetNode sheet -> {
                     for (TabDefinition tab : sheet.tabs()) {
                         validateLayoutId(tab.id(), ids);
-                        validateLayout(tab.children(), ids, rowClasses, remainingCount);
                     }
                 }
                 case SectionNode section -> {
@@ -679,12 +730,14 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                         throw new IllegalArgumentException("Duplicate section position: " + section.rowClass().getName());
                 }
                 case ElementNode element -> {
-                    validateLayoutId(element.id(), ids);
-                    validateLayout(List.of(element.content()), ids, rowClasses, remainingCount);
+                    if (!element.syntheticId()) validateLayoutId(element.id(), ids);
                 }
-                default -> { }
+                case DisplayNode ignored -> { }
+                case CustomNode ignored -> { }
+                case org.ipro.form.builder.layout.EmbeddedListNode ignored -> { }
+                case org.ipro.form.builder.layout.QueryListNode ignored -> { }
             }
-        }
+        });
     }
 
     private void validateLayoutId(String id, java.util.Set<String> ids) {
@@ -813,70 +866,23 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         return null;
     }
 
-    /**
-     * Панель — несколько полей в одну строку. Ниже 500px схлопывается в 1 колонку (мобильная
-     * ширина), выше — все дочерние узлы в ряд, каждое со своим "заголовок слева, поле справа".
-     */
-    private Component renderPanel(PanelNode node) {
-        List<LayoutNode> children = node.children();
-        FormLayout panel = new FormLayout();
-        panel.setWidthFull();
-        panel.setResponsiveSteps(
-            new FormLayout.ResponsiveStep("0", 1, FormLayout.ResponsiveStep.LabelsPosition.ASIDE),
-            new FormLayout.ResponsiveStep("500px", Math.max(1, children.size()), FormLayout.ResponsiveStep.LabelsPosition.ASIDE)
-        );
-        for (LayoutNode child : children) {
-            renderNode(child, panel);
-        }
-        Component result = panel;
-        if (node.title() != null && !node.title().isBlank()) {
-            VerticalLayout group = new VerticalLayout(new com.vaadin.flow.component.html.H4(node.title()), panel);
-            group.setWidthFull();
-            group.setPadding(false);
-            result = group;
-        }
-        if (node.id() != null) result.setId(node.id());
-        return result;
-    }
-
     private Component renderTabSheet(List<TabDefinition> tabs) {
         com.vaadin.flow.component.tabs.TabSheet layoutTabSheet = new com.vaadin.flow.component.tabs.TabSheet();
         layoutTabSheet.setWidthFull();
         for (TabDefinition tab : tabs) {
-            int embeddedBefore = embeddedLists.size();
             FormLayout tabContent = new FormLayout();
             if (tab.id() != null) tabContent.setId(tab.id());
             if (tab.width() != null) tabContent.setWidth(tab.width());
-            tabContent.setWidthFull();
+            else tabContent.setWidthFull();
             tabContent.setResponsiveSteps(
                 new FormLayout.ResponsiveStep("0", 1, FormLayout.ResponsiveStep.LabelsPosition.ASIDE)
             );
             for (LayoutNode child : tab.children()) {
                 renderNode(child, tabContent);
             }
-            var tabButton = layoutTabSheet.add(tab.title(), tabContent);
-            tabButton.setVisible(tab.visible());
-            if (!tab.visible()) tabContent.setVisible(false);
-            boolean containsEmbeddedList = embeddedLists.size() > embeddedBefore;
-            embeddedTabVisibility.add(() -> {
-                boolean visible = tab.visible() && (!containsEmbeddedList
-                    || tabContent.getChildren().anyMatch(this::visibleLayoutContent));
-                tabButton.setVisible(visible);
-                tabContent.setVisible(visible);
-            });
+            layoutVisibility.addTab(layoutTabSheet, tab.title(), tabContent, tab.visible());
         }
-        Runnable refreshSelection = () -> {
-            var firstVisible = java.util.stream.IntStream.range(0, layoutTabSheet.getTabCount())
-                .mapToObj(layoutTabSheet::getTabAt).filter(Component::isVisible).findFirst();
-            layoutTabSheet.setVisible(firstVisible.isPresent() && !hiddenLayoutElements.contains(layoutTabSheet));
-            var selected = layoutTabSheet.getSelectedTab();
-            if (firstVisible.isPresent() && (selected == null || !selected.isVisible()))
-                layoutTabSheet.setSelectedTab(firstVisible.get());
-        };
-        embeddedTabVisibility.forEach(Runnable::run);
-        embeddedTabVisibility.add(refreshSelection);
-        refreshSelection.run();
-        layoutTabSheet.addSelectedChangeListener(event -> activateEmbeddedLists());
+        layoutVisibility.tabs(layoutTabSheet);
         return layoutTabSheet;
     }
 
@@ -884,12 +890,9 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
                                          boolean visible, boolean readOnly) {
         var host = new EmbeddedListHost(definition, entityClass, this::embeddedListFactory,
             this::embeddedFilterValue, visible, readOnly);
+        host.addClassName("ipro-embedded-list");
         embeddedLists.add(host);
-        host.onVisibilityChanged(() -> {
-            if (!synchronizingEmbeddedLists) {
-                embeddedTabVisibility.forEach(Runnable::run);
-            }
-        });
+        host.onVisibilityChanged(layoutVisibility::refresh);
         return host;
     }
 
@@ -905,52 +908,29 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         var host = new EmbeddedListHost(definition, entityClass,
                 () -> java.util.Objects.requireNonNull(embeddedQueryListFactory, "Query list factory is not installed"),
                 this::embeddedFilterValue, visible, readOnly);
+        host.addClassName("ipro-embedded-list");
         embeddedLists.add(host);
-        host.onVisibilityChanged(() -> {
-            if (!synchronizingEmbeddedLists) embeddedTabVisibility.forEach(Runnable::run);
-        });
+        host.onVisibilityChanged(layoutVisibility::refresh);
         return host;
     }
 
     private void synchronizeEmbeddedLists() {
-        if (embeddedLists.isEmpty() || synchronizingEmbeddedLists) return;
-        synchronizingEmbeddedLists = true;
-        try {
-            embeddedLists.forEach(host -> { host.parentChanged(entity); host.contextChanged(); });
-            embeddedTabVisibility.forEach(Runnable::run);
-        } finally { synchronizingEmbeddedLists = false; }
-        activateEmbeddedLists();
-    }
-
-    private boolean visibleLayoutContent(Component component) {
-        if (!component.isVisible()) return false;
-        if (component instanceof FormLayout) return component.getChildren().anyMatch(this::visibleLayoutContent);
-        return true;
+        layoutVisibility.batch(() -> embeddedLists.forEach(host -> {
+            host.parentChanged(entity);
+            host.contextChanged();
+        }));
     }
 
     private void refreshEmbeddedContext() {
         var changed = java.util.Set.copyOf(embeddedChangedFields);
         embeddedChangedFields.clear();
-        boolean affected = false;
-        for (var host : embeddedLists) {
-            if (changed.stream().anyMatch(host::usesSource)) { host.contextChanged(); affected = true; }
-        }
-        if (affected) activateEmbeddedLists();
+        var affected = embeddedLists.stream().filter(host -> changed.stream().anyMatch(host::usesSource)).toList();
+        if (!affected.isEmpty()) layoutVisibility.batch(() -> affected.forEach(EmbeddedListHost::contextChanged));
     }
 
     private void activateEmbeddedLists() {
-        if (synchronizingEmbeddedLists || !initialized || embeddedLists.isEmpty()) return;
-        if (isAttached() && isVisible()) activateEmbeddedListsIn(formLayout);
-    }
-
-    private void activateEmbeddedListsIn(Component component) {
-        if (!component.isVisible()) return;
-        if (component instanceof EmbeddedListHost host) { host.activate(); return; }
-        if (component instanceof com.vaadin.flow.component.tabs.TabSheet sheet) {
-            if (sheet.getSelectedTab() != null) activateEmbeddedListsIn(sheet.getComponent(sheet.getSelectedTab()));
-            return;
-        }
-        component.getChildren().forEach(this::activateEmbeddedListsIn);
+        if (initialized && !embeddedLists.isEmpty() && isAttached() && isVisible())
+            layoutVisibility.activateVisible(formLayout);
     }
 
     // === Табличные части ===
@@ -970,6 +950,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      */
     public void setSectionFilter(Collection<Class<?>> rowClasses) {
         sections.setSectionFilter(rowClasses);
+        layoutVisibility.refresh();
     }
 
     public List<Class<?>> getSectionFilter() {
@@ -1005,6 +986,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
      */
     public void addTableSection(String title, ItemTable<?, T> table) {
         sections.addTableSection(title, table);
+        layoutVisibility.refresh();
     }
 
     /** Reject section placeholders that do not belong to this entity before attaching tables. */
@@ -1511,7 +1493,7 @@ public class ItemForm<T extends IdentifiableEntity<Long>> extends VerticalLayout
         updateWriteCommand();
         sections.setReadOnly(readOnlyMode);
         setReadOnlyNotice(reason == null ? "" : reason.noticeText());
-        if (wasReadOnly != readOnlyMode) externalFields.refreshAccess();
+        if (wasReadOnly != readOnlyMode) refreshExternalAccess();
     }
 
     /**

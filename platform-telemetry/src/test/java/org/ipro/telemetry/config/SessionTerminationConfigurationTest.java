@@ -61,7 +61,7 @@ class SessionTerminationConfigurationTest {
     @Test void persistenceCannotBeEnabledForTheRevocationProtocolAndGatePrecedesTelemetry() {
         var presence=new org.ipro.telemetry.core.LocalPresenceRegistry();
         var identity=new org.ipro.telemetry.core.TelemetryRunIdentity("test",org.ipro.telemetry.core.TelemetryRunIdentity.Kind.DEV,"test");
-        assertThatThrownBy(()->config.sessionCommandExecutor(jdbc,clock,presence,identity,mock(org.ipro.telemetry.api.EventSink.class),true,"15s",32,256,2,500,5))
+        assertThatThrownBy(()->config.sessionCommandExecutor(jdbc,clock,presence,identity,mock(org.ipro.telemetry.api.EventSink.class),true,"15s","60s",32,256,2,500,5))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(config.sessionRevocationFilter(presence).getOrder()).isZero();
         assertThat(config.sessionIdentityCaptureFilter().getOrder()).isEqualTo(-101);

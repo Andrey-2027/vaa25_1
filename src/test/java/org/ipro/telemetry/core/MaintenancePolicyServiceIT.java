@@ -49,6 +49,24 @@ class MaintenancePolicyServiceIT {
     @AfterEach void cleanup() { SecurityContextHolder.clearContext(); }
 
     @ParameterizedTest @EnumSource(Database.class)
+    void admissionReadsLatestPolicyWithoutAdminOrAuditAndFailsClosed(Database database) throws Exception {
+        try (var db = new Fixture(database)) {
+            var allow = org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.ALLOW;
+            var blocked = org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.BLOCKED;
+            var unavailable = org.ipro.telemetry.api.MaintenanceAdmissionGate.Outcome.UNAVAILABLE;
+            assertThat(db.service.check(false).outcome()).isEqualTo(allow);
+            db.jdbc.update("UPDATE diag_maintenance SET mode='LOGIN_BLOCKED', reason='Обновление БД'");
+            assertThat(db.service.check(false).outcome()).isEqualTo(blocked);
+            assertThat(db.service.check(false).reason()).isEqualTo("Обновление БД");
+            assertThat(db.service.check(true).outcome()).isEqualTo(allow);
+            db.jdbc.update("DELETE FROM diag_maintenance");
+            assertThat(db.service.check(false).outcome()).isEqualTo(unavailable);
+            assertThat(db.service.check(true).outcome()).isEqualTo(allow);
+            assertThat(db.events()).isEmpty();
+        }
+    }
+
+    @ParameterizedTest @EnumSource(Database.class)
     void serverActorMetadataAndAtomicAuditVisibility(Database database) throws Exception {
         try (var db = new Fixture(database)) {
             admin("Первый администратор");
@@ -322,6 +340,7 @@ class MaintenancePolicyServiceIT {
         final DataSource source;
         final JdbcTemplate jdbc;
         final MaintenancePolicyServiceImpl service;
+        final Connection migrationConnection;
         Fixture(Database database) throws Exception {
             boolean postgres = database == Database.POSTGRESQL;
             if (postgres) assertThat(System.getenv("DIAGNOSTICS_TEST_DATABASE_URL"))
@@ -332,8 +351,11 @@ class MaintenancePolicyServiceIT {
                     postgres ? System.getenv("DIAGNOSTICS_TEST_DATABASE_USER") : "sa",
                     postgres ? System.getenv("DIAGNOSTICS_TEST_DATABASE_PASSWORD") : "");
             source = base.source; jdbc = base.jdbc;
+            // Keep the H2 DDL session alive while CHECK expressions are used by other connections.
+            migrationConnection = source.getConnection();
             new ResourceDatabasePopulator(new FileSystemResource("scripts/telemetry-maintenance-"
-                    + (postgres ? "postgresql" : "h2") + ".sql")).execute(source);
+                    + (postgres ? "postgresql" : "h2") + ".sql"))
+                    .populate(migrationConnection);
             service = service(source, base.sink);
         }
         MaintenancePolicyServiceImpl service(DataSource source, EventSink sink) {
@@ -353,8 +375,16 @@ class MaintenancePolicyServiceIT {
                             + "WHERE operation='MaintenancePolicy.CHANGED' ORDER BY id");
         }
         void rejectAudit() {
-            jdbc.execute("ALTER TABLE operation_log ADD CONSTRAINT reject_maintenance_audit CHECK(operation <> 'MaintenancePolicy.CHANGED')");
+            long lastId = jdbc.queryForObject("SELECT COALESCE(MAX(id),0) FROM operation_log", Long.class);
+            jdbc.execute("ALTER TABLE operation_log ADD CONSTRAINT reject_maintenance_audit "
+                    + "CHECK(operation <> 'MaintenancePolicy.CHANGED' OR id <= " + lastId + ")");
         }
-        @Override public void close() { base.close(); }
+        @Override public void close() {
+            try { base.close(); }
+            finally {
+                try { migrationConnection.close(); }
+                catch (SQLException failure) { throw new IllegalStateException(failure); }
+            }
+        }
     }
 }

@@ -167,12 +167,14 @@ public class ItemTable<T extends IdentifiableEntity<Long>, P extends Identifiabl
             ? new TableSectionGridMetadata(sectionMeta).getListColumnPaths() : List.copyOf(columns);
         this.gridMetadata = new TableSectionGridMetadata(sectionMeta, defaultColumns);
 
+        addClassName("ipro-item-table");
         setPadding(false);
-        setSpacing(true);
-        setWidthFull();
+        setSpacing(false);
+        setSizeFull();
 
         this.activeColumns = defaultColumns;
         buildColumns();
+        grid.addClassName("ipro-item-table-grid");
         grid.setWidthFull();
         grid.setHeight("260px");
         grid.setItems(rows);
@@ -206,7 +208,8 @@ public class ItemTable<T extends IdentifiableEntity<Long>, P extends Identifiabl
         });
 
         HorizontalLayout toolbar = new HorizontalLayout(addButton, editButton, deleteButton, viewsButton);
-        toolbar.setSpacing(true);
+        toolbar.addClassName("ipro-item-table-toolbar");
+        toolbar.setSpacing(false);
 
         add(toolbar, grid);
         setFlexGrow(1, grid);
@@ -566,12 +569,15 @@ public class ItemTable<T extends IdentifiableEntity<Long>, P extends Identifiabl
         CommandBar rowCommands = CommandBar.forForm(rowForm);
         rowCommands.setHideWhenNoVisibleCommands(false);
         rowCommands.setVisible(false);
-        rowForm.setHeightFull();
+        rowForm.setHeight("auto");
         rowForm.setPadding(false);
+        org.ipro.form.FormDock.findOn(rowForm).ifPresent(
+            dock -> dock.setHeightMode(org.ipro.form.FormDock.HeightMode.AUTO));
 
         // Диалог ввода (Д-ДФ17): поля строки, внизу OK / Отмена. Enter в поле строку не подтверждает —
         // подтверждают кнопка OK и Ctrl+Enter; щелчок мимо окна и Esc без вопроса не закрывают.
         DialogForm<T> dialog = new DialogForm<>(title);
+        dialog.getElement().getThemeList().add("ipro-item-dialog");
         dialog.size(DialogForm.Size.SMALL);
         dialog.setWidth("600px");
         dialog.setEnterIsOk(false);

@@ -44,8 +44,14 @@ final class TraceCommandDialog extends Dialog {
     private boolean completed;
     TraceCommandDialog(TraceService service, RegistryReader.Session session, Map<String,TraceService.Window> windows,
                        int userCount, int allCount, BooleanSupplier current, Runnable refresh) {
+        this(service, session, windows, userCount, allCount, current, current, refresh);
+    }
+    private final BooleanSupplier canStart;
+    TraceCommandDialog(TraceService service, RegistryReader.Session session, Map<String,TraceService.Window> windows,
+                       int userCount, int allCount, BooleanSupplier current, BooleanSupplier canStart, Runnable refresh) {
         this.service=service; this.session=session; this.windows=Map.copyOf(windows); this.current=current;
         this.refresh=refresh; this.userCount=userCount; this.allCount=allCount;
+        this.canStart=canStart;
         setHeaderTitle("Управление TRACE · " + session.userId()); setWidth("520px"); setMaxWidth("95vw");
         scope.setLabel("Область"); scope.setItems(ScopeType.values());
         scope.setItemLabelGenerator(value -> switch(value) { case SESSION -> "Этот сеанс"; case USER -> "Пользователь"; case ALL -> "Все пользователи"; });
@@ -92,8 +98,8 @@ final class TraceCommandDialog extends Dialog {
         boolean recording;
         try { recording=service.startAvailability() == TraceService.StartAvailability.AVAILABLE; }
         catch (RuntimeException unavailable) { recording=false; }
-        start.setText(previous == null ? "Включить TRACE" : "Заменить окно TRACE"); start.setEnabled(enabled && recording);
-        stop.setEnabled(enabled && previous != null);
+        start.setText(previous == null ? "Включить TRACE" : "Заменить окно TRACE"); start.setEnabled(enabled && recording && canStart.getAsBoolean());
+        stop.setEnabled(enabled && previous != null && (target.type() == ScopeType.SESSION || canStart.getAsBoolean()));
         scope.setEnabled(!completed); minutes.setEnabled(!completed); reason.setEnabled(!completed); confirmAll.setEnabled(!completed);
         if (!recording && message.getText().isEmpty()) message.setText("Включение недоступно: проверьте запись журнала и приёмник событий. Остановка доступна отдельно.");
     }
@@ -102,6 +108,10 @@ final class TraceCommandDialog extends Dialog {
         if (!current.getAsBoolean()) { message.setText("Адресат или снимок изменился. Закройте окно и обновите список."); update(); return; }
         if (scope.getValue() == ScopeType.ALL && !confirmAll.getValue()) return;
         var target=target(); var previous=windows.get(target.key());
+        if ((!stopping || target.type() != ScopeType.SESSION) && !canStart.getAsBoolean()) {
+            message.setText("Сведения об адресате устарели. Доступна только остановка существующего окна этого сеанса. Для нового сбора обновите список.");
+            update(); return;
+        }
         if (stopping && previous == null) return;
         if (reason.getValue().isBlank()) { reason.setInvalid(true); reason.setErrorMessage("Укажите причину действия."); return; }
         if (!stopping && (minutes.getValue() == null || minutes.getValue() < 1 || minutes.getValue() > 60)) {
@@ -111,7 +121,7 @@ final class TraceCommandDialog extends Dialog {
             var result=service.changeWindow(target,previous == null ? null : previous.windowId(),stopping ? null : minutes.getValue(),reason.getValue());
             requestId=result.requestId(); resultWindowId=result.window() == null ? null : result.window().windowId();
             completed=true; refresh.run();
-            message.setText((stopping ? "Остановка этого окна запрошена; другие области могут продолжать TRACE. "
+            message.setText((stopping ? "Остановка этого окна запрошена; другие области могут продолжать TRACE. Применение ожидается после синхронизации JVM. "
                     : "Окно сохранено; фактическое применение проверяется в карточке. ")
                     + (result.auditConfirmed() ? "Аудит подтверждён." : "ВНИМАНИЕ: окно изменено, аудит команды подтверждён не полностью. Не повторяйте команду."));
         } catch (TraceService.AuditUnavailableException failure) {

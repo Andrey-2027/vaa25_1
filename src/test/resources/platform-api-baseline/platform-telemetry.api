@@ -198,6 +198,7 @@ class public final org.ipro.telemetry.core.MaintenancePolicyServiceImpl
   implements org.ipro.telemetry.api.MaintenancePolicyService
   ctor public(org.springframework.jdbc.core.JdbcTemplate, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.api.EventSink, boolean, int, int, int)
   method public boolean enabled()
+  method public org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision check(boolean)
   method public org.ipro.telemetry.api.MaintenancePolicy change(long, org.ipro.telemetry.api.MaintenancePolicy$Mode, java.lang.String)
   method public org.ipro.telemetry.api.MaintenancePolicy read()
 
@@ -309,6 +310,7 @@ class public final org.ipro.telemetry.core.RegistryPublication
   method public synchronized void stop()
   method public void destroy()
   method public void publishOnShutdown()
+  method public void setMaintenanceGate(java.util.function.BooleanSupplier)
   method public void setSessionCommands(org.ipro.telemetry.core.SessionCommandExecutor)
 
 class public final org.ipro.telemetry.core.RegistryReadService
@@ -340,6 +342,7 @@ class public final org.ipro.telemetry.core.SessionCommandExecutor
   implements org.springframework.context.SmartLifecycle
   ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, int, int, int, int, int)
   ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, int, int, int, int, int, org.ipro.telemetry.api.EventSink)
+  ctor public(javax.sql.DataSource, org.ipro.telemetry.core.DbClock, org.ipro.telemetry.core.LocalPresenceRegistry, org.ipro.telemetry.core.TelemetryRunIdentity, java.time.Duration, int, int, int, int, int, org.ipro.telemetry.api.EventSink, java.time.Duration)
   method public boolean isRunning()
   method public synchronized void start()
   method public synchronized void stop()
@@ -995,6 +998,15 @@ enum public static final org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice
   method public static org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice valueOf(java.lang.String)
   method public static org.ipro.telemetry.api.FieldHistoryDetails$ReadNotice[] values()
 
+enum public static final org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome
+  extends java.lang.Enum<org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome>
+  enum-constants [ALLOW, BLOCKED, UNAVAILABLE]
+  field public static final org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome ALLOW = enum-constant
+  field public static final org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome BLOCKED = enum-constant
+  field public static final org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome UNAVAILABLE = enum-constant
+  method public static org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome valueOf(java.lang.String)
+  method public static org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome[] values()
+
 enum public static final org.ipro.telemetry.api.MaintenancePolicy$Mode
   extends java.lang.Enum<org.ipro.telemetry.api.MaintenancePolicy$Mode>
   enum-constants [OPEN, LOGIN_BLOCKED]
@@ -1145,6 +1157,15 @@ interface public abstract interface org.ipro.telemetry.api.FieldHistory
   method public java.util.List<org.ipro.telemetry.api.FieldHistory$Row> fetch(org.ipro.telemetry.api.FieldHistory$Filter, org.springframework.data.domain.Pageable)
   method public java.util.Optional<org.ipro.telemetry.api.FieldHistory$Position> locate(org.ipro.telemetry.api.FieldHistory$Filter, org.springframework.data.domain.Sort, long, int)
   method public java.util.Optional<org.ipro.telemetry.api.FieldHistory$Range> range(java.lang.String, java.lang.String)
+
+interface public abstract interface org.ipro.telemetry.api.MaintenanceAdmissionGate
+  method public abstract boolean enabled()
+  method public abstract org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision check(boolean)
+
+interface public abstract interface org.ipro.telemetry.api.MaintenanceGateSupport
+  annotation java.lang.FunctionalInterface
+  field public static final java.lang.String CAPABILITY = MAINTENANCE_GATE
+  method public abstract boolean isActive()
 
 interface public abstract interface org.ipro.telemetry.api.MaintenancePolicyService
   method public abstract boolean enabled()
@@ -1763,6 +1784,18 @@ record public static final org.ipro.telemetry.api.FieldHistoryDetails$Value
   method public java.lang.String text()
   method public org.ipro.telemetry.api.FieldHistoryDetails$Kind kind()
   method public org.ipro.telemetry.api.FieldHistoryDetails$Reference reference()
+
+record public static final org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision
+  extends java.lang.Record
+  ctor public(org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome, java.lang.String)
+  method public final boolean equals(java.lang.Object)
+  method public final int hashCode()
+  method public final java.lang.String toString()
+  method public java.lang.String reason()
+  method public org.ipro.telemetry.api.MaintenanceAdmissionGate$Outcome outcome()
+  method public static org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision allow()
+  method public static org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision blocked(java.lang.String)
+  method public static org.ipro.telemetry.api.MaintenanceAdmissionGate$Decision unavailable()
 
 record public static final org.ipro.telemetry.api.OperationDetails$Node
   extends java.lang.Record

@@ -15,6 +15,7 @@ import org.ipro.telemetry.api.TraceService;
 import org.ipro.telemetry.api.OperationJournal;
 import org.ipro.telemetry.api.FieldHistory;
 import org.ipro.telemetry.api.RegistryReader;
+import org.ipro.telemetry.api.MaintenancePolicyService;
 import org.ipro.form.link.FormRouteCatalog;
 import org.ipro.form.DialogForm;
 import org.ipro.form.link.FormRouteOpener;
@@ -59,6 +60,8 @@ public class DiagnosticsView extends VerticalLayout {
     private RegistryReader registryReader;
     @Autowired void configureRegistryReader(java.util.Optional<RegistryReader> reader) { registryReader = reader.orElse(null); }
     private PresencePanel presencePanel;
+    private MaintenancePolicyService maintenancePolicy;
+    @Autowired void configureMaintenancePolicy(java.util.Optional<MaintenancePolicyService> service) { maintenancePolicy = service.orElse(null); }
     private org.ipro.telemetry.api.SessionTerminationService sessionTermination;
     @Autowired void configureSessionTermination(java.util.Optional<org.ipro.telemetry.api.SessionTerminationService> service) { sessionTermination = service.orElse(null); }
     @org.springframework.beans.factory.annotation.Value("${ipro.telemetry.registry.stale-after:60s}")
@@ -129,6 +132,7 @@ public class DiagnosticsView extends VerticalLayout {
                 org.springframework.boot.convert.DurationStyle.detectAndParse(presenceStaleAfter),
                 org.springframework.boot.convert.DurationStyle.detectAndParse(presenceIdleAfter));
         presencePanel.configureTermination(sessionTermination);
+        presencePanel.configureMaintenance(maintenancePolicy);
         ErrorsPanel errorsPanel = new ErrorsPanel(journal, search, operations);
         tracePanel = new TracePanel(journal, search, traceService, operations);
         journalPanel.setN1Threshold(n1Threshold);

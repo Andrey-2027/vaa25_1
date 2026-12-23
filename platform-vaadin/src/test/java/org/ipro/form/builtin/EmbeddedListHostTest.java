@@ -156,6 +156,41 @@ class EmbeddedListHostTest {
         assertThat(lists.getFirst().getParent()).isEmpty(); assertThat(tabs(form).getTabAt(1).isVisible()).isFalse();
     }
 
+    @Test void accessChangesRecomputeNestedDockAndDoNotLoadAnUnselectedBranch() {
+        var form = build(new ItemForm<Parent>() {
+            @Override protected ItemFormLayout layout(Layout l) {
+                return l.of(l.tabs("tabs").add(
+                        l.tab("header").add(l.remainingFields()),
+                        l.tab("rows").add(l.vertical("group", l.dock("nested")
+                                .main(l.list("children", Child.class).setFilter("parent", l.self())))
+                                .setTitle("Children"))));
+            }
+        });
+        var parent = parent(1);
+        form.setEntity(parent);
+        ui.add(form);
+        var tabs = tabs(form);
+        var dock = tree(form).filter(c -> c.getId().orElse("").equals("nested")).findFirst().orElseThrow();
+        allowed = false;
+        tabs.setSelectedIndex(1);
+        assertThat(dock.isVisible()).isFalse();
+        assertThat(tabs.getSelectedIndex()).isZero();
+        assertThat(openings).isEmpty();
+        allowed = true;
+        form.refreshExternalAccess();
+        assertThat(dock.isVisible()).isTrue();
+        assertThat(tabs.getTabAt(1).isVisible()).isTrue();
+        assertThat(openings).isEmpty();
+        tabs.setSelectedIndex(1);
+        form.layoutVisibility.refresh();
+        form.layoutVisibility.refresh();
+        assertThat(openings).hasSize(1);
+        allowed = false;
+        form.refreshExternalAccess();
+        assertThat(lists.getFirst().getParent()).isEmpty();
+        assertThat(tabs.getSelectedIndex()).isZero();
+    }
+
     @Test void standaloneListIsAlsoLazyUntilTheCardIsShown() {
         var form=build(new ItemForm<Parent>() {
             @Override protected ItemFormLayout layout(Layout l) { return l.of(l.remainingFields(), l.list(Child.class).setFilter("parent", l.self()).setReadOnly(true)); }

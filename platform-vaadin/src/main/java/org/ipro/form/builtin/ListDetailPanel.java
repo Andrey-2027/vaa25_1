@@ -14,11 +14,12 @@ final class ListDetailPanel extends Div {
     private final Span prompt = new Span("Выберите строку");
     private final Div content = new Div();
     private final List<EmbeddedListHost> hosts = new ArrayList<>();
-    private final List<Runnable> tabVisibility = new ArrayList<>();
+    private final LayoutVisibility visibility = new LayoutVisibility(this::activate);
+    private final ItemLayoutRenderer renderer = new ItemLayoutRenderer(visibility);
     private final FormContext context;
     private final Class<?> entityClass;
     private IdentifiableEntity<Long> current;
-    private boolean scheduled, synchronizing;
+    private boolean scheduled;
 
     ListDetailPanel(ListDetailLayout definition, FormContext context) {
         this.context = context;
@@ -26,10 +27,11 @@ final class ListDetailPanel extends Div {
         setSizeFull(); content.setSizeFull(); content.setVisible(false);
         definition.nodes().forEach(node -> content.add(render(node, true, false)));
         add(prompt, content);
+        visibility.refresh();
         addAttachListener(event -> schedule());
         addDetachListener(event -> {
             scheduled = false;
-            hosts.forEach(host -> host.parentChanged(null));
+            visibility.batch(() -> hosts.forEach(host -> host.parentChanged(null)));
         });
     }
     void select(IdentifiableEntity<Long> selected) {
@@ -37,7 +39,12 @@ final class ListDetailPanel extends Div {
         if (selected == null || selected.getId() == null) synchronize();
         else schedule();
     }
-    void setReadOnly(boolean value) { hosts.forEach(host -> host.setContextReadOnly(value)); }
+    void setReadOnly(boolean value) {
+        visibility.batch(() -> hosts.forEach(host -> {
+            host.refreshAccess();
+            host.setContextReadOnly(value);
+        }));
+    }
     private void schedule() {
         if (!scheduled && isAttached()) {
             scheduled = true;
@@ -48,19 +55,24 @@ final class ListDetailPanel extends Div {
         }
     }
     private void synchronize() {
-        synchronizing = true;
-        try {
-            boolean selected = current != null && current.getId() != null;
-            prompt.setVisible(!selected); content.setVisible(selected);
-            hosts.forEach(host -> { host.parentChanged(selected ? current : null); host.contextChanged(); });
-            tabVisibility.forEach(Runnable::run);
-        } finally { synchronizing = false; }
-        activate(content);
+        boolean selected = current != null && current.getId() != null;
+        prompt.setVisible(!selected);
+        content.setVisible(selected);
+        visibility.batch(() -> hosts.forEach(host -> {
+            host.parentChanged(selected ? current : null);
+            host.contextChanged();
+        }));
     }
+
+    private void activate() {
+        if (isAttached() && isVisible() && content.isVisible())
+            content.getChildren().forEach(visibility::activateVisible);
+    }
+
     private Component render(LayoutNode node, boolean visible, boolean readOnly) {
         if (node instanceof ElementNode element) {
             var component = render(element.content(), visible && element.visible(), readOnly || element.readOnly());
-            component.setId(element.id());
+            if (!element.syntheticId()) component.setId(element.id());
             if (element.width() != null) component.getElement().getStyle().set("width", element.width());
             return component;
         }
@@ -76,44 +88,30 @@ final class ListDetailPanel extends Div {
         } else if (node instanceof PanelNode panel) {
             var container = new Div(); container.setVisible(visible); container.setWidthFull();
             panel.children().forEach(child -> container.add(render(child, true, readOnly)));
+            visibility.container(container, container);
+            if (!visible) visibility.hide(container);
             return container;
+        } else if (node instanceof GroupNode group) {
+            return renderer.renderDetailGroup(group, visible, child -> render(child, true, readOnly));
+        } else if (node instanceof DockNode dockNode) {
+            return renderer.renderDetailDock(dockNode, visible, child -> render(child, true, readOnly));
+        } else if (node instanceof SplitNode split) {
+            throw new UnsupportedOperationException("SplitNode detail rendering is not yet implemented (LG-06): " + split.orientation());
         } else if (node instanceof TabSheetNode tabs) {
             var sheet = new TabSheet(); sheet.setVisible(visible); sheet.setSizeFull();
             for (var tab : tabs.tabs()) {
                 var container = new Div(); container.setWidthFull();
                 if (tab.id() != null) container.setId(tab.id());
                 tab.children().forEach(child -> container.add(render(child, true, readOnly)));
-                var button = sheet.add(tab.title(), container);
-                tabVisibility.add(() -> {
-                    boolean allowed = tab.visible() && container.getChildren().anyMatch(this::visibleContent);
-                    button.setVisible(allowed); container.setVisible(allowed);
-                });
+                visibility.addTab(sheet, tab.title(), container, tab.visible());
             }
-            tabVisibility.add(() -> {
-                var first = java.util.stream.IntStream.range(0, sheet.getTabCount()).mapToObj(sheet::getTabAt)
-                        .filter(Component::isVisible).findFirst();
-                sheet.setVisible(visible && first.isPresent());
-                if (first.isPresent() && (sheet.getSelectedTab() == null || !sheet.getSelectedTab().isVisible()))
-                    sheet.setSelectedTab(first.get());
-            });
-            sheet.addSelectedChangeListener(event -> { if (!synchronizing) activate(content); });
+            if (!visible) visibility.hide(sheet);
+            visibility.tabs(sheet);
             return sheet;
         } else throw new IllegalArgumentException("Unsupported detail node: " + node);
         host.retainOnParentChange();
-        host.onVisibilityChanged(() -> { if (!synchronizing) tabVisibility.forEach(Runnable::run); });
+        host.onVisibilityChanged(visibility::refresh);
         hosts.add(host);
         return host;
-    }
-    private boolean visibleContent(Component component) {
-        if (!component.isVisible()) return false;
-        if (component instanceof EmbeddedListHost) return true;
-        return component.getChildren().anyMatch(this::visibleContent);
-    }
-    private void activate(Component component) {
-        if (!isAttached() || !component.isVisible()) return;
-        if (component instanceof EmbeddedListHost host) { host.activate(); return; }
-        if (component instanceof TabSheet tabs) {
-            if (tabs.getSelectedTab() != null) activate(tabs.getComponent(tabs.getSelectedTab()));
-        } else component.getChildren().forEach(this::activate);
     }
 }

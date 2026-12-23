@@ -4,11 +4,18 @@ package org.ipro.form.builder.layout;
 public record ElementNode(String id, LayoutNode content, boolean visible, boolean readOnly,
                           String width, String selectionVariant, java.util.List<String> lookupPaths,
                           java.util.List<String> readPaths, FieldRelations relations,
-                          java.util.function.Supplier<? extends com.vaadin.flow.component.Component> editorFactory) implements LayoutNode {
+        java.util.function.Supplier<? extends com.vaadin.flow.component.Component> editorFactory,
+        boolean syntheticId) implements LayoutNode {
+    public ElementNode(String id, LayoutNode content, boolean visible, boolean readOnly,
+            String width, String selectionVariant, java.util.List<String> lookupPaths,
+            java.util.List<String> readPaths, FieldRelations relations,
+            java.util.function.Supplier<? extends com.vaadin.flow.component.Component> editorFactory) {
+        this(id, content, visible, readOnly, width, selectionVariant, lookupPaths, readPaths, relations, editorFactory, false);
+    }
     public ElementNode(String id, LayoutNode content, boolean visible, boolean readOnly,
                        String width, String selectionVariant, java.util.List<String> lookupPaths,
                        java.util.List<String> readPaths, FieldRelations relations) {
-        this(id, content, visible, readOnly, width, selectionVariant, lookupPaths, readPaths, relations, null);
+        this(id, content, visible, readOnly, width, selectionVariant, lookupPaths, readPaths, relations, null, false);
     }
     public ElementNode(String id, LayoutNode content, boolean visible, boolean readOnly,
                        String width, String selectionVariant, java.util.List<String> lookupPaths,

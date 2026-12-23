@@ -130,6 +130,8 @@ route /report-catalog org.ipro.report.ui.catalog.ReportCatalogView
 route /report-catalog-compact org.ipro.report.ui.catalog.ReportCatalogView
 route /report-catalog-structured org.ipro.report.ui.catalog.ReportCatalogView
 route /test-variants org.ip.views.test.TestVariantsView
+# EF1 explicit master-detail pilot, also used by the layout browser checks.
+route /test/nomenclature-master-detail org.ip.views.test.NomenclatureMasterDetailView
 route /unidr org.ip.views.MainLayout
 route /utr org.ip.views.MainLayout
 #
